@@ -755,9 +755,12 @@ function mountConversation() {
   if ($("#messages") && $("#view").dataset.mounted === key) return false;
   const box = h("div", { id: "messages" }, h("div", { class: "msgs-inner" }));
   const jump = h("button", { class: "jump", onclick: () => scrollBottom(true) }, icon("down"), "Latest");
-  box.addEventListener("scroll", () => { jump.classList.toggle("show", !nearBottom(box, 200)); updateRailSoon(); }, { passive: true });
+  box.addEventListener("scroll", () => updateRailSoon(), { passive: true });
   const view = $("#view");
   fill(view, box, mountRail(box), jump, buildComposer());
+  // A chat follows its answer while you're at its end.
+  S.keep?.stop();
+  S.keep = steadyScroll(box, box.firstElementChild, { follow: () => true, onNote: (end, far) => jump.classList.toggle("show", far) });
   view.dataset.mounted = key;
   return true;
 }
@@ -815,6 +818,114 @@ async function loadChat(id, scroll = false) {
 }
 
 function nearBottom(el, px = 90) { return el.scrollHeight - el.scrollTop - el.clientHeight < px; }
+
+// ------------------------------------------------------------------ steady scrolling
+// A conversation that changes while you read it (an answer coming in, an image loading, a card
+// appearing under it, the message box growing) keeps still: the paragraph at the top of the view
+// stays where it is on screen. At the end, with follow() true, it stays at the end instead.
+// The browsers' own scroll anchoring is off on these boxes (overflow-anchor: none); this does
+// it the same in every browser, and settle() after each change, and a ResizeObserver for
+// what changes on its own (images, fonts), apply it before the page is drawn.
+function steadyScroll(box, list, { follow = () => false, slack = 90, onNote = null } = {}) {
+  const keyOf = (n) => n?.dataset?.key || n?.dataset?.id || null;
+  let fine = null, fineOff = 0, coarse = null, coarseOff = 0, atEnd = true;
+  const top = () => box.getBoundingClientRect().top;
+  // The first of `kids` still in view at the top.
+  const firstShown = (kids, y) => {
+    for (const n of kids) {
+      if (n.nodeType !== 1) continue;
+      const r = n.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > y + 1) return n;
+    }
+    return null;
+  };
+  const note = () => {
+    const y = top();
+    atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < slack;
+    coarse = firstShown(list.children, y);
+    coarseOff = coarse ? coarse.getBoundingClientRect().top - y : 0;
+    // Into it while it starts above the view: a long answer is anchored by the paragraph you
+    // see, not by its top.
+    fine = coarse;
+    for (let depth = 0; fine && depth < 8 && fine.getBoundingClientRect().top < y; depth++) {
+      const inner = firstShown(fine.children, y);
+      if (!inner) break;
+      fine = inner;
+    }
+    fineOff = fine ? fine.getBoundingClientRect().top - y : 0;
+    onNote?.(atEnd, !nearBottom(box, 200));
+  };
+  const settle = () => {
+    if (atEnd && follow()) { box.scrollTop = box.scrollHeight; return note(); }
+    let a = fine, off = fineOff;
+    if (!a?.isConnected) {
+      const k = keyOf(coarse);
+      a = coarse?.isConnected ? coarse : k ? [...list.children].find((n) => keyOf(n) === k) : null;
+      off = coarseOff;
+    }
+    if (a) {
+      const d = a.getBoundingClientRect().top - top() - off;
+      if (Math.abs(d) >= 0.5) box.scrollTop += d;
+    }
+    note();
+  };
+  box.addEventListener("scroll", note, { passive: true });
+  const ro = new ResizeObserver(() => { if (box.isConnected) settle(); });
+  ro.observe(box);
+  ro.observe(list);
+  note();
+  return {
+    settle,
+    note,
+    stop() { ro.disconnect(); box.removeEventListener("scroll", note); },
+    toEnd(smooth = false) { box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" }); note(); },
+    get atEnd() { return atEnd; },
+  };
+}
+
+// Puts `nodes` in `parent`, in order, moving nothing that's already in place: a node that stays
+// keeps what's drawn in it (its own scroll, a selection, a loaded image).
+function patchChildren(parent, nodes) {
+  const keep = new Set(nodes.filter(Boolean));
+  for (const c of [...parent.childNodes]) if (!keep.has(c)) c.remove();
+  let cur = parent.firstChild;
+  for (const n of nodes) {
+    if (!n) continue;
+    if (n === cur) { cur = cur.nextSibling; continue; }
+    parent.insertBefore(n, cur);
+  }
+}
+
+// Markdown that grows (an answer being written): the blocks that haven't changed keep their
+// nodes, and only the changed end is drawn again. A "File:" line and its code block are one
+// card, so they're drawn again together.
+function streamMd(el, text, files = true, opts = undefined) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = MD.render(text || "", opts);
+  const fresh = [...tpl.content.childNodes];
+  const raws = fresh.map((n) => (n.nodeType === 1 ? n.outerHTML : n.textContent));
+  if (!el._blocks) el.replaceChildren();
+  const old = el._blocks || [];
+  let k = 0;
+  while (k < old.length && k < raws.length && old[k].raw === raws[k]) k++;
+  while (k > 0 && old[k - 1].label) k--;
+  for (const b of old.slice(k)) for (const n of b.nodes) n.remove();
+  const blocks = old.slice(0, k);
+  for (let i = k; i < fresh.length; i++) {
+    const n = fresh[i];
+    blocks.push({ raw: raws[i], label: files && n.nodeType === 1 && n.tagName === "P" && FILE_LABEL.test(n.textContent.trim()), node: n, nodes: [] });
+    el.append(n);
+  }
+  enhance(el, files);
+  // What each new block became (a code block in its frame, a file card, or nothing: a "File:"
+  // line went into its card).
+  for (const b of blocks.slice(k)) {
+    let n = b.node;
+    while (n && n.parentNode !== el) n = n.parentNode;
+    b.nodes = n ? [n] : [];
+  }
+  el._blocks = blocks;
+}
 function scrollBottom(smooth = false) {
   const box = $("#messages");
   if (box) box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" });
@@ -844,7 +955,6 @@ function renderMessages(forceBottom = false) {
   const box = $("#messages");
   if (!box || !S.chat) return;
   const inner = box.firstElementChild;
-  const stick = forceBottom || nearBottom(box);
   const msgs = S.chat.messages || [];
   if (S.chat.loading && !msgs.length) return;
   if (!msgs.length) {
@@ -877,9 +987,7 @@ function renderMessages(forceBottom = false) {
     prev = node;
   }
   for (const n of existing.values()) n.remove();
-  if (stick) scrollBottom();
-  const jump = $(".jump");
-  if (jump) jump.classList.toggle("show", !nearBottom(box, 200));
+  if (forceBottom) S.keep?.toEnd(); else S.keep?.settle();
   updateRailSoon(true);
 }
 
@@ -1115,10 +1223,11 @@ function fileCards(root) {
 // can't read, the TeX stays as it is.
 function renderMath(root) {
   if (!window.katex) return;
-  for (const el of $$(".math[data-tex]", root)) {
+  for (const el of $$(".math[data-tex]:not([data-drawn])", root)) {
     try {
       katex.render(el.dataset.tex, el, { displayMode: el.classList.contains("display"), throwOnError: false, output: "htmlAndMathml" });
       el.title = el.dataset.tex;
+      el.dataset.drawn = "";
     } catch { /* keep the TeX */ }
   }
 }
@@ -1323,7 +1432,7 @@ function modelTurn(m, isLast) {
         h("span", { class: "shimmer" }, label),
         m.status === "running" ? h("span", { "data-elapsed": m.updated }, ago(m.updated)) : null,
         m.tries > 1 ? h("span", {}, `· try ${m.tries}`) : null));
-    if (partial) { const md = $("[data-partial]", body); md.innerHTML = MD.render(partial); enhance(md); }
+    if (partial) streamMd($("[data-partial]", body), partial);
     const stopBtn = h("button", { class: "small", onclick: () => { stopBtn.disabled = true; fill(stopBtn, h("span", { class: "spinner" }), "Stopping…"); act(`/api/messages/${m.id}/cancel`); } },
       icon("stop"), m.status === "queued" ? "Cancel" : "Stop");
     fill(actions, stopBtn,
@@ -1411,15 +1520,19 @@ function updatePartial(id) {
     delete partialFrames[id];
     const el = document.querySelector(`[data-partial="${CSS.escape(id)}"]`);
     if (!el) return;
-    const box = $("#messages");
-    const stick = nearBottom(box);
+    // The function calls so far, drawn again only when they change (keeping what you opened).
     const calls = document.querySelector(`[data-partial-calls="${CSS.escape(id)}"]`);
-    if (calls) fill(calls, callsBlock(S.partialCalls[id], true));
-    el.innerHTML = MD.render(S.partials[id] || "");
-    enhance(el);
+    const sig = JSON.stringify(S.partialCalls[id] || []);
+    if (calls && calls.dataset.sig !== sig) {
+      const next = h("div", {}, callsBlock(S.partialCalls[id], true));
+      keepOpen(calls, next);
+      fill(calls, ...next.childNodes);
+      calls.dataset.sig = sig;
+    }
+    streamMd(el, S.partials[id] || "");
     const th = document.querySelector(`[data-thinking="${CSS.escape(id)}"]`);
     if (th) th.hidden = !!S.partials[id];
-    if (stick) scrollBottom();
+    S.keep?.settle();
   });
 }
 
@@ -1675,6 +1788,9 @@ function section(key, title, open, ...kids) {
 }
 
 function settingsNodes(open) {
+  // A code session has its own details there (code.js).
+  const session = typeof Code !== "undefined" ? Code.sessionPanel() : null;
+  if (session) return session;
   const t = settingsTarget();
   const head = h("div", { class: "set-head" }, h("h2", {}, "Run settings"),
     h("div", { style: "display:flex;gap:2px" },
@@ -2534,11 +2650,22 @@ function runnerPanel() {
 
 // ------------------------------------------------------------------ UI preferences (this browser)
 
-const UI_DEFAULTS = { theme: "system", askLongPaste: true, turnsRail: true };
+const UI_DEFAULTS = { theme: "system", askLongPaste: true, turnsRail: true, codeDock: true, codeFollow: false };
 const UI = {
   get(k) { const v = store(k === "theme" ? "theme" : `ui:${k}`); return v ?? UI_DEFAULTS[k]; },
-  set(k, v) { store(k === "theme" ? "theme" : `ui:${k}`, v); if (k === "theme") applyTheme(); if (k === "turnsRail") updateRailSoon(true); },
+  set(k, v) {
+    store(k === "theme" ? "theme" : `ui:${k}`, v);
+    if (k === "theme") applyTheme();
+    if (k === "turnsRail") updateRailSoon(true);
+    if (k === "codeDock") applyLayout();
+  },
 };
+// A code session's message box: docked along the bottom (the default), or a card floating over
+// the end of the conversation.
+function applyLayout() {
+  document.documentElement.dataset.ccDock = UI.get("codeDock") ? "on" : "off";
+}
+applyLayout();
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const pref = UI.get("theme");
@@ -2568,6 +2695,8 @@ function uiPanel() {
     h("p", { class: "help", style: "margin-top:0" }, "How this page looks and behaves. Kept in this browser."),
     row("Theme", "System follows your computer's light or dark setting.", seg),
     row("Conversation turns rail", "The dashes by the scrollbar that preview and jump to your messages.", toggle("turnsRail")),
+    row("Code: message box at the bottom", "A code session's message box sits along the bottom of the window, under the conversation. Off: a card floating over its end.", toggle("codeDock")),
+    row("Code: follow new output", "A code session's conversation scrolls to what the agent writes as it comes in, while you're at its end. Off: it stays where you are; Latest takes you down.", toggle("codeFollow")),
     row("Ask before pasting long text", `Pasting ${LONG_PASTE_CHARS.toLocaleString()}+ characters or ${LONG_PASTE_LINES}+ lines offers to attach it as a file instead.`, toggle("askLongPaste")),
   ];
 }

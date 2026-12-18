@@ -127,4 +127,5 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 nix develop -c cargo test --workspace
 tests/run-e2e.sh    # the server, headless Firefox with the extension, and a mock AI Studio page
 node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
+node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
 ```
