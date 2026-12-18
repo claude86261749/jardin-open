@@ -40,10 +40,10 @@ pub fn reconcile(ledger: &[LedgerEntry], received: &[Received], since: f64) -> V
     for r in received.iter().filter(|r| r.at + SLACK >= since) {
         let text = normalise(&r.text);
         let window = |e: &LedgerEntry| e.at > prev_at - SLACK && e.at <= r.at + SLACK;
-        // A message with this text, not matched before.
+        // A message (or an alarm's firing) with this text, not matched before.
         let by_message = ledger.iter().enumerate().find(|(i, e)| {
             !used[*i]
-                && e.class == InputClass::Message
+                && matches!(e.class, InputClass::Message | InputClass::Alarm)
                 && e.text.as_deref() == Some(text.as_str())
                 && e.at <= r.at + SLACK
         });
@@ -78,6 +78,8 @@ mod tests {
             client: "c".into(),
             preview: String::new(),
             text: text.map(normalise),
+            alarm: None,
+            alarm_of: None,
             prev: String::new(),
         }
     }
@@ -119,6 +121,25 @@ mod tests {
         let ledger = [entry(1, 100.0, InputClass::Message, Some("go"))];
         let received = [got(100.5, "go"), got(160.0, "go")];
         assert_eq!(reconcile(&ledger, &received, 0.0), vec![got(160.0, "go")]);
+    }
+
+    #[test]
+    fn an_alarm_firing_matches_like_a_message() {
+        let ledger = [
+            entry(1, 100.0, InputClass::AlarmSet, None),
+            entry(
+                2,
+                700.0,
+                InputClass::Alarm,
+                Some("[Automatic alarm …] check"),
+            ),
+        ];
+        assert!(reconcile(&ledger, &[got(700.5, "[Automatic alarm …] check")], 0.0).is_empty());
+        // Setting it typed nothing: the agent receiving anything then is nobody's.
+        assert_eq!(
+            reconcile(&ledger[..1], &[got(100.5, "check")], 0.0).len(),
+            1
+        );
     }
 
     #[test]

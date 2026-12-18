@@ -175,6 +175,10 @@ pub fn routes(code: Arc<Code>) -> Router {
         .route("/api/code/sessions/{sid}/image", get(session_image))
         .route("/api/code/sessions/{sid}/guard", get(session_guard))
         .route("/api/code/sessions/{sid}/inputs", get(session_inputs))
+        .route(
+            "/api/code/sessions/{sid}/alarms/{aid}",
+            axum::routing::delete(alarm_off),
+        )
         .route("/api/code/accounts/import", post(import_signin))
         .route(
             "/api/code/accounts/{aid}",
@@ -257,6 +261,13 @@ async fn start_session(State(c): S, Path(sid): Path<String>, body: Option<axum::
         rows: 36,
     });
     c.start(&sid, size.cols, size.rows).await?;
+    ok(c.summary(&sid)?)
+}
+
+/// Turning an alarm off (setting one is your input, so it comes through the terminal WebSocket).
+async fn alarm_off(State(c): S, Path((sid, aid)): Path<(String, String)>) -> J {
+    c.summary(&sid)?;
+    c.alarm_off(&sid, &aid)?;
     ok(c.summary(&sid)?)
 }
 

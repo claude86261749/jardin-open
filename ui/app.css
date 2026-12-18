@@ -898,6 +898,24 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 #topbar .pane-seg { flex: none; }
 /* Its rows of chips. */
 .set-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Its alarms. */
+.alarms textarea { width: 100%; resize: vertical; min-height: 44px; font-size: 13px; }
+.alarm-when { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12.5px; flex-wrap: wrap; }
+.alarm-when label { display: inline-flex; align-items: center; gap: 6px; }
+.alarm-when input[type=number] { width: 4.5em; }
+.alarm-when .grow { flex: 1; }
+.alarm-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 0; }
+.alarm-list li { padding: 7px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.alarm-list li:first-child { border-top: 0; }
+.alarm-list li > button { align-self: flex-start; }
+.alarm-text { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; overflow-wrap: anywhere; }
+.alarm-text svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--muted); }
+.alarm.on .alarm-text svg { color: var(--text); }
+.alarm:not(.on) .alarm-text { color: var(--muted); }
+.alarm-note { color: var(--warn); }
+/* A message an alarm sent, in the conversation. */
+.cc-alarm .alarm-tag { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.cc-alarm .alarm-tag svg { width: 14px; height: 14px; }
 .set-chips a.chip { text-decoration: none; }
 #settings .runs-list { margin: 0 0 8px; font-size: 12.5px; }
 @media (max-width: 600px) {

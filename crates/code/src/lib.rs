@@ -19,6 +19,7 @@
 
 pub mod accounts;
 mod adapters;
+pub mod alarms;
 pub mod consts;
 pub mod db;
 pub mod fsx;
@@ -59,6 +60,36 @@ static CONV_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap()
 });
 /// What's never pasted: control characters (an ESC could end the paste early and send keys).
+/// What a message (yours, or an alarm's) becomes in the agent's prompt: control characters
+/// gone, pasted as a terminal pastes when the agent has bracketed paste on, a /command typed so
+/// the agent's menu takes it. Enter follows (the writer's message job).
+pub(crate) fn message_bytes(t: &Term, text: &str) -> ApiResult<Vec<u8>> {
+    let raw = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = CONTROL.replace_all(&raw, "").trim_matches('\n').to_string();
+    if text.trim().is_empty() {
+        return Err(ApiError::bad_request("Nothing to send"));
+    }
+    if text.len() > 200_000 {
+        return Err(ApiError::bad_request(format!(
+            "That's too long to paste into {}",
+            t.agent
+        )));
+    }
+    let (paste, _) = t.modes();
+    let command = text.starts_with('/') && !text.contains('\n');
+    if text.contains('\n') && !paste {
+        return Err(ApiError::bad_request(format!(
+            "{} hasn't switched on bracketed paste, so a line break would send the message early: send it as one line, or use the terminal",
+            t.agent
+        )));
+    }
+    Ok(if command || !paste {
+        text.into_bytes()
+    } else {
+        [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
+    })
+}
+
 static CONTROL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\x00-\x08\x0b-\x1f\x7f]").unwrap());
 static SID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{8}$").unwrap());
@@ -82,6 +113,8 @@ pub struct CodeOptions {
     /// TESTS ONLY: an agy binary taken as verified by its sha256 (a fake agy has no policy of
     /// its own; the guard then uses the newest). Always None outside tests.
     pub testing_trust_agy_sha256: Option<String>,
+    /// The soonest an alarm may fire, in seconds (and repeat): a minute, but less in tests.
+    pub alarm_min_every: f64,
 }
 
 impl CodeOptions {
@@ -103,6 +136,7 @@ impl CodeOptions {
             pi_launcher: std::env::var("JARDIN_PI_SANDBOX")
                 .unwrap_or_else(|_| "jardin-pi-sandbox".into()),
             testing_trust_agy_sha256: None,
+            alarm_min_every: 60.0,
         }
     }
 }
@@ -389,6 +423,7 @@ impl Code {
             "declared".into(),
             setup::declared(&row, &cwd, self.nix_daemon(), &ports),
         );
+        d.insert("alarms".into(), self.alarms_json(sid));
         Ok(Value::Object(d))
     }
 
@@ -770,6 +805,7 @@ impl Code {
         self.stop(sid, "deleted").await;
         self.db
             .exec("delete from code_sessions where id=?", [sid])?;
+        alarms::forget_session(&self.db, sid)?;
         if files {
             if let Ok(root) = SafeDir::open(&self.sessions_dir) {
                 let _ = root.remove_tree(sid);
@@ -1255,6 +1291,7 @@ impl Code {
             if tick % 5 == 0 {
                 guarded(&t.sid, "inputs", || self.reconcile(&t));
             }
+            self.alarms_tick(&t).await;
             let guard_now = json!([g["telemetry_ok"], g["violation"]]);
             if st != last_state || guard_now != last_guard {
                 last_state = st.clone();
@@ -1476,7 +1513,9 @@ impl Code {
         let entries: Vec<Value> = entries
             .into_iter()
             .rev()
-            .map(|e| json!({"seq": e.seq, "at": e.at, "class": e.class, "len": e.len, "sha256": e.sha256, "client": e.client, "preview": e.preview}))
+            // An alarm being set shows what it was set to; a firing, the line it came from.
+            .map(|e| json!({"seq": e.seq, "at": e.at, "class": e.class, "len": e.len, "sha256": e.sha256, "client": e.client, "preview": e.preview,
+                "alarm": e.alarm, "alarm_of": e.alarm_of}))
             .collect();
         let unmatched: Value = std::fs::read_to_string(folder.join("unmatched.json"))
             .ok()
@@ -1676,17 +1715,7 @@ impl Code {
             return Err(ApiError::bad_request("not a message"));
         }
         let t = self.running_term(input.session())?;
-        let raw = input.text().replace("\r\n", "\n").replace('\r', "\n");
-        let text = CONTROL.replace_all(&raw, "").trim_matches('\n').to_string();
-        if text.trim().is_empty() {
-            return Err(ApiError::bad_request("Nothing to send"));
-        }
-        if text.len() > 200_000 {
-            return Err(ApiError::bad_request(format!(
-                "That's too long to paste into {}",
-                t.agent
-            )));
-        }
+        let bytes = message_bytes(&t, &input.text())?;
         if t.agent == "agy" {
             let st = termstate::read(&t.lines());
             if matches!(
@@ -1698,19 +1727,6 @@ impl Code {
                 ));
             }
         }
-        let (paste, _) = t.modes();
-        let command = text.starts_with('/') && !text.contains('\n');
-        if text.contains('\n') && !paste {
-            return Err(ApiError::bad_request(format!(
-                "{} hasn't switched on bracketed paste, so a line break would send your message early: send it as one line, or use the terminal",
-                t.agent
-            )));
-        }
-        let bytes = if command || !paste {
-            text.into_bytes()
-        } else {
-            [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
-        };
         t.write(input, Written::Message(bytes)).await.map_err(bad)
     }
 

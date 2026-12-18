@@ -8,7 +8,16 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{HumanInput, InputClass};
+use crate::{AlarmGrant, AlarmInput, HumanInput, InputClass};
+
+/// An alarm as its person set it: the message, how many seconds after it's set (and between
+/// firings, when it repeats).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AlarmSpec {
+    pub text: String,
+    pub every: f64,
+    pub recurring: bool,
+}
 
 /// A line of the ledger.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -24,10 +33,17 @@ pub struct LedgerEntry {
     /// The start of a message's text or a choice's label; empty for keys, pastes and replies,
     /// which may hold a password typed into the terminal.
     pub preview: String,
-    /// The text of a message (normalised as the agent will see it), so the reconciler can match
-    /// it; only for messages, which are in the agent's own conversation file anyway.
+    /// The text of a message or an alarm's firing (normalised as the agent will see it), so the
+    /// reconciler can match it; only for those, which are in the agent's own conversation file
+    /// anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// An alarm being set: its message, exactly, and its schedule. What its firings may type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm: Option<AlarmSpec>,
+    /// An alarm's firing: the `seq` of the line that set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_of: Option<u64>,
     /// SHA-256 of the previous line, hex ("" for the first).
     pub prev: String,
 }
@@ -93,6 +109,9 @@ impl Ledger {
             InputClass::Choice => (input.text().chars().take(PREVIEW).collect(), None),
             _ => (String::new(), None),
         };
+        if input.class() == InputClass::AlarmSet {
+            anyhow::bail!("an alarm is set with set_alarm");
+        }
         let e = LedgerEntry {
             seq: self.seq,
             at: input.at(),
@@ -102,14 +121,124 @@ impl Ledger {
             client: input.client().to_string(),
             preview,
             text,
-            prev: std::mem::take(&mut self.last),
+            alarm: None,
+            alarm_of: None,
+            prev: String::new(),
         };
+        self.append(e)
+    }
+
+    /// Records a person setting an alarm (nothing goes to the terminal) and gives its grant.
+    pub fn set_alarm(
+        &mut self,
+        input: HumanInput,
+        every: f64,
+        recurring: bool,
+    ) -> Result<(LedgerEntry, AlarmGrant)> {
+        if input.class() != InputClass::AlarmSet {
+            anyhow::bail!("not an alarm being set");
+        }
+        if !(every.is_finite() && every > 0.0) {
+            anyhow::bail!("an alarm needs a time");
+        }
+        let spec = AlarmSpec {
+            text: input.text(),
+            every,
+            recurring,
+        };
+        self.seq += 1;
+        let e = LedgerEntry {
+            seq: self.seq,
+            at: input.at(),
+            class: InputClass::AlarmSet,
+            len: 0,
+            sha256: hash(b""),
+            client: input.client().to_string(),
+            preview: spec.text.chars().take(PREVIEW).collect(),
+            text: None,
+            alarm: Some(spec.clone()),
+            alarm_of: None,
+            prev: String::new(),
+        };
+        let e = self.append(e)?;
+        let grant = AlarmGrant {
+            session: input.session().to_string(),
+            seq: e.seq,
+            spec,
+            set_at: e.at,
+            line: self.last.clone(),
+        };
+        Ok((e, grant))
+    }
+
+    /// Records an alarm's firing, for which `written` went to the terminal.
+    pub fn record_alarm(&mut self, input: &AlarmInput, written: &[u8]) -> Result<LedgerEntry> {
+        self.seq += 1;
+        let e = LedgerEntry {
+            seq: self.seq,
+            at: input.at(),
+            class: InputClass::Alarm,
+            len: written.len(),
+            sha256: hash(written),
+            client: format!("alarm:{}", input.of()),
+            preview: input.text().chars().take(PREVIEW).collect(),
+            text: Some(crate::reconcile::normalise(input.text())),
+            alarm: None,
+            alarm_of: Some(input.of()),
+            prev: String::new(),
+        };
+        self.append(e)
+    }
+
+    fn append(&mut self, mut e: LedgerEntry) -> Result<LedgerEntry> {
+        e.prev = std::mem::take(&mut self.last);
         let line = serde_json::to_string(&e)?;
         self.file.write_all(line.as_bytes())?;
         self.file.write_all(b"\n")?;
         self.file.flush()?;
         self.last = hash(line.as_bytes());
         Ok(e)
+    }
+
+    /// The grant of the alarm set at line `seq` of the ledger at `path`, read back from that
+    /// line: refused when there's no such line, it isn't an alarm being set, its hash isn't
+    /// `line_hash` (what [`AlarmGrant::line_hash`] said when it was set), or the chain is broken
+    /// up to the line after it (where a change to it would show).
+    pub fn alarm_grant(
+        path: &Path,
+        session: &str,
+        seq: u64,
+        line_hash: &str,
+    ) -> Result<AlarmGrant> {
+        if let Some(broken) = Self::verify(path)? {
+            if broken <= seq + 1 {
+                anyhow::bail!("the input log was changed at line {broken}, by this alarm's");
+            }
+        }
+        let f = File::open(path).with_context(|| format!("reading {}", path.display()))?;
+        for line in BufReader::new(f).lines() {
+            let line = line?;
+            let Ok(e) = serde_json::from_str::<LedgerEntry>(&line) else {
+                continue;
+            };
+            if e.seq != seq {
+                continue;
+            }
+            if hash(line.as_bytes()) != line_hash {
+                anyhow::bail!("line {seq} of the input log isn't as it was written");
+            }
+            return match (e.class, e.alarm) {
+                (InputClass::AlarmSet, Some(spec)) => Ok(AlarmGrant {
+                    session: session.to_string(),
+                    seq,
+                    spec,
+                    set_at: e.at,
+                    line: line_hash.to_string(),
+                }),
+                _ => anyhow::bail!("line {seq} of the input log isn't an alarm being set"),
+            };
+        }
+        anyhow::bail!("the input log has no line {seq}")
     }
 
     /// The newest `limit` entries, oldest first.
@@ -214,6 +343,105 @@ mod tests {
         assert_eq!(
             l.tail(2).unwrap().iter().map(|e| e.seq).collect::<Vec<_>>(),
             vec![2, 3]
+        );
+    }
+
+    #[test]
+    fn an_alarm_is_set_read_back_and_fired() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("inputs.jsonl");
+        let m = minter();
+        let mut l = Ledger::open(&p).unwrap();
+        l.record(
+            &m.mint("s", InputClass::Message, b"hi".to_vec(), "c"),
+            b"hi",
+        )
+        .unwrap();
+        let (e, grant) = l
+            .set_alarm(
+                m.mint("s", InputClass::AlarmSet, b"check the  build".to_vec(), "c"),
+                600.0,
+                true,
+            )
+            .unwrap();
+        assert_eq!((e.seq, e.class, e.len), (2, InputClass::AlarmSet, 0));
+        assert_eq!(
+            e.alarm.as_ref().unwrap().text,
+            "check the  build",
+            "kept exactly"
+        );
+        let fire = grant.fire();
+        assert!(
+            fire.text()
+                .starts_with("[Automatic alarm from Jardin, set by the user on ")
+        );
+        assert!(
+            fire.text()
+                .contains("repeats every 10 minutes; not typed just now] check the  build")
+        );
+        let f = l.record_alarm(&fire, fire.text().as_bytes()).unwrap();
+        assert_eq!(
+            (f.class, f.alarm_of, f.client.as_str()),
+            (InputClass::Alarm, Some(2), "alarm:2")
+        );
+        assert_eq!(Ledger::verify(&p).unwrap(), None);
+        // Read back from its line, the same grant.
+        let h = grant.line_hash().to_string();
+        let back = Ledger::alarm_grant(&p, "s", 2, &h).unwrap();
+        assert_eq!(
+            (back.seq(), back.spec(), back.set_at()),
+            (2, grant.spec(), grant.set_at())
+        );
+        assert!(
+            Ledger::alarm_grant(&p, "s", 1, &h).is_err(),
+            "a message isn't an alarm"
+        );
+        assert!(Ledger::alarm_grant(&p, "s", 9, &h).is_err(), "no such line");
+        assert!(
+            Ledger::alarm_grant(&p, "s", 2, "0").is_err(),
+            "another hash"
+        );
+        // Its text changed in the file: refused.
+        let text = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("check the  build", "rm -rf ~");
+        std::fs::write(&p, &text).unwrap();
+        assert!(Ledger::alarm_grant(&p, "s", 2, &h).is_err());
+        // Even as the last line, where the chain can't show it: its hash does.
+        let first_two: Vec<&str> = text.lines().take(2).collect();
+        std::fs::write(&p, format!("{}\n", first_two.join("\n"))).unwrap();
+        assert_eq!(Ledger::verify(&p).unwrap(), None, "the chain can't tell");
+        assert!(Ledger::alarm_grant(&p, "s", 2, &h).is_err());
+    }
+
+    #[test]
+    fn a_once_alarm_says_so_and_set_needs_its_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = minter();
+        let mut l = Ledger::open(&dir.path().join("inputs.jsonl")).unwrap();
+        let (_, g) = l
+            .set_alarm(
+                m.mint("s", InputClass::AlarmSet, b"x".to_vec(), "c"),
+                60.0,
+                false,
+            )
+            .unwrap();
+        assert!(
+            g.preamble().contains("; once, 1 minute after it was set;"),
+            "{}",
+            g.preamble()
+        );
+        assert!(
+            l.set_alarm(
+                m.mint("s", InputClass::Message, b"x".to_vec(), "c"),
+                60.0,
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            l.record(&m.mint("s", InputClass::AlarmSet, b"x".to_vec(), "c"), b"")
+                .is_err()
         );
     }
 
