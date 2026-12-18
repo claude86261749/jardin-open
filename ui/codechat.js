@@ -73,7 +73,7 @@ const CodeChat = (() => {
         await X.hooks.request({ type: "message", text });
         X.pending.push({ text, at: Date.now() / 1000, known: new Set([...X.steps.values()].filter((s) => s.role === "user").map((s) => s.id)) });
         ta.value = ""; store(key, null); grow();
-        render();
+        render(true); // to what you sent
       } catch (e) { fail(e); }
       finally { sending = false; refresh(); }
     };
@@ -130,7 +130,8 @@ const CodeChat = (() => {
     const box = $(".cc-steps");
     if (!box || !X) return;
     const scroll = box.parentElement;
-    const stick = toBottom || nearBottom(scroll, 140);
+    // New output pulls the view down only with "follow new output" on (Settings › UI).
+    const stick = toBottom || (UI.get("codeFollow") && nearBottom(scroll, 140));
     const entries = [...X.steps.values()].sort((a, b) => a.seq - b.seq);
     const results = new Map();
     for (const e of entries) if (e.role === "toolResult" && e.toolCallId) results.set(e.toolCallId, e);
@@ -181,6 +182,8 @@ const CodeChat = (() => {
     }
     box.replaceChildren(...nodes);
     if (stick) scroll.scrollTop = scroll.scrollHeight;
+    // Output below the view, without a scroll to say so: Latest shows.
+    scroll.parentElement.querySelector(".jump")?.classList.toggle("show", !nearBottom(scroll, 200));
   }
 
   // A node made once per entry (or block) object: a new object (it changed) makes a new node.

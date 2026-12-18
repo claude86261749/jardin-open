@@ -1675,6 +1675,9 @@ function section(key, title, open, ...kids) {
 }
 
 function settingsNodes(open) {
+  // A code session has its own details there (code.js).
+  const session = typeof Code !== "undefined" ? Code.sessionPanel() : null;
+  if (session) return session;
   const t = settingsTarget();
   const head = h("div", { class: "set-head" }, h("h2", {}, "Run settings"),
     h("div", { style: "display:flex;gap:2px" },
@@ -2534,11 +2537,22 @@ function runnerPanel() {
 
 // ------------------------------------------------------------------ UI preferences (this browser)
 
-const UI_DEFAULTS = { theme: "system", askLongPaste: true, turnsRail: true };
+const UI_DEFAULTS = { theme: "system", askLongPaste: true, turnsRail: true, codeDock: true, codeFollow: false };
 const UI = {
   get(k) { const v = store(k === "theme" ? "theme" : `ui:${k}`); return v ?? UI_DEFAULTS[k]; },
-  set(k, v) { store(k === "theme" ? "theme" : `ui:${k}`, v); if (k === "theme") applyTheme(); if (k === "turnsRail") updateRailSoon(true); },
+  set(k, v) {
+    store(k === "theme" ? "theme" : `ui:${k}`, v);
+    if (k === "theme") applyTheme();
+    if (k === "turnsRail") updateRailSoon(true);
+    if (k === "codeDock") applyLayout();
+  },
 };
+// A code session's message box: docked along the bottom (the default), or a card floating over
+// the end of the conversation.
+function applyLayout() {
+  document.documentElement.dataset.ccDock = UI.get("codeDock") ? "on" : "off";
+}
+applyLayout();
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const pref = UI.get("theme");
@@ -2568,6 +2582,8 @@ function uiPanel() {
     h("p", { class: "help", style: "margin-top:0" }, "How this page looks and behaves. Kept in this browser."),
     row("Theme", "System follows your computer's light or dark setting.", seg),
     row("Conversation turns rail", "The dashes by the scrollbar that preview and jump to your messages.", toggle("turnsRail")),
+    row("Code: message box at the bottom", "A code session's message box sits along the bottom of the window, under the conversation. Off: a card floating over its end.", toggle("codeDock")),
+    row("Code: follow new output", "A code session's conversation scrolls to what the agent writes as it comes in, while you're at its end. Off: it stays where you are; Latest takes you down.", toggle("codeFollow")),
     row("Ask before pasting long text", `Pasting ${LONG_PASTE_CHARS.toLocaleString()}+ characters or ${LONG_PASTE_LINES}+ lines offers to attach it as a file instead.`, toggle("askLongPaste")),
   ];
 }

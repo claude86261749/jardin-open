@@ -62,6 +62,7 @@ const Code = (() => {
       if (mode() === "code") renderSidebar();
       if (S.view.kind === "code" && S.view.id === e.session.id) {
         renderTopbar();
+        renderSettings();
         if (old?.running && !e.session.running) showStopped(e.session);
         if (e.session.running) CodeChat.onState(e.session.screen || C.termState, true, e.session);
         if (!old?.running && e.session.running && !C.ws) mountTerminal(e.session.id);
@@ -78,7 +79,7 @@ const Code = (() => {
       if (C.overview) { C.overview.accounts = e.accounts; C.overview.default_account = e.default_account; }
       if ($("#code-accounts")) showPrefsTab("accounts");
       if (S.view.kind === "code" && !S.view.id) rerender();
-      else if (S.view.kind === "code") renderTopbar();
+      else if (S.view.kind === "code") { renderTopbar(); renderSettings(); }
     } else if (e.type === "code_projects") {
       if (C.overview) C.overview.projects = e.projects;
       if (mode() === "code") renderSidebar();
@@ -173,13 +174,13 @@ const Code = (() => {
     delete $("#view").dataset.mounted;
     if (!C.overview) await load();
     renderSidebar();
-    renderSettings();
     await rerender();
   }
 
   async function rerender() {
     const v = S.view;
     renderTopbar();
+    renderSettings();
     if (v.kind === "signin") return viewSignin(v.id === "new" ? null : v.id);
     if (v.kind === "code" && v.id) return viewSession(v.id);
     if (v.kind === "project") return viewProject(v.id);
@@ -206,24 +207,10 @@ const Code = (() => {
       if (!s) return nodes.push(title("Session"));
       const t = h("h1", { class: "title", title: "Rename", tabindex: "0", onclick: () => rename(s, t) }, s.title);
       nodes.push(t);
-      const pi = agentOf(s) === "pi";
-      nodes.push(h("span", { class: "chip", title: pi ? "pi: no guard (pi sends no telemetry); it reaches the provider you set up directly" : "agy, behind the guard" }, icon("code"), agentOf(s)));
-      if (!pi) nodes.push(guardChip(s));
-      nodes.push(h("button", { class: "chip runs-chip", title: "How this session is set up: what it may do and reach", "aria-haspopup": "dialog",
-        onclick: (e) => runsWith(s, e.currentTarget) }, icon("setup"), h("span", { class: "lbl" }, "Runs with")));
-      const odd = s.unmatched_inputs || 0;
-      nodes.push(h("button", { class: `chip inputs${odd ? " warn" : ""}`, onclick: () => inputLog(s),
-        title: odd ? `${odd} input${odd > 1 ? "s" : ""} reached ${agentOf(s)} that this app didn't send. Click to see them.` : `Everything this app sent to ${agentOf(s)}`,
-        "aria-label": odd ? `Input log: ${odd} input${odd > 1 ? "s" : ""} this app didn't send` : "Input log" },
-        icon("log"), h("span", { class: "lbl" }, "Input log"), odd ? h("span", { class: "warn-badge" }, icon("warn"), String(odd)) : null));
-      const acct = accountOf(s.account);
-      nodes.push(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
-        : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
-        onclick: () => changeAccount(s) }, icon("person"), accountName(acct)));
-      if (!pi && (s.colab_available || s.colab)) {
-        nodes.push(h("button", { class: `chip${s.colab ? " on" : ""}`, title: s.colab ? "Colab access is on: the session has the Colab-only credential. Click to switch it off (next start)."
-          : "Colab access is off. Click to switch it on (next start).", onclick: () => toggleColab(s) }, s.colab ? "Colab: on" : "Colab: off"));
-      }
+      // The rest is in the right column (sessionPanel), so the conversation keeps the height.
+      // What needs you shows here as well: a stop by the guard, input this app didn't send.
+      if (s.guard?.violation) nodes.push(guardChip(s));
+      if (s.unmatched_inputs) nodes.push(inputsChip(s));
     } else if (v.kind === "code") nodes.push(title("Code"));
     else if (v.kind === "repos") nodes.push(title("Repositories"));
     else if (v.kind === "repo") nodes.push(title(v.id));
@@ -241,11 +228,71 @@ const Code = (() => {
     if (v.kind === "code" && v.id) {
       const s = C.sessions.get(v.id);
       if (!s) return;
-      if (agentOf(s) === "agy") nodes.push(iconButton("shield", "What the guard let through", () => guardLog(s), "guard-btn"));
+      nodes.push(paneSeg(s));
       nodes.push(s.running ? iconButton("stop", "Stop the session (Resume carries on the conversation)", () => stopSession(s))
         : iconButton("play", "Resume", () => startSession(s)));
-      nodes.push(iconButton("trash", "Delete session", () => deleteSession(s)));
+      nodes.push(iconButton("tune", "The session: its agent, account, repositories and setup", () => toggleSettings()));
     }
+  }
+
+  // Chat or terminal (setPane).
+  function paneSeg(s) {
+    return h("div", { class: "seg usage-seg small pane-seg", role: "radiogroup", "aria-label": "Show the session as" },
+      [["chat", "Chat"], ["terminal", "Terminal"]].map(([k, label]) => h("button", { "data-pane": k, role: "radio",
+        class: C.pane === k ? "on" : "", "aria-checked": String(C.pane === k),
+        title: k === "chat" ? `${agentOf(s)}'s conversation as a chat; what you send is pasted into ${agentOf(s)}` : `${agentOf(s)}'s own terminal`,
+        onclick: () => setPane(k) }, label)));
+  }
+
+  function inputsChip(s) {
+    const odd = s.unmatched_inputs || 0;
+    return h("button", { class: `chip inputs${odd ? " warn" : ""}`, onclick: () => inputLog(s),
+      title: odd ? `${odd} input${odd > 1 ? "s" : ""} reached ${agentOf(s)} that this app didn't send. Click to see them.` : `Everything this app sent to ${agentOf(s)}`,
+      "aria-label": odd ? `Input log: ${odd} input${odd > 1 ? "s" : ""} this app didn't send` : "Input log" },
+      icon("log"), h("span", { class: "lbl" }, "Input log"), odd ? h("span", { class: "warn-badge" }, icon("warn"), String(odd)) : null);
+  }
+
+  // ------------------------------------------------------------ a session, in the right column
+  // Everything about a session but its conversation: the agent and its guard, the account, what
+  // it works on, how it's set up. Shown where chats have their run settings (the tune button
+  // in the top bar shows and hides it).
+  function sessionPanel() {
+    const s = S.view.kind === "code" && S.view.id ? C.sessions.get(S.view.id) : null;
+    if (!s) return null;
+    const pi = agentOf(s) === "pi";
+    const acct = accountOf(s.account);
+    const prs = C.prs.filter((p) => p.session === s.id);
+    const field = (text) => h("label", { class: "field" }, text);
+    const chips = (...kids) => h("div", { class: "set-chips" }, kids);
+    return [
+      h("div", { class: "set-head" }, h("h2", {}, "Session"),
+        iconButton("close", "Hide the session's details", () => toggleSettings(false))),
+      h("p", { class: "set-sub" }, s.running ? `${agentOf(s)} is running.` : `Stopped. ${s.conversation ? "Resume carries on the conversation." : "Resume starts it again."}`),
+      h("div", { class: "card" },
+        field("Agent"),
+        h("p", { class: "help", style: "margin:0 0 8px" }, pi ? "pi, with no guard: pi sends no telemetry, and reaches the provider you set up directly."
+          : "agy, behind the guard: nothing with content leaves until agy's own check says telemetry is off."),
+        pi ? null : chips(guardChip(s), h("button", { class: "chip", onclick: () => guardLog(s) }, icon("shield"), "What the guard let through")),
+        field("Account"),
+        chips(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
+          : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
+          onclick: () => changeAccount(s) }, icon("person"), accountName(acct)),
+          !pi && (s.colab_available || s.colab) ? h("button", { class: `chip${s.colab ? " on" : ""}`, onclick: () => toggleColab(s),
+            title: s.colab ? "Colab access is on: the session has the Colab-only credential. Click to switch it off (next start)."
+              : "Colab access is off. Click to switch it on (next start)." }, s.colab ? "Colab: on" : "Colab: off") : null)),
+      h("div", { class: "card" },
+        field("Works on"),
+        chips(
+          s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
+          s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
+          h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository")),
+        prs.length ? [field("Pull requests"), chips(prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)))] : null),
+      h("div", { class: "card" },
+        field("Runs with"),
+        h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
+        chips(inputsChip(s))),
+      h("div", { class: "set-actions" }, h("button", { class: "small danger", onclick: () => deleteSession(s) }, icon("trash"), "Delete session")),
+    ];
   }
 
   function guardChip(s) {
@@ -661,7 +708,7 @@ const Code = (() => {
           h("button", { class: "small", onclick: () => { navigator.clipboard?.writeText(p.path).then(() => toast("Copied"), fail); } }, "Copy path")),
         h("p", { class: "help" }, "Kept between sessions, and not a git repository: every session of the project works in it (it's the agent's working folder), with the session's own clone of each of its repositories mounted inside it by the repository's name. Put data, models and other big files here, outside the repositories; the agent is told not to commit them or make the folder a repository. Sessions of the project running at the same time share it.")),
       h("h3", {}, "Repositories for new sessions"),
-      p.repos.length ? h("div", { class: "session-meta" }, p.repos.map((r) => h("a", { class: "chip", href: `#repo/${encodeURIComponent(r.name)}` }, icon("repo"), r.name, r.base ? ` · from ${r.base}` : "")))
+      p.repos.length ? h("div", { class: "set-chips", style: "margin:2px 0 8px" }, p.repos.map((r) => h("a", { class: "chip", href: `#repo/${encodeURIComponent(r.name)}` }, icon("repo"), r.name, r.base ? ` · from ${r.base}` : "")))
         : h("p", { class: "help" }, "None: pick them for each session, or Edit."),
       h("h3", {}, `Sessions (${sessions.length})`),
       sessions.length ? sessionTable(sessions) : h("p", { class: "help" }, "None yet."),
@@ -790,18 +837,7 @@ const Code = (() => {
   function viewSession(sid) {
     const s = C.sessions.get(sid);
     if (!s) { fill($("#view"), h("div", { class: "page" }, h("p", { class: "help" }, "No such session."))); return; }
-    const prs = C.prs.filter((p) => p.session === sid);
-    const paneSeg = h("div", { class: "seg usage-seg small pane-seg", role: "radiogroup", "aria-label": "Show the session as" },
-      [["chat", "Chat"], ["terminal", "Terminal"]].map(([k, label]) => h("button", { "data-pane": k, role: "radio",
-        title: k === "chat" ? `${agentOf(s)}'s conversation as a chat; what you send is pasted into ${agentOf(s)}` : `${agentOf(s)}'s own terminal`,
-        onclick: () => setPane(k) }, label)));
     const view = h("div", { class: "page code-page term-page" }, h("div", { class: "inner wide" },
-      h("div", { class: "session-meta" },
-        s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
-        s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
-        h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository"),
-        prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)),
-        h("span", { class: "grow" }), paneSeg),
       CodeChat.pane(sid, { send, request, showTerminal: () => setPane("terminal"), resume: () => startSession(C.sessions.get(sid) || s) }),
       h("div", { class: "term-box" }),
       h("div", { class: "term-keys", role: "group", "aria-label": "Keys" },
@@ -856,7 +892,7 @@ const Code = (() => {
       await api("POST", `/api/code/sessions/${s.id}/start`, termSize($(".term-box")));
       const fresh = await api("GET", `/api/code/sessions/${s.id}`);
       C.sessions.set(s.id, fresh);
-      if (S.view.kind === "code" && S.view.id === s.id) { renderTopbar(); fill($(".term-box")); mountTerminal(s.id); }
+      if (S.view.kind === "code" && S.view.id === s.id) { renderTopbar(); renderSettings(); fill($(".term-box")); mountTerminal(s.id); }
     } catch (e) { fail(e); }
   }
 
@@ -891,6 +927,7 @@ const Code = (() => {
       const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { colab: !s.colab });
       C.sessions.set(s.id, fresh);
       renderTopbar();
+      renderSettings();
       toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `Colab access ${fresh.colab ? "on" : "off"}`);
     } catch (e) { fail(e); }
   }
@@ -912,7 +949,8 @@ const Code = (() => {
   }
 
   // ------------------------------------------------------------ how a session runs, and what reached it
-  // "Runs with": what the server set the session up with (session.declared), in plain words.
+  // "Runs with" (the session's panel): what the server set the session up with (session.declared),
+  // in plain words.
   function declaredLines(s) {
     const d = s.declared;
     if (!d) return [{ ic: "setup", text: "The server didn't say how this session is set up." }];
@@ -933,27 +971,6 @@ const Code = (() => {
       (d.mcp || []).length ? { ic: "tab", text: ["MCP servers: ", h("span", { class: "mono" }, d.mcp.join(", "))] } : { ic: "tab", text: "No MCP servers" },
       d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
     ].filter(Boolean);
-  }
-
-  function runsWith(s, anchor) {
-    if ($(".popover.runs")) return closePopover();
-    closePopover();
-    const odd = s.unmatched_inputs || 0;
-    const body = [
-      h("h3", {}, "Runs with"),
-      h("p", { class: "help", style: "margin:0 0 6px" }, "How the server set up this session: what it may do and reach."),
-      h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
-      odd ? h("div", { class: "notice warn", style: "margin-top:10px;padding:8px 10px" }, h("b", {}, `${odd} input${odd > 1 ? "s" : ""} this app didn't send. `),
-        h("button", { class: "link", onclick: () => { closePopover(); inputLog(s); } }, "See the input log")) : null,
-    ];
-    const r = anchor.getBoundingClientRect(), mr = $("#main").getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left - mr.left, mr.width - Math.min(420, window.innerWidth - 24) - 8));
-    const pop = h("div", { class: "popover runs", role: "dialog", "aria-label": "Runs with", style: `top:${r.bottom - mr.top + 6}px;left:${left}px` }, body);
-    $("#main").append(pop);
-    const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
-    const esc = (e) => { if (e.key === "Escape") closePopover(); };
-    setTimeout(() => { document.addEventListener("mousedown", away); document.addEventListener("keydown", esc); });
-    popoverClose = () => { pop.remove(); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); popoverClose = null; };
   }
 
   // The input log: everything the app sent to the agent (newest first), and on top, anything the
@@ -1086,7 +1103,7 @@ const Code = (() => {
       if (m.type === "exit") {
         C.exit = m;
         term.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
-        if (sid !== "account") api("GET", `/api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSidebar(); showStopped(s); }).catch(() => {});
+        if (sid !== "account") api("GET", `/api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s); }).catch(() => {});
       }
     };
     ws.onclose = () => {
@@ -1507,5 +1524,5 @@ const Code = (() => {
     try { S.runner = await api("PUT", "/api/runner-settings", { ...S.runner, [key]: value }); toast("Saved"); } catch (e) { fail(e); }
   }
 
-  return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, newSession, settingsPanel, accountsPanel, closeTerminal, load, retheme };
+  return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, sessionPanel, newSession, settingsPanel, accountsPanel, closeTerminal, load, retheme };
 })();

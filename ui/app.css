@@ -634,8 +634,6 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .code-page .inner.wide { max-width: none; }
 .term-page { display: flex; flex-direction: column; padding-bottom: 12px; }
 .term-page .inner { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
-.session-meta { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
-.session-meta a.chip { text-decoration: none; }
 .pr-chip.merged { color: var(--tag-blue); }
 .term-box { flex: 1; min-height: 260px; border-radius: 12px; background: var(--term-bg); border: 1px solid var(--border); padding: 6px 4px 6px 8px; overflow: hidden; position: relative; }
 .term-box .xterm { height: 100%; }
@@ -649,8 +647,6 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 @media (max-width: 700px) { .term-keys, .term-line { display: flex; } .term-page { padding-left: 8px; padding-right: 8px; } }
 
 /* ---------- a code session as a chat (codechat.js) */
-.session-meta { align-items: center; }
-.session-meta .grow { flex: 1; }
 .term-page[data-pane="chat"] .term-box, .term-page[data-pane="chat"] .term-keys, .term-page[data-pane="chat"] .term-line { display: none !important; }
 .term-page[data-pane="terminal"] .code-chat { display: none; }
 .term-page[data-pane="chat"] { padding-bottom: 0; }
@@ -725,13 +721,17 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .cc-ask .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cc-composer { padding: 0 24px 14px; }
 .cc-composer .bar .small { font-size: 12.5px; }
+/* Docked (Settings › UI, the default): a bar along the bottom of the window, under the
+   conversation, which ends at its edge instead of fading out behind a card. */
+:root[data-cc-dock="on"] .code-chat .cc-scroll { -webkit-mask: none; mask: none; padding-bottom: 16px; }
+:root[data-cc-dock="on"] .cc-composer { padding: 0; background: var(--bg); border-top: 1px solid var(--border); }
+:root[data-cc-dock="on"] .cc-composer .composer-card { max-width: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 10px 16px 6px 24px; }
+:root[data-cc-dock="on"] .cc-composer .composer-note { margin: 0 auto 8px; background: none; }
 @media (max-width: 700px) {
   .code-chat { margin: 0 -8px; }
   .cc-scroll { padding: 8px 12px 20px; }
   .cc-live, .cc-composer { padding-left: 8px; padding-right: 8px; }
   .cc-detail { margin-left: 8px; }
-  .session-meta .grow { display: none; }
-  .pane-seg { margin-left: auto; }
 }
 .repo-pick { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
 .repo-row { display: flex; align-items: center; gap: 8px; }
@@ -872,7 +872,6 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .empty-state p b { color: var(--text); }
 
 /* ---------- a session's setup ("Runs with") and what reached the agent ("Input log") */
-.popover.runs { width: min(420px, calc(100vw - 24px)); }
 .runs-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 0; font-size: 13px; }
 .runs-list li { display: grid; grid-template-columns: 20px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); align-items: start; }
 .runs-list li:first-child { border-top: 0; }
@@ -891,28 +890,22 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .input-log td.hash { color: var(--muted); }
 .input-log tbody tr { cursor: default; }
 .input-kind { font-size: 11.5px; font-weight: 600; border-radius: 6px; padding: 1px 6px; background: var(--surface); white-space: nowrap; }
-/* A session's top bar has many chips: when it's narrow, these two show their icon only (the
-   title says what they are) and the session's title keeps some room. */
-#topbar { container: topbar / inline-size; }
-@media (min-width: 601px) {
-  #topbar:has(.runs-chip) .title { min-width: 7em; flex: 0 1 auto; }
-  #topbar > .chip { flex-shrink: 1; min-width: 0; overflow: hidden; }
-  #topbar > .chip.guard, #topbar > .chip.runs-chip, #topbar > .chip.inputs { flex-shrink: 0; }
-}
+/* A session's top bar: its title, a chip for what needs you (a guard stop, input this app
+   didn't send), Chat/Terminal, Stop or Resume, and the button for its panel. The rest is in the
+   panel (the right column). */
 #topbar > .chip > svg { flex: none; }
-@container topbar (max-width: 1100px) {
-  .chip.runs-chip .lbl, .chip.inputs .lbl { display: none; }
-  .chip.runs-chip, .chip.inputs { padding: 3px 7px; }
-}
+#topbar .pane-seg { flex: none; }
+/* Its rows of chips. */
+.set-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.set-chips a.chip { text-decoration: none; }
+#settings .runs-list { margin: 0 0 8px; font-size: 12.5px; }
 @media (max-width: 600px) {
-  /* Phones, in a session: the guard's button is the chip's twin, and the status pill is its lamp. */
-  #topbar:has(.runs-chip) .guard-btn { display: none; }
-  #topbar:has(.runs-chip) .status-pill { font-size: 0; gap: 0; padding: 9px; }
-  /* Phones: "Runs with" as its icon, and the input log only when it has a warning. */
-  #topbar .chip.runs-chip, #topbar .chip.inputs.warn { display: inline-flex; font-size: 0; gap: 0; padding: 5px 7px; flex: none; }
+  /* Phones: the warnings as their icon and count, and the status pill as its lamp. */
+  #topbar .chip.inputs.warn { display: inline-flex; font-size: 0; gap: 0; padding: 5px 7px; flex: none; }
   #topbar .chip.inputs .warn-badge { font-size: 11.5px; margin-left: 4px; }
-  #topbar .chip.runs-chip svg, #topbar .chip.inputs svg { width: 17px; height: 17px; }
+  #topbar .chip.inputs svg { width: 17px; height: 17px; }
   #topbar .chip.inputs .warn-badge svg { width: 12px; height: 12px; }
+  #topbar:has(.pane-seg) .status-pill { font-size: 0; gap: 0; padding: 9px; }
 }
 
 /* ---------- an agent's request to merge a pull request: yours to grant */
