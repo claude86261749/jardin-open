@@ -7,6 +7,36 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+webpki-roots.workspace = true
+# x509-parser: to sign leaf certificates with a CA certificate made by an earlier run.
+rcgen = { workspace = true, features = ["x509-parser"] }
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+flate2.workspace = true
+rustix.workspace = true
+bytes = "1"
+time = "0.3"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+tokio-util.workspace = true
+# Decoders for the two bodies the guard reads (compressed as agy or Google chose), as
+# mitmproxy read them: gzip and deflate (flate2), br, zstd.
+brotli-decompressor = "5"
+ruzstd = "0.8"
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

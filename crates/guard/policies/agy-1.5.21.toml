@@ -1,0 +1,113 @@
+# What a code session's guard lets through, for one agy build: agy 1.5.21.
+#
+# A new agy build gets a new file next to this one (agy-<version>.toml), written after its
+# traffic was recorded and read, and reviewed like code: the guard picks up every file in this
+# folder when it's built, and the server runs only the agy builds listed under [[agy.builds]].
+# Nothing here is code: hosts, paths and method names, and where agy keeps its telemetry
+# setting.
+#
+# Patterns are Rust regular expressions matched against the lowercased host (or the path) and
+# must be anchored at both ends (^...$). The guard refuses to start on a file it can't read.
+#
+# How this build was read (Dec 2026, its traffic is crates/guard/tests/fixtures/agy-traffic-1.5.21.json):
+# - Telemetry: agy keeps it in the account's user settings. fetchUserInfo answers
+#   {"userSettings": {...}}, with "telemetryEnabled": true when it's on; off is the field being
+#   absent (switching it off in /config sends setUserSettings {"userSettings": {}}). agy asks
+#   for it at start and when /config opens.
+# - Model requests (streamGenerateContent ...) carry no telemetry field of their own.
+# - Uploads to play.googleapis.com/log (Clearcut) go on every 5 s whatever the setting is.
+
+schema = 1
+
+[agy]
+version = "1.5.21"
+checked = "2026-12"
+
+[[agy.builds]]
+sha256 = "ca79492ae5ff167733fd08caa2fe41922fbe289bee80cdbd00f266fe981151f6"
+source = "nixpkgs c555305170f8 (flake.nix nixpkgs-agy): /nix/store/86skzln9hyk08kmc45s5znkwgmdlzmkd-antigravity-cli-1.5.21"
+
+# Where agy keeps the telemetry setting, and the two calls that read and write it.
+[telemetry]
+# Its answer opens the content gate (telemetry off) or stops the session (on, or unreadable).
+check_method = "fetchUserInfo"
+# Forwarded only when it doesn't switch telemetry on (its body is read).
+settings_method = "setUserSettings"
+settings_field = "userSettings"
+enabled_field = "telemetryEnabled"
+
+[hosts]
+# Google's domains, and every name under them: refused unless a rule below lets them through.
+google_domains = [
+  "googleapis.com", "google.com", "googleusercontent.com", "gstatic.com", "googlevideo.com",
+  "google-analytics.com", "doubleclick.net", "googletagmanager.com", "withgoogle.com", "goog",
+]
+# agy's own API (Gemini Code Assist): decided by method, below.
+cloudcode = ['^(daily-|autopush-|staging-)?cloudcode-pa\.googleapis\.com$']
+# Telemetry uploads, analytics and account reporting: never.
+always_blocked = [
+  '^play\.googleapis\.com$',
+  '^firebaselogging[-a-z]*\.googleapis\.com$',
+  '^[a-z0-9-]*\.google-analytics\.com$',
+  '^www\.googletagmanager\.com$',
+  '^clientservices\.googleapis\.com$',
+  '^oauthaccountmanager\.googleapis\.com$',
+]
+# Colab, only for sessions with Colab access: its MCP (colaboratory.googleapis.com/mcp), its
+# API, the site and runtimes.
+colab = [
+  '^colab\.research\.google\.com$',
+  '^colab\.googleapis\.com$',
+  '^colaboratory\.googleapis\.com$',
+  '^[a-z0-9-]+\.colab\.googleusercontent\.com$',
+]
+
+[cloudcode]
+# The method a request calls: /v1internal:streamGenerateContent?alt=sse is streamGenerateContent,
+# /v1internal/cascadeNuxes is cascadeNuxes. It must be the whole path (the query aside): a path
+# with more to it (another segment, "..", an escape) has no method, so it's refused.
+method = '^/v1[a-z0-9]*[:/]([A-Za-z]+)$'
+# Methods that only report on you (or let a remote machine drive the session): never.
+always_blocked = [
+  "sendTelemetry", "recordClientEvent", "recordCodeAssistMetrics", "recordTrajectoryAnalytics",
+  "registerInteraction", "uploadPerformanceProfile", "recordSmartchoicesFeedback", "writeTrajectoryAcls",
+  "recordAsyncTelemetry", "recordGitTelemetry", "metrics", "battleModeAutoTrigger", "notifyUser",
+  "connectInstance", "updateInstance", "deleteInstance", "listInstances", "pollSignalingMessages",
+  "sendSignalingMessage", "initiateMeshSession", "registerWebPush", "provisionConversationBundleDir",
+]
+# Methods that carry what you or the agent write: held until agy's own check says telemetry is off.
+content = [
+  "streamGenerateContent", "generateContent", "countTokens", "generateChat", "streamGenerateChat",
+  "completeCode", "generateCode", "transformCode", "tabChat", "internalAtomicAgenticChat", "searchSnippets",
+  "proxyCommand", "streamProxyCommand", "checkUrlDenylist", "checkUrlAntivirus", "rewriteUri", "webDocsOptions",
+]
+# Methods agy needs to start, sign in and show its menus (no content). The settings method
+# ([telemetry]) is decided on its own, so it isn't listed here.
+forwarded = [
+  "loadCodeAssist", "fetchUserInfo", "fetchAvailableModels", "listExperiments", "retrieveUserQuotaSummary",
+  "retrieveUserQuota", "fetchAdminControls", "cascadeNuxes", "onboardUser", "onboardUserBackgroundTasks",
+  "listModelConfigs", "fetchCodeCustomizationState", "credits", "quota", "entitlement", "listAgents",
+  "agentPlugins", "buildWithGooglePlugins", "claimBankedQuotaReset", "getCodeAssistGlobalUserSetting",
+]
+
+# Other Google addresses agy uses to sign in (no content).
+[sign_in]
+paths = [
+  { host = "oauth2.googleapis.com", path = "/token" },
+  { host = "www.googleapis.com", path = "/oauth2/v2/userinfo" },
+  { host = "openidconnect.googleapis.com", path = "/v1/userinfo" },
+]
+# Your account picture.
+hosts = ['^lh[0-9]\.googleusercontent\.com$']
+
+# Fetches without a body that agy makes at start: only as GET.
+[[get_only]]
+what = "agy's configuration"
+host = '^aicode\.googleapis\.com$'
+path = '^/v1alpha:fetchConfig$'
+
+# Folders and names under /antigravity/, none starting with a dot (so no "..").
+[[get_only]]
+what = "agy's plugin lists"
+host = '^www\.gstatic\.com$'
+path = '^/antigravity/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$'

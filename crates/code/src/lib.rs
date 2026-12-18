@@ -707,7 +707,7 @@ impl Code {
                     env.push(("AGY_COLAB_CREDS".into(), self.accounts.colab_file(row.account.as_deref()).to_string_lossy().into()));
                 }
             }
-            let g = guard::GuardSession::start(&folder, &self.ca_dir, colab, sid == "account")
+            let g = guard::GuardSession::start(&folder, &self.ca_dir, colab, sid == "account", a["sha256"].as_str())
                 .await
                 .map_err(|e| ApiError::bad_request(format!("The guard didn't start: {e:#}")))?;
             env.push(("AGY_GUARD_SOCK".into(), folder.join("guard/guard.sock").to_string_lossy().into()));
