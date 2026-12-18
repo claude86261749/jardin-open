@@ -1,4 +1,4 @@
-// AI Studio Local: the UI. All data comes from and goes to the local server; drafts are
+// Jardin: the UI. All data comes from and goes to the local server; drafts are
 // also kept in this browser (localStorage) so nothing you type is lost.
 "use strict";
 
@@ -66,14 +66,6 @@ function icon(name) {
 }
 function iconButton(name, title, onclick, cls = "") {
   return h("button", { class: `icon ${cls}`, title, "aria-label": title, onclick }, icon(name));
-}
-
-// A dithered picture (art/, made by crates/dither): one 1-bit mask per colour, each filled with
-// the theme's colour for it. size: "garden" or "small". Decoration only: hidden from screen readers.
-const ART_INKS = { garden: ["blue", "accent", "green"], sprout: ["blue", "accent", "green"], saplings: ["blue", "accent", "green"], branches: ["blue", "accent", "green"] };
-function artPicture(name, size = "small") {
-  return h("div", { class: `art ${size}`, "aria-hidden": "true" },
-    (ART_INKS[name] || []).map((ink) => h("i", { class: ink, style: `--m:url(/static/art/${name}-${ink}.png)` })));
 }
 
 async function api(method, path, body, raw = false) {
@@ -426,7 +418,7 @@ function renderSidebar() {
   }
   if (!own.length) {
     nodes.push(q || S.chats.size ? h("div", { class: "list-empty" }, q ? "No chats match" : "Your chats appear here")
-      : h("div", { class: "list-empty with-art" }, artPicture("sprout"), "No chats yet. Your chats appear here."));
+      : h("div", { class: "list-empty" }, "No chats yet. Your chats appear here."));
   }
 
   const batches = [...S.batches.values()].sort((a, b) => b.created - a.created);
@@ -837,8 +829,7 @@ function welcome() {
       : "Runs in a Temporary chat in Google AI Studio. The chat is kept here, on this computer."),
     h("div", { class: "facts" },
       h("button", { class: "chip", onclick: () => toggleSettings(true) }, `${PROVIDER_LABEL[p]} · ${modelName(S.chat.settings.model, p)}`),
-      h("span", { class: "chip" }, "Temporary chats only")),
-    artPicture("garden", "garden"));
+      h("span", { class: "chip" }, "Temporary chats only")));
 }
 
 // What a message looks like on screen depends on these; a node is rebuilt only when they change.
@@ -1671,10 +1662,6 @@ function renderSettings() {
   const scroll = panel.scrollTop;
   const open = Object.fromEntries($$("details[data-key]", panel).map((d) => [d.dataset.key, d.open]));
   fill(panel, settingsNodes(open));
-  // Nothing to set (no chat open): the empty column gets a band at its foot.
-  const empty = !settingsTarget();
-  panel.classList.toggle("empty", empty);
-  if (empty) panel.append(h("div", { class: "band-foot", "aria-hidden": "true" }));
   panel.scrollTop = scroll;
   if (focusKey) {
     const el = panel.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);

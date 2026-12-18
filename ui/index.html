@@ -14,7 +14,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<title>AI Studio Local</title>
+<title>Jardin</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23c8a548' d='M12 2c.4 4.9 5.1 9.6 10 10-4.9.4-9.6 5.1-10 10-.4-4.9-5.1-9.6-10-10 4.9-.4 9.6-5.1 10-10z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/katex/katex.min.css">
 <link rel="stylesheet" href="/static/xterm/xterm.css">
@@ -26,9 +26,9 @@
 <div id="app">
   <aside id="sidebar" aria-label="Chats">
     <div class="side-head">
-      <a class="brand" href="#new" title="AI Studio Local">
+      <a class="brand" href="#new" title="Jardin">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.4 4.9 5.1 9.6 10 10-4.9.4-9.6 5.1-10 10-.4-4.9-5.1-9.6-10-10 4.9-.4 9.6-5.1 10-10z"/></svg>
-        <span>AI Studio Local</span>
+        <span>Jardin</span>
       </a>
     </div>
     <div class="new-row">
@@ -62,6 +62,8 @@
 
   <aside id="settings" aria-label="Run settings"></aside>
 </div>
+<!-- The landscape along the bottom of the window, behind everything (app.css: #scene). -->
+<div id="scene" aria-hidden="true"><i class="blue"></i><i class="green"></i><i class="accent"></i></div>
 <div id="modal-root"></div>
 <div id="toasts" aria-live="polite"></div>
 <script src="/static/katex/katex.min.js"></script>

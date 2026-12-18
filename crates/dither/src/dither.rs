@@ -109,8 +109,38 @@ pub struct Options {
     pub scan: Scan,
     /// How far the threshold moves either way for each pixel (0: not at all; 0.25: from ¼ to ¾).
     pub jitter: f32,
-    /// The seed for the jitter.
+    /// Below this value the threshold moves much further (from 0.05 to 0.95, seeded): in very
+    /// light areas (thin fog) the first dots scatter instead of starting along the line where
+    /// the carried error first reaches ½. The error still diffuses, so the dots stay evenly
+    /// spread and the density is kept. 0: off.
+    pub sparse: f32,
+    /// The seed for the jitter and the scattered dots.
     pub seed: u64,
+}
+
+/// Dithers a field that repeats across (its right edge continues into its left one) so the
+/// mask can be repeated side by side too. The field is extended by `margin` columns on each
+/// side, taken from the other end, and dithered whole; the middle is kept. Both edges of the
+/// result are then in the middle of the same texture, so where the tiles meet there's no line
+/// of fresh error diffusion, only more of the same grain.
+pub fn dither_wrapped(field: &Field, opts: Options, margin: usize) -> Mask {
+    let (w, h) = (field.width(), field.height());
+    if w == 0 {
+        return Mask::new(0, h);
+    }
+    let m = margin.min(w);
+    let wide = Field::from_fn(w + 2 * m, h, |x, y| {
+        let sx = ((x as usize) + w - m) % w;
+        field.get(sx, y as usize)
+    });
+    let full = dither(&wide, opts);
+    let mut out = Mask::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            out.set(x, y, full.get(x + m, y));
+        }
+    }
+    out
 }
 
 /// Dithers `field` to a mask, with a fixed threshold of ½.
@@ -153,6 +183,12 @@ pub fn dither(field: &Field, opts: Options) -> Mask {
             // carried to it with it: a shape's outline stays where the field puts it.
             let value = field.get(x, y);
             let exact = value <= 0.0 || value >= 1.0;
+            // In very light areas the threshold moves much more: the first dots don't line up.
+            let threshold = if !exact && value < opts.sparse {
+                0.5 + 0.45 * (2.0 * rng.next_f32() - 1.0)
+            } else {
+                threshold
+            };
             let on = if exact {
                 value >= 1.0
             } else {
@@ -291,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn sparse_areas_keep_the_density() {
+        let f = Field::constant(200, 200, 0.03);
+        let m = dither(
+            &f,
+            Options {
+                sparse: 0.07,
+                seed: 4,
+                ..Options::default()
+            },
+        );
+        assert!((m.density() - 0.03).abs() < 0.005, "{}", m.density());
+        // No line where dots start: the first rows have about as many as any others.
+        let first = m.density_in(0, 0, 200, 12);
+        assert!(first > 0.012, "{first}");
+    }
+
+    #[test]
     fn empty_and_solid_pixels_stay_so() {
         let f = Field::from_fn(64, 64, |x, _| if x < 32.0 { 0.0 } else { 0.97 });
         let m = dither(
@@ -306,6 +359,27 @@ mod tests {
             0.0,
             "error carried into an empty area never sets a pixel there"
         );
+    }
+
+    #[test]
+    fn wrapped_dithering_keeps_the_density_at_the_seam() {
+        let f = Field::from_fn(120, 60, |x, y| 0.3 + 0.4 * ((x / 120.0 + y / 60.0) % 1.0));
+        let m = dither_wrapped(
+            &f,
+            Options {
+                jitter: 0.12,
+                seed: 3,
+                ..Options::default()
+            },
+            60,
+        );
+        // The columns either side of the seam (the last and the first) have the field's density.
+        let left = m.density_in(0, 0, 6, 60);
+        let right = m.density_in(114, 0, 120, 60);
+        let want_left = (0..60).map(|y| f64::from(f.get(2, y))).sum::<f64>() / 60.0;
+        let want_right = (0..60).map(|y| f64::from(f.get(117, y))).sum::<f64>() / 60.0;
+        assert!((left - want_left).abs() < 0.06, "{left} vs {want_left}");
+        assert!((right - want_right).abs() < 0.06, "{right} vs {want_right}");
     }
 
     #[test]

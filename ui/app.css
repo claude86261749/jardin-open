@@ -1,4 +1,4 @@
-/* AI Studio Local in jardin's look: fog and paper, ink text, an ochre accent, IBM Plex Mono.
+/* Jardin's UI in jardin's look: fog and paper, ink text, an ochre accent, IBM Plex Mono.
    The colours, fonts and shapes are in tokens.css (light and dark: Settings › UI). */
 :root {
   --radius: var(--r-button); --radius-lg: var(--r-card); --side-w: 272px; --settings-w: 340px; --content-w: 800px;
@@ -786,41 +786,73 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .chip.account-chip.warn { color: var(--warn); }
 @media (hover: none) { .project-item .small-icon { opacity: 1; } }
 
-/* ---------- dithered art (art/*.png, made by crates/dither): 1-bit masks filled with the theme's
-   colours, scaled by whole numbers only so every pixel is the same size. Never behind text. */
-.art { position: relative; display: block; flex: none; pointer-events: none; user-select: none; }
-.art > i { position: absolute; inset: 0; -webkit-mask: var(--m) 0 0 / 100% 100% no-repeat; mask: var(--m) 0 0 / 100% 100% no-repeat;
-  image-rendering: pixelated; }
-.art > i.blue { background: var(--art-blue); }
-.art > i.green { background: var(--art-green); }
-.art > i.accent { background: var(--accent); }
-.art.garden { width: 560px; height: 200px; }   /* 280×100 at 2× */
-.art.small { width: 192px; height: 112px; }    /* 96×56 at 2× */
-.welcome .art.garden { margin-top: 40px; }
-@container welcome (max-width: 580px) { .welcome .art.garden { width: 280px; height: 100px; } }
-.welcome { container: welcome / inline-size; width: 100%; }
-.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: 18px 0 8px; }
-.empty-state .art { margin-bottom: 2px; }
+/* ---------- the landscape (art/land*.png, made by crates/dither): one dithered garden along the
+   bottom of the window, behind everything and across its whole width. The middle repeats; the ends
+   sit at the window's edges, and each end's silhouette takes the middle's colours out from behind
+   it. 1-bit masks filled with the theme's colours, at 2× with image-rendering: pixelated.
+   The columns are transparent over it; cards, inputs and answers keep their own solid surfaces,
+   and what scrolls fades out before it reaches the trees (see "fades" below). */
+#app { position: relative; z-index: 1; }
+#scene { position: fixed; left: 0; right: 0; bottom: 0; height: 320px; z-index: 0; pointer-events: none; user-select: none; }
+#scene > i { position: absolute; inset: 0; image-rendering: pixelated; }
+#scene > i.blue { background: var(--art-blue);
+  mask: url(/static/art/land-left-blue.png) left bottom / 440px 320px no-repeat,
+    url(/static/art/land-right-blue.png) right bottom / 480px 320px no-repeat,
+    url(/static/art/land-blue.png) left bottom / 1120px 320px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 320px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 320px no-repeat;
+  mask-composite: add, add, subtract, add; }
+#scene > i.green { background: var(--art-green);
+  mask: url(/static/art/land-left-green.png) left bottom / 440px 320px no-repeat,
+    url(/static/art/land-right-green.png) right bottom / 480px 320px no-repeat,
+    url(/static/art/land-green.png) left bottom / 1120px 320px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 320px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 320px no-repeat;
+  mask-composite: add, add, subtract, add; }
+#scene > i.accent { background: var(--accent); mask: url(/static/art/land-right-accent.png) right bottom / 480px 320px no-repeat; }
+/* Too narrow for both ends: the middle alone. */
+@media (max-width: 959px) {
+  #scene > i.blue { mask: url(/static/art/land-blue.png) left bottom / 1120px 320px repeat-x; }
+  #scene > i.green { mask: url(/static/art/land-green.png) left bottom / 1120px 320px repeat-x; }
+  #scene > i.accent { display: none; }
+}
+
+/* The columns let it show; their hairlines stop above it. */
+#sidebar, #main, #settings { background-color: transparent; }
+#sidebar { border-right: 0;
+  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 330px), transparent calc(100% - 250px));
+  background-size: 1px 100%; background-position: right top; background-repeat: no-repeat; }
+#settings { border-left: 0;
+  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 330px), transparent calc(100% - 250px));
+  background-size: 1px 100%; background-position: left top; background-repeat: no-repeat; }
+/* The sidebar's foot is a card the garden stands behind. */
+.side-foot { background: var(--panel); border: 1px solid var(--border); border-top: 1px solid var(--border); border-radius: var(--r-card); padding: 6px; }
+/* The note under a composer is on a surface of its own. */
+.composer-note { width: fit-content; background: var(--bg); border-radius: var(--r-chip); padding: 1px 10px; }
+
+/* Fades: what scrolls fades out before the garden, and can scroll clear of it. Text is never
+   drawn over the trees: it's faded out where they are, and fully drawn only above them. */
+#messages, .cc-scroll { -webkit-mask: linear-gradient(to top, transparent 0, #000 96px); mask: linear-gradient(to top, transparent 0, #000 96px); }
+#messages { padding-bottom: 104px; }
+.cc-scroll { padding-bottom: 104px; }
+#chat-list { -webkit-mask: linear-gradient(to top, transparent 0 24px, #000 150px); mask: linear-gradient(to top, transparent 0 24px, #000 150px); padding-bottom: 150px; }
+.page:not(.term-page) { -webkit-mask: linear-gradient(to top, transparent 0 120px, #000 236px); mask: linear-gradient(to top, transparent 0 120px, #000 236px);
+  padding-bottom: 260px; }
+@media (min-width: 1181px) {
+  #settings { -webkit-mask: linear-gradient(to top, transparent 0 250px, #000 330px); mask: linear-gradient(to top, transparent 0 250px, #000 330px);
+    padding-bottom: 340px; }
+}
+/* Where a column floats over the page as a drawer, it's solid again. */
+@media (max-width: 1180px) {
+  #settings { background: var(--side); border: 1px solid var(--border); }
+}
+@media (max-width: 780px) {
+  #sidebar { background: var(--side); }
+  #chat-list { -webkit-mask: none; mask: none; padding-bottom: 8px; }
+}
+.empty-state { margin: 18px 0 8px; }
 .empty-state p { margin: 0; color: var(--muted); max-width: 46em; }
 .empty-state p b { color: var(--text); }
-.list-empty.with-art { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 8px; text-align: center; color: var(--muted); }
-
-/* A band rising from the bottom of an empty area: its dithered edge, then solid, then a few
-   wisps of fog over it (as on jardin.dev's sections). Purely decoration. */
-.band-foot { position: absolute; left: 0; right: 0; bottom: 0; height: min(44%, 320px); pointer-events: none; }
-.band-foot::before, .band-foot::after { content: ""; position: absolute; inset: 0; image-rendering: pixelated; }
-.band-foot::before { background: var(--green);
-  -webkit-mask: url(/static/art/band-top.png) 0 0 / 960px 128px repeat-x, linear-gradient(#000 0 0) 0 128px / 100% 100% no-repeat;
-  mask: url(/static/art/band-top.png) 0 0 / 960px 128px repeat-x, linear-gradient(#000 0 0) 0 128px / 100% 100% no-repeat; }
-.band-foot::after { background: var(--fog); top: 96px;
-  -webkit-mask: url(/static/art/wisps.png) 0 0 / 960px 960px repeat; mask: url(/static/art/wisps.png) 0 0 / 960px 960px repeat; }
-/* The same from the top: a band that ends in a dithered edge (the sign-in page). */
-.band-head { position: absolute; left: 0; right: 0; top: 0; height: 160px; pointer-events: none; image-rendering: pixelated; background: var(--blue);
-  -webkit-mask: linear-gradient(#000 0 0) 0 0 / 100% 32px no-repeat, url(/static/art/band-bottom.png) 0 32px / 960px 128px repeat-x;
-  mask: linear-gradient(#000 0 0) 0 0 / 100% 32px no-repeat, url(/static/art/band-bottom.png) 0 32px / 960px 128px repeat-x; }
-#settings.empty { overflow: hidden; }
-#settings .band-foot { left: 0; right: 0; }
-@media (prefers-reduced-transparency: reduce) { .band-foot::after { display: none; } }
 
 /* ---------- a session's setup ("Runs with") and what reached the agent ("Input log") */
 .popover.runs { width: min(420px, calc(100vw - 24px)); }

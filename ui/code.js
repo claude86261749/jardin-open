@@ -466,7 +466,7 @@ const Code = (() => {
         "Every request from an agy session goes through a guard: uploads and reporting never leave, and nothing you write leaves until agy's own check says telemetry is off for your account. A session stops if it isn't. ",
         h("b", {}, "pi"), " sends nothing of its own, so it has no guard: its sessions reach the provider you set up directly."),
       accountsCard(),
-      !C.sessions.size ? h("div", { class: "empty-state" }, artPicture("saplings"),
+      !C.sessions.size ? h("div", { class: "empty-state" },
         h("p", {}, h("b", {}, "No code sessions yet. "), projects.length ? "Start one in a project: New session." : "Make a project first, then start a session in it.")) : null,
       h("h3", {}, "Projects"),
       projects.length ? h("table", { class: "list" },
@@ -1368,7 +1368,7 @@ const Code = (() => {
     seg.style.gridTemplateColumns = "repeat(4, auto)";
     const shown = C.prs.filter((p) => f === "all" || p.state === f);
     page(h("div", { class: "page-head" }, h("h1", {}, "Pull requests"), seg),
-      shown.length ? prTable(shown) : h("div", { class: "empty-state" }, artPicture("branches"),
+      shown.length ? prTable(shown) : h("div", { class: "empty-state" },
         h("p", {}, C.prs.length ? `No ${f === "all" ? "" : `${f} `}pull requests.`
           : "No pull requests yet. A session's agent opens one when its work is ready, and you review and merge it here.")));
     renderSidebar();
@@ -1477,6 +1477,12 @@ const Code = (() => {
         const inp = h("input", { type: "text", value: r[key] ?? "", onchange: () => saveRunner(key, inp.value) });
         return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null), inp);
       };
+      // A runner setting that's on or off; `on` when the server hasn't said.
+      const bool = (key, label, help, on = true) => {
+        const inp = h("input", { type: "checkbox", checked: r[key] ?? on, "aria-label": label, onchange: () => saveRunner(key, inp.checked) });
+        return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null),
+          h("label", { class: "toggle" }, inp, h("span")));
+      };
       fill(panel,
         h("p", { class: "help", style: "margin-top:0" }, "Code sessions run agy (the Antigravity CLI) in a sandbox, behind a guard that keeps telemetry off, or pi (any provider pi supports) in the same sandbox, with the network and no guard."),
         h("div", { class: `notice ${a.verified ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : "agy: not usable. "),
@@ -1485,6 +1491,8 @@ const Code = (() => {
           agentProblem("pi") || "", h("div", { class: "help mono" }, C.overview.pi?.path || "not found")),
         accountsCard(),
         num("code_max_running", "Sessions running at once", null),
+        bool("code_nix_daemon", "Sessions may use this computer's Nix",
+          "agy and pi can install tools with nix through this computer's nix-daemon, which downloads them itself, outside agy's guard. Each session shows whether it may."),
         h("div", { class: "pref-row" }, h("div", {}, h("b", {}, "Project folders"),
           h("div", { class: "help" }, "Each project's folder, kept between its sessions and not a git repository, is in the data folder under projects/<name>. Its sessions work in it, with their repositories mounted inside it.")),
           h("button", { class: "small", onclick: () => { location.hash = "#code"; $(".modal.prefs > .row:last-child button.primary")?.click(); } }, "Projects")),

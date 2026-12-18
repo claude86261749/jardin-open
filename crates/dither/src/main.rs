@@ -1,4 +1,4 @@
-//! jardin-dither: makes the UI's dithered art (ui/art).
+//! jardin-dither: makes Jardin's dithered art (ui/art).
 //!
 //!     jardin-dither generate <dir>   write every picture (and a README) into <dir>
 //!     jardin-dither check <dir>      fail if a file in <dir> is missing or differs
@@ -14,10 +14,10 @@ use jardin_dither::pngio;
 use jardin_dither::scene::Ink;
 
 const USAGE: &str = "\
-jardin-dither: the UI's 1-bit dithered art
+jardin-dither: Jardin's 1-bit dithered art
 
   jardin-dither generate <dir>   write every picture (and a README) into <dir>
-  jardin-dither check <dir>      fail if a file in <dir> is missing or differs from what generate writes
+  jardin-dither check <dir>      fail if a file in <dir> is missing, differs from what generate writes, or is left over
   jardin-dither list             what each picture is, its size and seed
   jardin-dither band <file.png> [--edge top|bottom] [--width N] [--height N] [--seed N]
                                  one band edge, for trying out sizes and seeds";
@@ -82,7 +82,21 @@ fn generate(dir: &Path) -> Result<()> {
 
 fn check(dir: &Path) -> Result<()> {
     let mut stale = Vec::new();
-    for (name, bytes) in outputs()? {
+    let outputs = outputs()?;
+    // A picture generate no longer writes is left over from an older catalogue.
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut extra: Vec<String> = entries
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|n| n.ends_with(".png") && !outputs.iter().any(|(o, _)| o == n))
+            .collect();
+        extra.sort();
+        stale.extend(
+            extra
+                .into_iter()
+                .map(|n| format!("{n} isn't made any more")),
+        );
+    }
+    for (name, bytes) in outputs {
         match std::fs::read(dir.join(&name)) {
             Ok(have) if have == bytes => {}
             Ok(_) => stale.push(format!("{name} differs")),

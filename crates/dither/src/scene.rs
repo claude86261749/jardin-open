@@ -4,7 +4,7 @@
 //! is and clears the other colours there, so a shrub in front hides the fog behind it: once
 //! dithered, each colour is a 1-bit layer, and the layers never draw over each other.
 
-use crate::dither::{Mask, Options, dither};
+use crate::dither::{Mask, Options, dither, dither_wrapped};
 use crate::field::Field;
 use crate::noise::Noise;
 
@@ -299,6 +299,25 @@ impl Shape for Ground {
     }
 }
 
+/// A shape moved sideways by `dx`: for painting a scene that repeats across, each shape is
+/// painted where it is and one period to either side.
+#[derive(Clone, Copy, Debug)]
+pub struct Shifted<S: Shape> {
+    pub shape: S,
+    pub dx: f32,
+}
+
+impl<S: Shape> Shape for Shifted<S> {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let (x0, y0, x1, y1) = self.shape.bounds();
+        (x0 + self.dx, y0, x1 + self.dx, y1)
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        self.shape.sample(x - self.dx, y)
+    }
+}
+
 /// One field per colour, the same size.
 #[derive(Clone, Debug)]
 pub struct Scene {
@@ -368,6 +387,27 @@ impl Scene {
         }
     }
 
+    /// Paints `shape` as in [`Scene::paint`], and again one scene width to the left and to the
+    /// right: what sticks out of one side comes back in on the other, so the scene repeats.
+    pub fn paint_wrapped<S: Shape + Copy>(&mut self, ink: Ink, shape: S) {
+        let w = self.width as f32;
+        for dx in [-w, 0.0, w] {
+            self.paint(ink, &Shifted { shape, dx });
+        }
+    }
+
+    /// Where any shape is: set wherever a painted shape covers at least half the pixel. Not
+    /// dithered: the UI uses it to keep another picture's colours out from behind this one's.
+    pub fn silhouette(&self) -> Mask {
+        let mut m = Mask::new(self.width, self.height);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                m.set(x, y, self.top[y * self.width + x].is_some());
+            }
+        }
+        m
+    }
+
     /// Adds `f(x, y)` to `ink`'s field (a haze, scattered dots), under what's painted later.
     pub fn haze(&mut self, ink: Ink, f: impl Fn(f32, f32) -> f32) {
         let me = self.layer(ink);
@@ -389,18 +429,30 @@ impl Scene {
     /// set in two masks: where the dithering sets two at a shape's edge, the shape in front
     /// keeps it (or, away from shapes, the colour with more there).
     pub fn render(&self, opts: Options) -> Vec<(Ink, Mask)> {
+        self.render_with(opts, None)
+    }
+
+    /// As [`Scene::render`], for a scene that repeats across (painted with
+    /// [`Scene::paint_wrapped`]): each layer is dithered with [`dither_wrapped`], so the masks
+    /// repeat without a seam too.
+    pub fn render_wrapped(&self, opts: Options) -> Vec<(Ink, Mask)> {
+        self.render_with(opts, Some(self.width / 2))
+    }
+
+    fn render_with(&self, opts: Options, wrap: Option<usize>) -> Vec<(Ink, Mask)> {
         let mut masks: Vec<Mask> = self
             .layers
             .iter()
             .enumerate()
             .map(|(i, (_, f))| {
-                dither(
-                    f,
-                    Options {
-                        seed: opts.seed.wrapping_add(i as u64),
-                        ..opts
-                    },
-                )
+                let o = Options {
+                    seed: opts.seed.wrapping_add(i as u64),
+                    ..opts
+                };
+                match wrap {
+                    Some(margin) => dither_wrapped(f, o, margin),
+                    None => dither(f, o),
+                }
             })
             .collect();
         for y in 0..self.height {
