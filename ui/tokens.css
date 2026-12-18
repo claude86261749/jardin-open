@@ -23,9 +23,9 @@
   --ink: #25302b; --ink2: #4a5750; --line: #25302b24;
   /* Only inside the art. */
   --art-green: #546c50; --art-blue: #608096;
-  /* The landscape behind the app (#scene): the art colours mixed most of the way into the page,
-     so it stays a backdrop: 1.59, 1.45 and 1.25:1 against --fog (dark: 1.63, 1.49, 1.34). */
-  --land-green: #b0bbad; --land-blue: #b5c3c7; --land-accent: #d9cfa8;
+  /* The landscape behind the app (#scene): the art colours mixed nearly all the way into the page,
+     so it stays a faint backdrop: 1.19, 1.15 and 1.09:1 against --fog (dark: 1.19, 1.15, 1.11). */
+  --land-green: #cfd5cc; --land-blue: #d1d9d7; --land-accent: #dfddca;
 
   /* What the UI uses, from the palette. Tints are ink over fog or paper, as --line is. */
   --bg: var(--fog); --side: #dadfd8; --panel: var(--paper); --user: var(--paper);
@@ -63,7 +63,7 @@
   --fog: #171e1b; --paper: #222b27; --blue: #2e3d45; --green: #31402f; --accent: #c8a548;
   --ink: #e3e7e1; --ink2: #b0bab3; --line: #e3e7e11f;
   --art-green: #8aa384; --art-blue: #86a5ba;
-  --land-green: #374338; --land-blue: #303c3f; --land-accent: #343422;
+  --land-green: #242d27; --land-blue: #212a29; --land-accent: #23271e;
 
   --side: #1c2420; --user: #26302b;
   --surface: #e3e7e10f; --surface-2: #e3e7e11a; --hover: #e3e7e10d;
