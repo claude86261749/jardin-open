@@ -1,0 +1,12 @@
+[package]
+name = "jardin-guard"
+description = "A code session's egress guard: the only way out of an agy sandbox, keeping telemetry off"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

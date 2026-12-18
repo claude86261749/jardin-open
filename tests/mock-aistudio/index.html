@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock AI Studio</title>
+<style>
+  body { font: 14px system-ui; margin: 0; display: grid; grid-template-columns: 1fr 320px; min-height: 100vh; }
+  header { grid-column: 1 / -1; display: flex; gap: 8px; padding: 8px; border-bottom: 1px solid #ccc; }
+  main { padding: 8px; display: flex; flex-direction: column; }
+  ms-chat-session { display: block; flex: 1; }
+  ms-chat-turn, ms-prompt-box, ms-run-settings, ms-prompt-chunk, ms-text-chunk, ms-cmark-node, ms-model-selector,
+  ms-system-instructions, ms-model-carousel, ms-edit-schema-dialog, ms-confirm-clear-dialog, mat-dialog-container { display: block; }
+  .chat-turn-container { border: 1px solid #ddd; margin: 6px 0; padding: 6px; }
+  ms-run-settings { border-left: 1px solid #ccc; padding: 8px; }
+  ms-run-settings > * { display: block; margin: 6px 0; }
+  .cdk-overlay-backdrop { position: fixed; inset: 0; }
+  .cdk-overlay-pane { position: fixed; top: 60px; right: 40px; background: #fff; border: 1px solid #999; z-index: 5; padding: 6px; }
+  mat-dialog-container { position: fixed; top: 40px; left: 20%; right: 20%; background: #fff; border: 2px solid #333; padding: 10px; z-index: 6; }
+  mat-option { display: block; padding: 4px; cursor: pointer; }
+  mat-snack-bar-container { position: fixed; bottom: 10px; left: 10px; background: #333; color: #fff; padding: 8px; display: block; }
+  textarea { width: 100%; }
+</style>
+</head>
+<body>
+<header>
+  <!-- Like Angular Material: the name is only in the tooltip, which aria-describedby points to. -->
+  <!-- Like the real page (probe, Nov 2026): once on, the toggle is gone and an indicator shows. -->
+  <button id="temp" aria-describedby="cdk-describedby-message-7"><span class="mat-icon">history_toggle_off</span></button>
+  <ms-incognito-mode-indicator hidden><span data-test-id="main-text" class="main-text">Temporary chat</span></ms-incognito-mode-indicator>
+  <div id="cdk-describedby-message-container" style="display:none"><div id="cdk-describedby-message-7">Temporary chat</div></div>
+  <button id="newchat" aria-label="New chat" aria-disabled="true">New chat</button>
+</header>
+<main>
+  <ms-chat-session class="chat-session-with-thoughts"><ms-autoscroll-container id="turns"></ms-autoscroll-container></ms-chat-session>
+  <ms-prompt-box>
+    <div class="composer-attachments-shelf" id="shelf"></div>
+    <textarea formcontrolname="promptText" aria-label="Enter a prompt" rows="3"></textarea>
+    <ms-add-media-button><input type="file" multiple data-test-upload-file-input hidden></ms-add-media-button>
+    <ms-run-button><button id="run" aria-disabled="true">Run Ctrl keyboard_return</button></ms-run-button>
+    <ms-token-count>0 tokens</ms-token-count>
+  </ms-prompt-box>
+</main>
+<ms-run-settings>
+  <ms-model-selector><button class="model-selector-card" id="card">Gemini 4 Hydrogen gemini-4-hydrogen</button></ms-model-selector>
+  <mat-select aria-label="Thinking Level" data-options="Low,Medium,High,Extra High"><div class="mat-mdc-select-trigger"><span class="mat-mdc-select-value-text">High</span></div></mat-select>
+  <button data-test-system-instructions-card id="syscard">System instructions</button>
+  <button aria-expanded="false" id="toolsToggle" aria-label="Expand or collapse tools">Tools</button>
+  <div id="tools" hidden>
+    <div class="row"><button role="switch" aria-label="Structured outputs" aria-checked="false"></button>
+      <button data-test-id="editJsonSchemaButton" aria-disabled="true">Edit</button></div>
+    <div class="row"><button role="switch" aria-label="Code execution" aria-checked="false"></button></div>
+    <div class="row"><button role="switch" aria-label="Function calling" aria-checked="false"></button>
+      <button id="editFn" aria-disabled="true">Edit</button></div>
+    <div class="row"><button role="switch" aria-label="Grounding with Google Search" aria-checked="false"></button></div>
+    <div class="row"><button role="switch" aria-label="Browse the url context" aria-checked="false"></button></div>
+  </div>
+  <mat-select aria-label="Media resolution" data-options="Default,Low,Medium,High"><div class="mat-mdc-select-trigger"><span class="mat-mdc-select-value-text">Default</span></div></mat-select>
+  <div><label for="mot">Output length</label><input id="mot" type="number" name="maxOutputTokens" aria-label="Maximum output tokens" value="65536" min="1" max="1048576"></div>
+  <mat-chip-grid><span class="chips"></span><input id="chip-input" aria-label="Add stop sequence"></mat-chip-grid>
+  <button id="safetyBtn">Edit safety settings</button>
+</ms-run-settings>
+<div class="cdk-overlay-container" id="overlay"></div>
+
+<script>
+// A stand-in for AI Studio's chat page, built from probes of the real one.
+// Failure modes are triggered by tokens in the message, counted per token in
+// localStorage so they survive reloads: #unavailableN, #dropN, #ratelimitN,
+// #reloadN (fail the first N tries), #hang (never ends), #slowN (N seconds), #json.
+// With Function calling on, #fn:name{json} makes the model call that function (several
+// tokens: parallel calls in one turn) and #fn2:name{json} calls again after the
+// responses; the answer then lists the responses. Responses stay in the call, as on the
+// real page; #fnmodelturn and #fnuserturn show them in a turn of their own instead.
+// #fnempty: after the calls the model ends without an answer; #fnemptyall: every run after it too.
+const $ = (s, r = document) => r.querySelector(s);
+const st = { model: "gemini-4-hydrogen", system: "", schema: "", fns: "", running: false, timer: null, turn: 0, fnResults: [] };
+const MODELS = { "gemini-4-hydrogen": "Gemini 4 Hydrogen", "gemini-4-carbon": "Gemini 4 Carbon", "gemini-3.8-flash": "Gemini 3.8 Flash" };
+const overlay = $("#overlay");
+const prompt = $("textarea[formcontrolname=promptText]");
+const run = $("#run");
+
+function sw(label) { return $(`[role=switch][aria-label="${label}"]`); }
+function on(label) { return sw(label).getAttribute("aria-checked") === "true"; }
+function refreshRun() {
+  if (st.running) { run.textContent = "progress_activity Stop"; run.setAttribute("aria-disabled", "false"); return; }
+  run.textContent = "Run Ctrl keyboard_return";
+  run.setAttribute("aria-disabled", prompt.value.trim() || $("#shelf").children.length ? "false" : "true");
+  $("#newchat").setAttribute("aria-disabled", $("#turns").children.length ? "false" : "true");
+}
+prompt.addEventListener("input", refreshRun);
+
+$("#temp").onclick = () => { $("#temp").hidden = true; $("ms-incognito-mode-indicator").hidden = false; };
+const temporaryOn = () => !$("ms-incognito-mode-indicator").hidden;
+$("#toolsToggle").onclick = () => { $("#tools").hidden = !$("#tools").hidden; $("#toolsToggle").setAttribute("aria-expanded", String(!$("#tools").hidden)); };
+for (const s of document.querySelectorAll("[role=switch]")) s.onclick = () => {
+  s.setAttribute("aria-checked", on(s.getAttribute("aria-label")) ? "false" : "true");
+  $("[data-test-id=editJsonSchemaButton]").setAttribute("aria-disabled", on("Structured outputs") ? "false" : "true");
+  $("#editFn").setAttribute("aria-disabled", on("Function calling") ? "false" : "true");
+  // Like AI Studio: structured outputs and code execution don't combine.
+  sw("Code execution").setAttribute("aria-disabled", on("Structured outputs") ? "true" : "false");
+};
+
+// ----- overlays: mat-select panels and dialogs
+function closeOverlay() { overlay.replaceChildren(); }
+for (const sel of document.querySelectorAll("mat-select")) {
+  $(".mat-mdc-select-trigger", sel).onclick = () => {
+    const back = document.createElement("div"); back.className = "cdk-overlay-backdrop"; back.onclick = closeOverlay;
+    const pane = document.createElement("div"); pane.className = "cdk-overlay-pane";
+    for (const o of sel.dataset.options.split(",")) {
+      const opt = document.createElement("mat-option"); opt.textContent = o;
+      opt.onclick = () => { $(".mat-mdc-select-value-text", sel).textContent = o; closeOverlay(); };
+      pane.append(opt);
+    }
+    overlay.append(back, pane);
+  };
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeOverlay(); closeDialog(); } });
+
+function dialog(html) {
+  closeDialog();
+  const d = document.createElement("mat-dialog-container");
+  d.innerHTML = html;
+  document.body.append(d);
+  for (const b of d.querySelectorAll("[data-test-close-button]")) b.onclick = closeDialog;
+  return d;
+}
+function closeDialog() { document.querySelectorAll("mat-dialog-container").forEach((d) => d.remove()); }
+
+$("#card").onclick = () => {
+  const d = dialog(`<ms-model-carousel>${Object.entries(MODELS).map(([id, n]) =>
+    `<button id="model-carousel-row-models/${id}">${n}\n${id}</button>`).join("")}</ms-model-carousel>`);
+  for (const b of d.querySelectorAll("button[id]")) b.onclick = () => {
+    st.model = b.id.split("/")[1];
+    $("#card").textContent = `${MODELS[st.model]} ${st.model}`;
+    closeDialog();
+  };
+};
+
+$("#syscard").onclick = () => {
+  const d = dialog(`<ms-system-instructions><input aria-label="Title"><textarea aria-label="System instructions"></textarea>
+    <button class="del">Delete system instruction</button><button data-test-close-button aria-label="Close panel">close</button></ms-system-instructions>`);
+  const ta = $("textarea", d);
+  ta.value = st.system;
+  // The real page's gotcha: emptying the box doesn't clear the instruction.
+  ta.addEventListener("input", () => { if (ta.value !== "") st.system = ta.value; showSystem(); });
+  $(".del", d).onclick = () => { st.system = ""; ta.value = ""; showSystem(); };
+};
+function showSystem() { $("#syscard").textContent = "System instructions " + st.system.slice(0, 40); }
+
+function textDialog(label, key, validate) {
+  const d = dialog(`<ms-edit-schema-dialog><button role="tab" aria-selected="false">Code Editor</button><button role="tab" aria-selected="true">Visual Editor</button>
+    <textarea aria-label="${label}"></textarea><mat-error></mat-error>
+    <button class="save" aria-label="Save the current schema">Save</button><button data-test-close-button>close</button></ms-edit-schema-dialog>`);
+  $("textarea", d).value = st[key];
+  $(".save", d).onclick = () => {
+    const v = $("textarea", d).value;
+    if (validate) { try { JSON.parse(v); } catch (e) { $("mat-error", d).textContent = "Invalid JSON"; return; } }
+    st[key] = v; closeDialog();
+  };
+}
+$("[data-test-id=editJsonSchemaButton]").onclick = () => textDialog("Enter a JSON schema", "schema", true);
+$("#editFn").onclick = () => textDialog("Function declarations", "fns", true);
+
+const SAFETY = ["Harassment", "Hate", "Sexually Explicit", "Dangerous Content"];
+const LEVELS = ["Off", "Block none", "Block few", "Block some", "Block most"];
+const safety = Object.fromEntries(SAFETY.map((s) => [s, 3]));
+$("#safetyBtn").onclick = () => {
+  const d = dialog(SAFETY.map((s) => `<div><input type="range" min="0" max="4" step="1" aria-label="${s}" value="${safety[s]}" aria-valuetext="${LEVELS[safety[s]]}"></div>`).join("") +
+    `<button data-test-close-button aria-label="Close">close</button>`);
+  for (const r of d.querySelectorAll("input")) r.addEventListener("change", () => {
+    safety[r.getAttribute("aria-label")] = Number(r.value); r.setAttribute("aria-valuetext", LEVELS[r.value]);
+  });
+};
+
+const chipInput = $("#chip-input");
+chipInput.addEventListener("keydown", (e) => {
+  if (e.keyCode !== 13 || !chipInput.value) return;
+  const chip = document.createElement("mat-chip-row");
+  chip.innerHTML = `<span></span><button matChipRemove>cancel</button>`;
+  chip.firstChild.textContent = chipInput.value;
+  chip.lastChild.onclick = () => chip.remove();
+  $(".chips").append(chip);
+  chipInput.value = "";
+});
+
+// ----- attachments
+$("input[type=file]").addEventListener("change", (e) => {
+  for (const f of e.target.files) {
+    const item = document.createElement("div");
+    item.className = "prompt-media-item-container";
+    item.innerHTML = `<span></span> <button>close</button>`;
+    item.firstChild.textContent = f.name;
+    item.lastChild.onclick = () => { item.remove(); refreshRun(); };
+    $("#shelf").append(item);
+    setTimeout(() => { item.firstChild.textContent = `${f.name} 1,151 tokens`; refreshRun(); }, 300);
+  }
+  e.target.value = "";
+});
+
+// ----- new chat
+$("#newchat").onclick = () => {
+  if ($("#newchat").getAttribute("aria-disabled") === "true") return;
+  const d = dialog(`<ms-confirm-clear-dialog><button class="back">Go back</button><button class="go">Discard and continue</button></ms-confirm-clear-dialog>`);
+  $(".back", d).onclick = closeDialog;
+  $(".go", d).onclick = () => { $("#turns").replaceChildren(); $("#shelf").replaceChildren(); st.alwaysEmpty = false; closeDialog(); refreshRun(); };
+};
+
+// ----- runs
+function snack(text) {
+  const s = document.createElement("mat-snack-bar-container");
+  s.textContent = text;
+  document.body.append(s);
+  setTimeout(() => s.remove(), 4000);
+}
+// Like the real page (probe, Nov 2026): the reasoning is a model turn of its own, before
+// the answer turn, holding a collapsed "Thoughts" panel whose text only exists once it is
+// opened; and the page puts "thought" in an ancestor's class (all of which broke reading).
+function turn(role, html, thoughtTurn = false) {
+  const t = document.createElement("ms-chat-turn");
+  t.id = "turn-" + Math.random().toString(16).slice(2);
+  const body = thoughtTurn ? `<ms-prompt-chunk class="thought-chunk"><ms-thought-chunk>
+    <div class="thought-header" role="button" aria-expanded="false"><span class="material-symbols-outlined">psychology</span>Thoughts</div><div class="thought-body"></div>
+    </ms-thought-chunk></ms-prompt-chunk>`
+    : `<ms-prompt-chunk class="text-chunk"><ms-text-chunk><ms-cmark-node></ms-cmark-node></ms-text-chunk></ms-prompt-chunk>`;
+  // Like the real page (probe, Dec 2026): each turn starts with its author and time.
+  t.innerHTML = `<div class="chat-turn-container ${role}"><div class="virtual-scroll-container ${role}-prompt-container" data-turn-role="${role === "model" ? "Model" : "User"}"><div class="turn-content">
+    <div role="heading" aria-level="3" class="author-label">${role === "model" ? "Model" : "User"}<span class="timestamp">1:23 PM</span></div>
+    ${body}</div></div>
+    <div class="turn-footer"><button>thumb_up</button><button>thumb_down</button></div></div>`;
+  if (!thoughtTurn) $("ms-cmark-node", t).innerHTML = html;
+  const header = $(".thought-header", t);
+  if (header) header.onclick = () => {
+    header.setAttribute("aria-expanded", "true");
+    $(".thought-body", t).innerHTML = "<p>MOCK-REASONING: I considered the question carefully.</p>";
+  };
+  $("#turns").append(t);
+  return t;
+}
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function toHtml(md) {
+  return md.split("\n\n").map((b) => {
+    if (b.startsWith("```")) return `<pre><code>${esc(b.replace(/^```\w*\n|\n```$/g, ""))}</code></pre>`;
+    // Each list item wrapped in an element of its own, as AI Studio's renderer may do.
+    // Like the real page (probe, Dec 2026): a list's items sit in one ms-cmark-node inside
+    // the list, and inline code and italics are spans.
+    const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, '<span class="inline-code">$1</span>')
+      .replace(/(^|\s)_(.+?)_(?=\s|$)/g, '$1<span style="font-style: italic;"><ms-cmark-node><span>$2</span></ms-cmark-node></span>');
+    const items = (lines) => `<ms-cmark-node>${lines.map((t) => `<li><ms-cmark-node><p><ms-cmark-node><span>${inline(t)}</span></ms-cmark-node></p></ms-cmark-node></li>`).join("")}</ms-cmark-node>`;
+    if (b.startsWith("- ")) return `<ul>${items(b.split("\n").map((l) => l.slice(2)))}</ul>`;
+    if (/^\d+\. /.test(b)) return `<ol>${items(b.split("\n").map((l) => l.replace(/^\d+\. /, "")))}</ol>`;
+    return `<p>${inline(b)}</p>`;
+  }).join("");
+}
+function failCount(token) {
+  const key = "mockfail:" + token;
+  const n = Number(localStorage.getItem(key) || 0);
+  localStorage.setItem(key, String(n + 1));
+  return n;
+}
+
+async function online() {
+  try { return (await fetch(`/ping?${Date.now()}`, { cache: "no-store" })).ok; } catch { return false; }
+}
+
+function finish() { st.running = false; clearInterval(st.timer); refreshRun(); }
+
+run.onclick = async () => {
+  if (st.running) { finish(); return; }
+  if (run.getAttribute("aria-disabled") === "true") return;
+  const text = prompt.value;
+  const files = [...$("#shelf").children].map((c) => c.firstChild.textContent.replace(/ 1,151 tokens$/, ""));
+  prompt.value = ""; $("#shelf").replaceChildren();
+  turn("user", toHtml(text));
+  st.running = true; refreshRun();
+  st.fnResults = [];
+  // Like AI Studio, a run needs the network: without it the page says so in a snack bar.
+  if (!await online()) { setTimeout(() => { finish(); snack("An internal error has occurred."); }, 300); return; }
+
+  const m = text.match(/#(unavailable|drop|ratelimit|reload|quota)(\d+)\w*/);
+  const failing = m && failCount(m[0]) < Number(m[2]) ? m[1] : null;
+  if (failing === "unavailable" || failing === "ratelimit" || failing === "quota") {
+    setTimeout(() => { finish(); snack({ unavailable: "Model unavailable. Please try again later.",
+      ratelimit: "You've reached your rate limit. Please try again later.",
+      quota: "You've reached your daily limit for this model. It resets in 5 hours." }[failing]); }, 600);
+    return;
+  }
+  if (failing === "reload") { setTimeout(() => location.reload(), 500); return; }
+  if (on("Function calling") && plannedCalls(text, "fn").length) { callTurn(text, files, "fn"); return; }
+  generate(text, files, failing);
+};
+
+// ----- function calling
+function declared() {
+  try { return JSON.parse(st.fns || "[]").map((d) => d.name); } catch { return []; }
+}
+function plannedCalls(text, tag) {
+  // In a replayed transcript only the last user turn asks for anything.
+  const last = text.lastIndexOf('<turn role="user">');
+  if (last >= 0) text = text.slice(last);
+  return [...text.matchAll(new RegExp(`#${tag}:(\\w+)(\\{\\S*?\\})?(?=\\s|$)`, "g"))]
+    .map((m) => ({ name: m[1], args: JSON.parse(m[2] || "{}") }));
+}
+// A model turn with one chunk per call, each with its own response box and Send button.
+function callTurn(text, files, tag) {
+  const calls = plannedCalls(text, tag);
+  const missing = calls.filter((c) => !declared().includes(c.name)).map((c) => c.name);
+  if (missing.length) { st.fnResults.push(`undeclared=${missing.join(",")}`); generate(text, files, null); return; }
+  setTimeout(() => {
+    const t = turn("model", "");
+    // The real page's structure (probe, Dec 2026): the call is a code block titled with the
+    // function's name, holding the arguments and a form with the response box and Send.
+    $("ms-prompt-chunk", t).outerHTML = calls.map((c) => `<ms-prompt-chunk><ms-function-call-chunk>
+      <ms-code-block showdivider data-test-language=""><div class="container"><mat-expansion-panel class="mat-expansion-panel mat-expanded">
+      <mat-expansion-panel-header role="button" aria-expanded="true"><span class="mat-content"><mat-panel-title class="mat-expansion-panel-header-title">
+      <div class="header-content"><span aria-hidden="true" class="title-icon material-symbols-outlined">function</span><span class="mat-mdc-tooltip-trigger title-text">${c.name}</span></div></mat-panel-title>
+      <div class="actions-container"><button aria-label="Download code"><span class="material-symbols-outlined">download</span></button><button aria-label="Copy code to clipboard"><span class="material-symbols-outlined">content_copy</span></button>
+      <button data-test-id="expand-icon-button" aria-label="Collapse code snippet"><span class="material-symbols-outlined">expand_less</span></button></div></span></mat-expansion-panel-header>
+      <div class="mat-expansion-panel-content"><div class="mat-expansion-panel-body"><pre><code>${esc(JSON.stringify(c.args, null, 2))}</code></pre>
+      <form novalidate class="input-form"><ms-input-field placeholder="Enter function response" class="function-response-input"><label>Enter function response</label>
+      <div class="input-container"><input type="text" placeholder="Enter function response" aria-label="Enter a function response"></div></ms-input-field><mat-error></mat-error>
+      <button type="submit" class="invalid ms-button-primary" aria-disabled="true">Send</button></form>
+      </div></div></mat-expansion-panel></div></ms-code-block></ms-function-call-chunk></ms-prompt-chunk>`).join("");
+    for (const form of t.querySelectorAll("form.input-form")) {
+      const ta = $("input", form), send = $("button[type=submit]", form);
+      ta.addEventListener("input", () => {
+        send.setAttribute("aria-disabled", ta.value.trim() ? "false" : "true");
+        send.classList.toggle("invalid", !ta.value.trim());
+      });
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        if (send.getAttribute("aria-disabled") === "true") return;
+        const forms = [...t.querySelectorAll("form.input-form")];
+        if (forms.some((f) => !$("input", f).value.trim())) return; // every call needs its response
+        const values = [];
+        for (const f of forms) {
+          try { values.push(JSON.parse($("input", f).value)); }
+          catch { $("mat-error", f).textContent = "The response must be valid JSON"; return; }
+        }
+        // Like the real page (probe, Dec 2026): the response stays in the call, its box
+        // turned off, and no turn is added. #fnmodelturn / #fnuserturn: a turn of its own.
+        const own = text.match(/#fn(model|user)turn/);
+        if (own) {
+          forms.forEach((f) => f.remove());
+          const r = turn(own[1], "");
+          $(".turn-content", r).innerHTML = calls.map((c, i) => `<ms-function-response-chunk><span class="function-name">${c.name}</span><pre><code>${esc(JSON.stringify(values[i]))}</code></pre></ms-function-response-chunk>`).join("");
+        } else {
+          forms.forEach((f, i) => {
+            $("input", f).disabled = true;
+            $("button[type=submit]", f).setAttribute("aria-disabled", "true");
+            f.insertAdjacentHTML("afterend", `<div class="function-response-text"><pre><code>${esc(JSON.stringify(values[i], null, 2))}</code></pre></div>`);
+          });
+        }
+        calls.forEach((c, i) => st.fnResults.push(`${c.name}=${JSON.stringify(values[i])}`));
+        st.running = true; refreshRun();
+        if (tag === "fn" && plannedCalls(text, "fn2").length) callTurn(text, files, "fn2");
+        else generate(text, files, null);
+      };
+    }
+    st.running = false; refreshRun();
+  }, 300);
+}
+
+function generate(text, files, failing) {
+  // #fnempty: after its function calls the model ends without adding anything, as seen on
+  // the real page (Dec 2026). #fnemptyall: so does every run after it in this chat.
+  if ((/#fnempty/.test(text) && st.fnResults.length) || st.alwaysEmpty) {
+    if (/#fnemptyall/.test(text)) st.alwaysEmpty = true;
+    setTimeout(() => { st.running = false; refreshRun(); }, 300);
+    return;
+  }
+  st.turn++;
+  const replayed = text.includes("restored from a saved transcript");
+  const answer = /#json/.test(text)
+    ? JSON.stringify({ ok: true, turn: st.turn, model: st.model, files })
+    : [`**Echo** from ${st.model}, thinking ${$("mat-select[aria-label='Thinking Level'] .mat-mdc-select-value-text").textContent}, turn ${st.turn}.`,
+       `system=[${st.system}] temporary=${temporaryOn()} replayed=${replayed} turns=${(text.match(/<turn role=/g) || []).length}`,
+       `tools=${["Structured outputs", "Code execution", "Function calling"].filter(on).join("+") || "none"} max=${$("#mot").value} stops=${[...document.querySelectorAll("mat-chip-row span")].map((s) => s.textContent).join("|")} harassment=${safety.Harassment}`,
+       `declared=${on("Function calling") ? declared().join(",") : "-"} fnresults=[${st.fnResults.join(";")}] fncalls_in_transcript=${(text.match(/<function_call /g) || []).length}`,
+       `files=${files.join(",") || "none"}`,
+       `- you said: ${text.replace(/\s+/g, " ").slice(-120)}\n- second item`,
+       "1. first step\n2. second step",
+       "Run `make all` with _care_ today.",
+       "```js\nconsole.log(42);\n```",
+       // #file: a file written the way the app asks for (server/house.py).
+       ...(/#file/.test(text) ? ["File: notes/out.txt", "```text\nline one\nline two\n```"] : [])].join("\n\n");
+  const slow = (text.match(/#slow(\d+)/) || [])[1];
+  const hang = /#hang/.test(text);
+  const words = answer.split(/(?<= )/);
+  const genMs = slow ? Number(slow) * 1000 : 900;
+  let shown = 0;
+  let model = null;
+  // Structured answers come as a JSON code block with a header of icons and buttons.
+  const codeBlock = (code) => `<ms-code-block data-test-language="json"><mat-expansion-panel>
+    <mat-expansion-panel-header role="button" aria-expanded="true"><span class="title-icon material-symbols-outlined" aria-hidden="true">code</span>
+    <span class="title-text">JSON</span><button aria-label="Copy code to clipboard"><span class="material-symbols-outlined">content_copy</span></button>
+    </mat-expansion-panel-header><div class="mat-expansion-panel-body"><pre><code>${esc(code)}</code></pre></div></mat-expansion-panel></ms-code-block>`;
+  const isJson = /#json/.test(text);
+  setTimeout(async () => {
+    turn("model", "", true);
+    model = turn("model", "");
+    const runId = st.runId = (st.runId || 0) + 1;
+    const step = Math.max(1, Math.ceil(words.length / Math.max(1, Math.round(genMs / 100))));
+    const draw = () => { $("ms-cmark-node", model).innerHTML = isJson ? codeBlock(words.slice(0, shown).join("")) : toHtml(words.slice(0, shown).join("")); };
+    const fail = () => {
+      finish();
+      const err = document.createElement("div"); err.className = "model-error"; err.textContent = "An internal error has occurred.";
+      model.querySelector(".turn-content").append(err);
+    };
+    // The answer streams from the server, a chunk per request, like AI Studio's: if the
+    // connection goes (wifi, sleep) the run fails with an error in the turn, whatever the
+    // clocks did meanwhile. The run ends shortly before the text has finished drawing,
+    // like the real page.
+    let ended = false;
+    while (shown < words.length) {
+      if (!ended) {
+        const ok = await online();
+        if (st.runId !== runId || !st.running) return; // stopped
+        if (!ok) { fail(); return; }
+      }
+      shown = Math.min(words.length, shown + step);
+      draw();
+      if (failing === "drop" && shown > words.length / 2) { fail(); return; }
+      if (!ended && !hang && shown >= words.length - 5 * step) {
+        ended = true; st.running = false; refreshRun();
+        // #pausedraw: the drawing stalls after the Run button says it's over (seen after a sleep).
+        const pause = text.match(/#pausedraw(\d*)/);
+        if (pause) await new Promise((r) => setTimeout(r, 1000 * Number(pause[1] || 3)));
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!hang && !ended && st.runId === runId) { st.running = false; refreshRun(); }
+    // Like the real page: a finished turn shows its run time under it. #nopill: it doesn't.
+    if (!hang && !/#nopill/.test(text)) $(".turn-footer", model).insertAdjacentHTML("beforeend", '<span class="model-run-time-pill">1.2s</span>');
+  }, 150);
+}
+refreshRun();
+</script>
+</body>
+</html>

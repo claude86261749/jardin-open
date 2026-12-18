@@ -1,0 +1,29 @@
+I1204 10:37:10.708064      25 server.go:2877] Language server version: 1.5.21
+W1204 10:37:10.727499      99 cache.go:232] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+W1204 10:37:10.728826      67 cache.go:232] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.728913      67 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.729781      83 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+W1204 10:37:10.735708     101 cache.go:232] Cache(peopleInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.735785     101 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+W1204 10:37:10.814205     180 cache.go:232] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+W1204 10:37:10.814103     178 rpcs_plugin_auth.go:110] Not reloading plugin MCP servers: cannot get the signed-in user: error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.814305     180 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.814321       1 launchsteps.go:108] Failed to resolve GeminiDir ".gemini": .gemini must be an absolute path: path is not absolute, falling back to default
+E1204 10:37:10.814592     164 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+E1204 10:37:10.818430     155 server.go:3397] Failed to read conversations directory /home/user/.gemini/antigravity/conversations: open /home/user/.gemini/antigravity/conversations: no such file or directory
+I1204 10:37:10.883898     173 server_oauth.go:221] applyAuthResult: email=user@example.com, authMethod=consumer, quotaProject=
+E1204 10:37:24.321317    1014 server.go:3397] Failed to read conversations directory /home/user/.gemini/antigravity/conversations: open /home/user/.gemini/antigravity/conversations: no such file or directory
+I1204 10:37:27.374051     607 server.go:3597] GetConversationDetail: found conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (active=false)
+I1204 10:37:27.381491     607 server.go:3597] GetConversationDetail: found conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (active=false)
+I1204 10:37:27.382524     607 conversation_manager.go:1282] Streaming conversation ee5e5919-0742-4014-ae12-31ba13fdaad7
+I1204 10:37:27.387758     607 server.go:3597] GetConversationDetail: found conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (active=false)
+I1204 10:37:35.839163    1174 input_loop.go:104] HandleUserInput called with text: "message 1: fix the \"build\"\nsecond line \u00e5"
+I1204 10:37:35.839665    1176 conversation_manager.go:1080] Forwarding user message to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)
+I1204 10:37:35.839723    1176 server.go:1901] Sending user message to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)
+I1204 10:39:00.263525    3062 input_loop.go:104] HandleUserInput called with text: "message 2: fix the \"build\"\nsecond line \u00e5"
+I1204 10:39:14.134534    3274 input_loop.go:104] HandleUserInput called with text: "message 3: fix the \"build\"\nsecond line \u00e5"
+I1204 10:39:15.395210    3278 send_user_message_manager.go:29] Forwarding mid-turn user message immediately to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)
+I1204 10:39:15.395356    3278 server.go:1901] Sending user message to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)
+I1204 10:46:59.603493    5222 input_loop.go:104] HandleUserInput called with text: "message 4: fix the \"build\"\nsecond line \u00e5"
+I1204 10:46:59.604164    5204 conversation_manager.go:1080] Forwarding user message to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)
+I1204 10:46:59.604190    5204 server.go:1901] Sending user message to conversation ee5e5919-0742-4014-ae12-31ba13fdaad7 (items=1, media=0)

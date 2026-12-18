@@ -1,0 +1,58 @@
+{
+  "manifest_version": 2,
+  "name": "AI Studio Bridge",
+  "version": "0.8.4",
+  "description": "Lets a local app on this computer drive Google AI Studio's and the Gemini app's chat pages in tabs, and read your Colab compute units.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "aistudio-bridge@local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "tabs",
+    "https://aistudio.google.com/*",
+    "https://gemini.google.com/*",
+    "https://colab.research.google.com/*"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://aistudio.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "gemini.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://colab.research.google.com/*"
+      ],
+      "js": [
+        "colab.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

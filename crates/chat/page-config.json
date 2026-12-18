@@ -1,0 +1,6 @@
+{
+  "_about": "Overrides for the selectors the extension uses to find things on the pages (the S table in plugin/content.js for AI Studio, G in plugin/gemini.js for the Gemini app, C in plugin/colab.js for Colab). A copy in the data folder (page-config.json) overrides this one. Changes apply when the extension reconnects or the server restarts; the extension needs no update.",
+  "aistudio": {"selectors": {}},
+  "gemini": {"selectors": {}},
+  "colab": {"selectors": {}}
+}

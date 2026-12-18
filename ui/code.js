@@ -1,0 +1,1324 @@
+// Code mode: agent sessions (agy, the Antigravity CLI, or pi) in a sandbox, each in a terminal you type into, and
+// our own repositories, branches and pull requests (server/codesessions.py, gitstore.py).
+// A session shows as a chat (codechat.js) or as its terminal; it's the same terminal either way.
+// The app never types into a session on its own: everything that reaches the agent is yours.
+
+Object.assign(ICONS, {
+  code: "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z",
+  chat: "M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm0 14H5.2L4 17.2V4h16v12z",
+  merge: "M17 20.41L18.41 19 15 15.59 13.59 17 17 20.41zM7.5 8H11v5.59L5.59 19 7 20.41l6-6V8h3.5L12 3.5 7.5 8z",
+  branch: "M22 11V3h-7v3H9V3H2v8h7V8h2v10h4v3h7v-8h-7v3h-2V8h2v3z",
+  repo: "M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z",
+  shield: "M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1 16l-4-4 1.4-1.4L11 14.2l5.6-5.6L18 10l-7 7z",
+  play: "M8 5v14l11-7z",
+  colab: "M3 12a4.5 4.5 0 0 1 7.7-3.2l-1.6 1.6A2.25 2.25 0 1 0 9.1 13.6l1.6 1.6A4.5 4.5 0 0 1 3 12zm18 0a4.5 4.5 0 0 1-7.7 3.2l1.6-1.6a2.25 2.25 0 1 0 0-3.2l-1.6-1.6A4.5 4.5 0 0 1 21 12z",
+  pr: "M6 3a3 3 0 0 0-1 5.83v6.34A3 3 0 1 0 7 15.17V8.83A3 3 0 0 0 6 3zm12 12.17V8a3 3 0 0 0-3-3h-2V2L9 6l4 4V7h2a1 1 0 0 1 1 1v7.17A3 3 0 1 0 18 15.17z",
+  project: "M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16v10zM8 11h8v2H8z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z",
+});
+
+const Code = (() => {
+  const C = {
+    overview: null, sessions: new Map(), prs: [], repos: [], colab: null,
+    term: null, fit: null, ws: null, sid: null, resizeObs: null, exit: null, termState: null, reqs: new Map(), reqSeq: 0,
+    pane: store("code:pane") || "chat",
+    prFilter: store("code:prFilter") || "open",
+  };
+  const VIEWS = new Set(["code", "repos", "repo", "prs", "pr", "colab", "project", "signin"]);
+  const STATE_TEXT = { working: "Working", idle: "Waiting for you", choice: "Asks you to choose", trust: "Asks to trust the folder",
+    signin: "Needs a sign-in", starting: "Starting", stopped: "Stopped", running: "Running" };
+
+  const mode = () => store("mode") || "chat";
+  function setMode(m) {
+    store("mode", m);
+    document.body.dataset.mode = m;
+    for (const b of $$("#mode-seg button")) { const on = b.dataset.mode === m; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
+    $("#new-chat span").textContent = m === "code" ? "New session" : "New chat";
+    $("#new-chat").title = m === "code" ? "New code session" : "New chat (Alt+N)";
+    $("#search").placeholder = m === "code" ? "Search sessions" : "Search chats";
+    if (m === "code" && !C.overview) load().catch(fail);
+  }
+
+  async function load() {
+    const [ov, prs, colab] = await Promise.all([api("GET", "/api/code"), api("GET", "/api/prs"), api("GET", "/api/colab")]);
+    C.overview = ov;
+    C.colab = colab;
+    C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
+    C.prs = prs;
+    if (mode() === "code") renderSidebar();
+  }
+  const reloadSoon = debounce(() => load().then(() => { if (VIEWS.has(S.view.kind)) rerender(); }).catch(fail), 300);
+
+  // ------------------------------------------------------------ live events
+  function onEvent(e) {
+    if (e.type === "code") {
+      const old = C.sessions.get(e.session.id);
+      C.sessions.set(e.session.id, e.session);
+      if (mode() === "code") renderSidebar();
+      if (S.view.kind === "code" && S.view.id === e.session.id) {
+        renderTopbar();
+        if (old?.running && !e.session.running) showStopped(e.session);
+        if (e.session.running) CodeChat.onState(e.session.screen || C.termState, true, e.session);
+        if (!old?.running && e.session.running && !C.ws) mountTerminal(e.session.id);
+      }
+    } else if (e.type === "colab") {
+      C.colab = e.colab;
+      if (mode() === "code") renderSidebar();
+      if (S.view.kind === "colab") viewColab();
+    } else if (e.type === "code_deleted") {
+      C.sessions.delete(e.id);
+      if (mode() === "code") renderSidebar();
+      if (S.view.kind === "code" && S.view.id === e.id) location.hash = "#code";
+    } else if (e.type === "code_accounts") {
+      if (C.overview) { C.overview.accounts = e.accounts; C.overview.default_account = e.default_account; }
+      if ($("#code-accounts")) showPrefsTab("accounts");
+      if (S.view.kind === "code" && !S.view.id) rerender();
+      else if (S.view.kind === "code") renderTopbar();
+    } else if (e.type === "code_projects") {
+      if (C.overview) C.overview.projects = e.projects;
+      if (mode() === "code") renderSidebar();
+      if ((S.view.kind === "code" && !S.view.id) || S.view.kind === "project") rerender();
+    } else if (e.type === "prs" || e.type === "repos") {
+      if (e.pr?.session && e.type === "prs" && e.pr.number && !C.prs.some((p) => p.id === e.pr.id)) {
+        toast(`Pull request #${e.pr.number} in ${e.pr.repo}: ${e.pr.title}`, { ms: 6000 });
+      }
+      reloadSoon();
+    }
+  }
+
+  // ------------------------------------------------------------ sidebar
+  // The sidebar: pull requests, repositories, Colab, then the projects with their sessions under
+  // each (and the sessions from before projects, under "Without a project").
+  function renderSidebarCode() {
+    const list = $("#chat-list");
+    const q = S.search.trim().toLowerCase();
+    const sessions = [...C.sessions.values()].filter((s) => !q || s.title.toLowerCase().includes(q)
+      || (s.project || "").toLowerCase().includes(q) || s.repos.some((r) => r.name.toLowerCase().includes(q))).sort((a, b) => b.updated - a.updated);
+    const open = C.prs.filter((p) => p.state === "open").length;
+    const v = S.view;
+    const nav = (hash, ic, label, active, extra) => h("button", { class: `nav-item${active ? " active" : ""}`, onclick: () => { location.hash = hash; } },
+      icon(ic), h("span", { style: "flex:1;text-align:left" }, label), extra || null);
+    const nodes = [
+      nav("#prs", "pr", "Pull requests", v.kind === "prs" || v.kind === "pr", open ? h("span", { class: "count-badge" }, String(open)) : null),
+      nav("#repos", "repo", "Repositories", v.kind === "repos" || v.kind === "repo"),
+      nav("#colab", "colab", "Colab", v.kind === "colab", colabBadge()),
+      h("div", { class: "group-title row-title" }, h("span", { style: "flex:1" }, "Projects"),
+        h("button", { class: "icon small-icon", title: "New project", "aria-label": "New project", onclick: () => newProject() }, icon("plus"))),
+    ];
+    const item = (s) => {
+      const st = sessionState(s);
+      const active = v.kind === "code" && v.id === s.id;
+      return h("button", { class: `chat-item sub${active ? " active" : ""}`, title: `${s.title} · ${STATE_TEXT[st] || st}`,
+        onclick: () => { location.hash = `#code/${s.id}`; } },
+        h("span", { class: "title" }, s.title),
+        s.repos.length ? h("span", { class: "tag" }, s.repos.length === 1 ? s.repos[0].name : `${s.repos.length} repos`) : null,
+        h("span", { class: `code-dot ${st}`, title: STATE_TEXT[st] || st }));
+    };
+    const projects = projectList();
+    const closed = store("code:closedProjects") || [];
+    for (const p of projects) {
+      const mine = sessions.filter((s) => s.project === p.name);
+      if (q && !mine.length && !p.name.toLowerCase().includes(q)) continue;
+      const shut = closed.includes(p.name) && !(v.kind === "code" && mine.some((s) => s.id === v.id));
+      nodes.push(h("div", { class: `project-item${v.kind === "project" && v.id === p.name ? " active" : ""}` },
+        h("button", { class: "fold", title: shut ? "Show its sessions" : "Hide its sessions", "aria-expanded": String(!shut), onclick: () => {
+          store("code:closedProjects", shut ? closed.filter((x) => x !== p.name) : [...closed, p.name]); renderSidebarCode();
+        } }, h("span", { class: `caret${shut ? "" : " open"}` }, "›")),
+        h("button", { class: "name", title: `${p.name}${p.description ? ` · ${p.description}` : ""}`, onclick: () => { location.hash = `#project/${encodeURIComponent(p.name)}`; } },
+          icon("project"), h("span", { class: "title" }, p.name)),
+        p.running ? h("span", { class: "code-dot working", title: `${p.running} running` }) : null,
+        h("button", { class: "icon small-icon", title: `New session in ${p.name}`, "aria-label": `New session in ${p.name}`, onclick: () => newSession(p.name) }, icon("plus"))));
+      if (!shut) nodes.push(mine.map(item));
+    }
+    const loose = sessions.filter((s) => !s.project);
+    if (loose.length) {
+      nodes.push(h("div", { class: "group-title", title: "Sessions from before projects: they work in a workspace of their own" }, "Without a project"));
+      nodes.push(loose.map(item));
+    }
+    if (!projects.length) nodes.push(h("div", { class: "list-empty" }, "Make a project: its sessions work in a folder that's kept, with the repositories in it"));
+    else if (q && !sessions.length) nodes.push(h("div", { class: "list-empty" }, "No sessions match"));
+    const scroll = list.scrollTop;
+    fill(list, ...nodes.flat());
+    list.scrollTop = scroll;
+  }
+
+  const projectList = () => C.overview?.projects || [];
+  const accountList = () => C.overview?.accounts || [];
+  const kindOf = (a) => a?.kind || "agy";
+  const accountsOf = (kind) => accountList().filter((a) => kindOf(a) === kind);
+  const accountName = (a) => (a ? a.label || a.email || (kindOf(a) === "pi" && a.providers?.length ? `pi · ${a.providers.join(", ")}` : "")
+    || `${kindOf(a)} account ${a.id}` : "a removed account");
+  const accountOf = (id) => accountList().find((a) => a.id === id);
+  // An agent a new session can run: installed here, with an account signed in (agy) or set up (pi).
+  const usable = (kind) => !agentProblem(kind) && accountsOf(kind).some((a) => a.present);
+  const signedIn = () => usable("agy") || usable("pi");
+  const agentOf = (s) => s?.agent || "agy";
+
+  function sessionState(s) {
+    if (!s.running) return s.guard?.violation ? "refused" : "stopped";
+    return s.screen?.state || "starting";
+  }
+
+  // ------------------------------------------------------------ routing
+  async function route(kind, id) {
+    setMode("code");
+    closeTerminal();
+    S.chat = null;
+    S.view = { kind, id: id ? decodeURIComponent(id) : null };
+    delete $("#view").dataset.mounted;
+    if (!C.overview) await load();
+    renderSidebar();
+    renderSettings();
+    await rerender();
+  }
+
+  async function rerender() {
+    const v = S.view;
+    renderTopbar();
+    if (v.kind === "signin") return viewSignin(v.id === "new" ? null : v.id);
+    if (v.kind === "code" && v.id) return viewSession(v.id);
+    if (v.kind === "project") return viewProject(v.id);
+    if (v.kind === "code") return viewHome();
+    if (v.kind === "repos") return viewRepos();
+    if (v.kind === "repo") return viewRepo(v.id);
+    if (v.kind === "prs") return viewPRs();
+    if (v.kind === "pr") return viewPR(Number(v.id));
+    if (v.kind === "colab") return viewColab();
+  }
+
+  function topbar(nodes) {
+    const v = S.view;
+    const title = (t) => h("h1", { class: "title", style: "cursor:default" }, t);
+    if (v.kind === "signin") {
+      const a = v.id && !v.id.startsWith("new") ? accountOf(v.id) : null;
+      const pi = v.id === "new-pi" || kindOf(a) === "pi" && !!a;
+      nodes.push(title(a ? (pi ? `pi for ${accountName(a)}: sign-ins, models, settings` : `agy for ${accountName(a)}: sign-in and telemetry`)
+        : pi ? "Add a pi account" : "Add an agy account"));
+    }
+    else if (v.kind === "project") nodes.push(title(v.id));
+    else if (v.kind === "code" && v.id) {
+      const s = C.sessions.get(v.id);
+      if (!s) return nodes.push(title("Session"));
+      const t = h("h1", { class: "title", title: "Rename", tabindex: "0", onclick: () => rename(s, t) }, s.title);
+      nodes.push(t);
+      const pi = agentOf(s) === "pi";
+      nodes.push(h("span", { class: "chip", title: pi ? "pi: no guard (pi sends no telemetry); it reaches the provider you set up directly" : "agy, behind the guard" }, icon("code"), agentOf(s)));
+      if (!pi) nodes.push(guardChip(s));
+      const acct = accountOf(s.account);
+      nodes.push(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
+        : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
+        onclick: () => changeAccount(s) }, icon("person"), accountName(acct)));
+      if (!pi && (s.colab_available || s.colab)) {
+        nodes.push(h("button", { class: `chip${s.colab ? " on" : ""}`, title: s.colab ? "Colab access is on: the session has the Colab-only credential. Click to switch it off (next start)."
+          : "Colab access is off. Click to switch it on (next start).", onclick: () => toggleColab(s) }, s.colab ? "Colab: on" : "Colab: off"));
+      }
+    } else if (v.kind === "code") nodes.push(title("Code"));
+    else if (v.kind === "repos") nodes.push(title("Repositories"));
+    else if (v.kind === "repo") nodes.push(title(v.id));
+    else if (v.kind === "prs") nodes.push(title("Pull requests"));
+    else if (v.kind === "pr") nodes.push(title(`Pull request`));
+    else if (v.kind === "colab") nodes.push(title("Colab"));
+  }
+
+  function topbarEnd(nodes) {
+    const v = S.view;
+    if (v.kind === "project") {
+      const p = projectList().find((x) => x.name === v.id);
+      if (p) nodes.push(iconButton("trash", "Delete project", () => deleteProject(p)));
+    }
+    if (v.kind === "code" && v.id) {
+      const s = C.sessions.get(v.id);
+      if (!s) return;
+      if (agentOf(s) === "agy") nodes.push(iconButton("shield", "What the guard let through", () => guardLog(s)));
+      nodes.push(s.running ? iconButton("stop", "Stop the session (Resume carries on the conversation)", () => stopSession(s))
+        : iconButton("play", "Resume", () => startSession(s)));
+      nodes.push(iconButton("trash", "Delete session", () => deleteSession(s)));
+    }
+  }
+
+  function guardChip(s) {
+    const g = s.guard || {};
+    let cls = "", text = "Guard", tip = "";
+    if (g.violation) { cls = "bad"; text = "Stopped by the guard"; tip = g.violation; }
+    else if (s.running && g.telemetry_ok) { cls = "good"; text = "Telemetry off"; tip = "agy's own check said telemetry is off; what you write may reach the model. Uploads and reporting are refused."; }
+    else if (s.running) { cls = "warn"; text = "Checking telemetry"; tip = "Nothing with content leaves until agy's own check says telemetry is off."; }
+    else { text = "Guard"; tip = "Every request from the session goes through the guard"; }
+    return h("button", { class: `chip guard ${cls}`, title: tip, onclick: () => guardLog(s) }, icon("shield"), text);
+  }
+
+  // ------------------------------------------------------------ home and sign-in
+  function page(...kids) {
+    const view = h("div", { class: "page code-page" }, h("div", { class: "inner" }, ...kids));
+    fill($("#view"), view);
+    return view;
+  }
+
+  function agentProblem(kind) {
+    if (kind === "pi") {
+      const p = C.overview?.pi || {};
+      if (!p.path) return "pi isn't installed here: run the server with nix run .#server.";
+      if (!p.sandbox) return "pi's sandbox (as-plugin-pi) is missing: run the server with nix run .#server.";
+      return null;
+    }
+    return agyProblem();
+  }
+
+  function agyProblem() {
+    const a = C.overview?.agy || {};
+    if (!a.path) return "agy isn't installed here: run the server with nix run .#server.";
+    if (!a.verified) return `This agy isn't the build the telemetry guard was checked against (sha256 ${String(a.sha256).slice(0, 12)}…), so no session starts.`;
+    if (!a.sandbox || !a.mitmdump) return "The code sandbox (as-plugin-agy) or mitmproxy is missing: run the server with nix run .#server.";
+    return null;
+  }
+
+  // ------------------------------------------------------------ agy accounts (Settings › Accounts)
+  // Each account is one agy sign-in; a session starts from a copy of one, and a stopped session
+  // can change to another.
+  function accountsPanel() {
+    const panel = h("section", { id: "code-accounts", class: "card" }, h("div", { class: "skeleton", style: "width:60%" }));
+    (async () => {
+      try { if (!C.overview) await load(); } catch (e) { return fail(e); }
+      const accts = accountsOf("agy");
+      const folder = h("input", { type: "text", placeholder: "~/project (a folder you ran agy-sandboxed in)", value: store("code:signinFrom") || "", style: "flex:1;min-width:220px" });
+      const label = h("input", { type: "text", placeholder: "Optional name: Work, Personal…", style: "width:14em" });
+      const copy = async (into) => {
+        try {
+          store("code:signinFrom", folder.value.trim());
+          const r = await api("POST", "/api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim() });
+          toast(`Sign-in copied${r.email ? `: ${r.email}` : ""}`);
+          await load();
+          showPrefsTab("accounts");
+        } catch (e) { fail(e); }
+      };
+      const act = async (method, path, body, done) => {
+        try { await api(method, path, body); if (done) toast(done); await load(); showPrefsTab("accounts"); } catch (e) { fail(e); }
+      };
+      const rename = async (a) => {
+        const inp = h("input", { type: "text", value: a.label || "", placeholder: a.email || "" });
+        const colab = h("input", { type: "text", value: a.colab_credentials || "", placeholder: "Settings › Code's Colab credential" });
+        modal(`agy account: ${accountName(a)}`, [
+          h("label", { class: "field" }, "Name"), inp,
+          h("label", { class: "field" }, "Colab credential (optional)"), colab,
+          h("p", { class: "help" }, "For this account's sessions with Colab access: its own Colab-only credential file (agy-example-flake's colab-login). Empty: the one in Settings › Code."),
+        ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+          close();
+          act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value, colab_credentials: colab.value }, "Saved");
+        } }, "Save")]);
+      };
+      fill(panel,
+        h("h3", { style: "margin-top:0" }, "Code: agy accounts"),
+        h("p", { class: "help" }, "Each account is an agy sign-in. A new session starts as the default account (or the one you pick), with a copy of its sign-in; a stopped session can change to another account (the chip with its name at the top of the session), keeping its conversation and files."),
+        accts.length ? h("table", { class: "list accounts-table" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", {}, "Sessions"), h("th", {}, "Signed in"), h("th", {}, ""))),
+          h("tbody", {}, accts.map((a) => h("tr", {},
+            h("td", {}, h("b", {}, accountName(a)), a.default ? h("span", { class: "tag", style: "margin-left:6px" }, "default") : null,
+              a.label && a.email ? h("div", { class: "help" }, a.email) : null,
+              !a.present ? h("div", { class: "help", style: "color:var(--warn)" }, a.signing_in ? "Signing in now…" : "Not signed in") : null,
+              a.present && a.telemetry === "on" ? h("div", { class: "help", style: "color:var(--warn)" }, "Telemetry is on: its sessions stop. ",
+                h("button", { class: "link", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Switch it off")) : null),
+            h("td", {}, a.sessions || "—"),
+            h("td", {}, a.at ? since(a.at) : "—"),
+            h("td", { class: "row-actions" },
+              a.present && !a.default ? h("button", { class: "small", title: "New sessions start as this account", onclick: () => act("PATCH", `/api/code/accounts/${a.id}`, { default: true }, `New sessions start as ${accountName(a)}`) }, "Make default") : null,
+              h("button", { class: "small", onclick: () => rename(a) }, "Edit"),
+              h("button", { class: "small", title: "agy for this account, in a terminal: sign in again, or switch telemetry off in /config", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
+              h("button", { class: "small", title: "Copy the sign-in from the folder below (Add an account) into this account", onclick: () => copy(a.id) }, "Copy sign-in into it"),
+              h("button", { class: "small danger", onclick: async () => {
+                if (!await confirmDialog(`Remove ${accountName(a)}?`, `Its sign-in is deleted here. ${a.sessions ? `The ${a.sessions} session${a.sessions > 1 ? "s" : ""} that started from it keep their own copy and still run; change them to another account to sign them in as someone else.` : ""}`, "Remove", true)) return;
+                act("DELETE", `/api/code/accounts/${a.id}`, null, "Removed");
+              } }, "Remove")))))) : h("p", { class: "help" }, "No agy account yet: sign in once, and every session gets a copy."),
+        h("h4", {}, "Add an account"),
+        h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:6px" },
+          folder, label,
+          h("button", { class: "small", onclick: () => copy(null) }, "Copy sign-in from there"),
+          h("button", { class: "small", onclick: () => { closeModal?.(); location.hash = "#signin/new"; } }, "Sign in in a terminal…")),
+        h("p", { class: "help" }, "A folder's sign-in goes into the account already signed in as the same email, or a new account."),
+        piAccounts(act));
+    })();
+    return panel;
+  }
+
+  // pi accounts: each is a pi configuration (its state folder: sign-ins in auth.json, your own
+  // endpoints in models.json, settings, MCP servers, extensions), shared by its sessions.
+  function piAccounts(act) {
+    const accts = accountsOf("pi");
+    const folder = h("input", { type: "text", placeholder: "~/project (a folder you ran pi-sandboxed in: its .pi/agent)", value: store("code:piFrom") || "", style: "flex:1;min-width:220px" });
+    const label = h("input", { type: "text", placeholder: "Optional name: Anthropic, Local models…", style: "width:14em" });
+    const copy = async (into) => {
+      try {
+        store("code:piFrom", folder.value.trim());
+        const r = await api("POST", "/api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim(), kind: "pi" });
+        toast(`Configuration copied${r.providers?.length ? `: ${r.providers.join(", ")}` : ""}`);
+        await load();
+        showPrefsTab("accounts");
+      } catch (e) { fail(e); }
+    };
+    const edit = (a) => {
+      const inp = h("input", { type: "text", value: a.label || "", placeholder: accountName(a) });
+      modal(`pi account: ${accountName(a)}`, [h("label", { class: "field" }, "Name"), inp,
+        h("p", { class: "help mono" }, a.folder)],
+      (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: () => { close(); act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value }, "Saved"); } }, "Save")]);
+    };
+    const problem = agentProblem("pi");
+    return h("div", {},
+      h("h3", {}, "Code: pi accounts"),
+      h("p", { class: "help" }, "Each is a pi configuration: the providers you signed in to (/login: a subscription or an API key), your own endpoints (models.json), the default model and settings, MCP servers. Unlike agy's, its sessions don't get a copy: they all use the account's own folder, so a sign-in, a refreshed token or a setting changed in one session is there for all of them, and for the next."),
+      problem ? h("div", { class: "notice bad" }, problem) : null,
+      accts.length ? h("table", { class: "list accounts-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", {}, "Model"), h("th", {}, "Sessions"), h("th", {}, "Changed"), h("th", {}, ""))),
+        h("tbody", {}, accts.map((a) => h("tr", {},
+          h("td", {}, h("b", {}, accountName(a)), a.default ? h("span", { class: "tag", style: "margin-left:6px" }, "default") : null,
+            a.label && a.providers?.length ? h("div", { class: "help" }, a.providers.join(", ")) : null,
+            !a.present ? h("div", { class: "help", style: "color:var(--warn)" }, a.signing_in ? "Setting up now…" : "No provider yet: open its terminal and /login") : null),
+          h("td", { class: "mono" }, a.model || "—"),
+          h("td", {}, a.sessions || "—"),
+          h("td", {}, a.at ? since(a.at) : "—"),
+          h("td", { class: "row-actions" },
+            a.present && !a.default ? h("button", { class: "small", title: "New pi sessions use this account", onclick: () => act("PATCH", `/api/code/accounts/${a.id}`, { default: true }, `New pi sessions use ${accountName(a)}`) }, "Make default") : null,
+            h("button", { class: "small", onclick: () => edit(a) }, "Edit"),
+            h("button", { class: "small", title: "pi with this configuration, in a terminal: /login, /model, /settings", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
+            h("button", { class: "small", title: "Replace this configuration with the one in the folder below", onclick: () => copy(a.id) }, "Copy configuration into it"),
+            h("button", { class: "small danger", onclick: async () => {
+              if (!await confirmDialog(`Remove ${accountName(a)}?`, `Its configuration (sign-ins, models, settings) is deleted here.${a.sessions ? ` Its ${a.sessions} session${a.sessions > 1 ? "s" : ""} need another pi account to run again; their conversations stay.` : ""}`, "Remove", true)) return;
+              act("DELETE", `/api/code/accounts/${a.id}`, null, "Removed");
+            } }, "Remove")))))) : h("p", { class: "help" }, "No pi account yet: set one up once, and every pi session uses it."),
+      h("h4", {}, "Add a pi account"),
+      h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:6px" },
+        folder, label,
+        h("button", { class: "small", onclick: () => copy(null) }, "Copy configuration from there"),
+        h("button", { class: "small", disabled: !!problem || null, onclick: () => { closeModal?.(); location.hash = "#signin/new-pi"; } }, "Set up in a terminal…")),
+      h("p", { class: "help" }, "From a folder: its .pi/agent (pi-sandboxed keeps it in the project), or pi's own folder (~/.pi/agent). Everything but its conversations is copied, sign-ins included."));
+  }
+
+  // Closes the dialog on top (the new-session one) when a link there goes to a page.
+  const closeModalTop = () => $("#modal-root")?.lastElementChild?.remove();
+  // Closes Settings when a button there goes to a page (the sign-in terminal).
+  const closeModal = () => $(".modal.prefs > .row:last-child button.primary")?.click();
+
+  function accountsCard() {
+    const accts = accountsOf("agy");
+    const def = accountOf(C.overview?.default_account);
+    const pis = accountsOf("pi");
+    const defPi = accountOf(C.overview?.default_account_pi);
+    return h("div", { class: "card" },
+      h("label", { class: "field" }, "Accounts"),
+      h("p", { class: "help" }, pis.length ? `pi: ${pis.length} account${pis.length > 1 ? "s" : ""}${defPi ? `; new pi sessions use ${accountName(defPi)}` : "; none set up yet"}.`
+        : "pi: no account yet. Copy the configuration from a folder you ran pi-sandboxed in, or set one up in a terminal (Accounts…)."),
+      accts.length ? h("p", { class: "help" }, `agy: ${accts.length} account${accts.length > 1 ? "s" : ""}`,
+        def ? `; new sessions start as ${accountName(def)}` : "; none signed in yet", ". Each session signs in as one of them; change it on the session's page.")
+        : h("p", { class: "help" }, "Sign in once: every session gets a copy. Bring the sign-in from a folder you already ran agy-sandboxed in, or sign in here in a terminal."),
+      h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:8px" },
+        h("button", { class: "small", onclick: () => openPrefs("accounts") }, "Accounts…"),
+        h("button", { class: "small", onclick: () => { location.hash = "#signin/new"; } }, "Sign in in a terminal…")));
+  }
+
+  function viewHome() {
+    const problem = agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : null;
+    const projects = projectList();
+    const loose = [...C.sessions.values()].filter((s) => !s.project).sort((a, b) => b.updated - a.updated);
+    page(
+      h("div", { class: "page-head" }, h("h1", {}, "Code"),
+        h("button", { onclick: () => newProject() }, icon("plus"), "New project"),
+        h("button", { class: "primary", disabled: !!problem || !signedIn() || !projects.length || null, title: projects.length ? null : "Make a project first",
+          onclick: () => newSession() }, icon("plus"), "New session")),
+      h("p", { class: "help" }, "Code is organized in projects. A project has a folder of its own that's kept (in the data folder, under projects/), and isn't a git repository: each session of the project works in it, with the repositories it works on inside it, each the session's own clone on a branch of its own. The agent finishes by opening a pull request, which you review and merge here; files kept in the project folder outside the repositories stay for the project's next sessions."),
+      problem ? h("div", { class: "notice bad" }, h("b", {}, "Can't run agy or pi. "), problem) : null,
+      h("div", { class: "notice" }, h("b", {}, "agy: telemetry stays off. "),
+        "Every request from an agy session goes through a guard: uploads and reporting never leave, and nothing you write leaves until agy's own check says telemetry is off for your account. A session stops if it isn't. ",
+        h("b", {}, "pi"), " sends nothing of its own, so it has no guard: its sessions reach the provider you set up directly."),
+      accountsCard(),
+      h("h3", {}, "Projects"),
+      projects.length ? h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Project"), h("th", {}, "Repositories"), h("th", {}, "Sessions"), h("th", {}, "Updated"))),
+        h("tbody", {}, projects.map((p) => h("tr", { onclick: () => { location.hash = `#project/${encodeURIComponent(p.name)}`; } },
+          h("td", {}, h("b", {}, p.name), p.description ? h("div", { class: "help" }, p.description) : null),
+          h("td", {}, p.repos.map((r) => r.name).join(", ") || "—"),
+          h("td", {}, p.sessions ? `${p.sessions}${p.running ? ` (${p.running} running)` : ""}` : "—"),
+          h("td", {}, since(p.updated))))))
+        : h("div", { class: "notice" }, "No projects yet. Make one, with the repositories its sessions work on: ", h("button", { class: "small primary", onclick: () => newProject() }, "New project")),
+      loose.length ? [h("h3", {}, "Sessions without a project"),
+        h("p", { class: "help" }, "From before projects: each works in a workspace of its own, as it did."),
+        sessionTable(loose)] : null);
+  }
+
+  function sessionTable(sessions) {
+    return h("table", { class: "list", style: "margin-top:8px" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Session"), h("th", {}, "Repositories"), h("th", {}, "Agent"), h("th", {}, "State"), h("th", {}, "Last active"))),
+      h("tbody", {}, sessions.map((s) => h("tr", { onclick: () => { location.hash = `#code/${s.id}`; } },
+        h("td", {}, s.title), h("td", {}, s.repos.map((r) => r.name).join(", ") || "—"),
+        h("td", {}, `${agentOf(s)} · ${accountName(accountOf(s.account))}`),
+        h("td", {}, h("span", { class: `code-dot ${sessionState(s)}` }), " ", STATE_TEXT[sessionState(s)] || sessionState(s)),
+        h("td", {}, since(s.last_active || s.updated))))));
+  }
+
+  // The sign-in terminal: agy in the sandbox, to sign in a new account, or one again, and to
+  // switch its telemetry off (a new account has it on): its guard doesn't stop agy for that, and
+  // nothing with what you write leaves until it's off.
+  function telemetryNotice(g, a) {
+    const state = g?.telemetry_ok ? "off" : g?.telemetry_on ? "on" : g ? null : a?.telemetry || null;
+    if (state === "off") return h("div", { class: "notice good" }, h("b", {}, "Telemetry is off for this account. "), "Its sessions can run. Press Done.");
+    if (state === "on") return h("div", { class: "notice warn" }, h("b", {}, "Telemetry is on for this account "), "(agy's default). Switch it off here: type ",
+      h("code", {}, "/config"), " in agy, select Enable Telemetry, and turn it off. This terminal isn't stopped for it, nothing you write leaves until it's off, and it can't be switched on. Sessions of this account stop until it's off.");
+    return h("div", { class: "notice" }, h("b", {}, "Telemetry: not checked yet. "), "agy checks it once it's signed in. A new account has it on: then switch it off here, in ", h("code", {}, "/config"), ".");
+  }
+
+  function viewSignin(aid) {
+    const newPi = aid === "new-pi";
+    if (newPi) aid = null;
+    const a = aid ? accountOf(aid) : null;
+    if (newPi || kindOf(a) === "pi" && a) return viewPiSetup(aid, a);
+    const problem = agyProblem();
+    C.signinGuard = null;
+    const view = page(
+      h("p", { class: "help" }, `agy runs here in the same sandbox as a session, so it can save a sign-in for the sessions to copy${a ? `: ${accountName(a)}'s, again` : ", as a new account"}. Choose Google OAuth, open the link it shows in your browser, sign in with the Google account you want, and paste the code back. Then switch telemetry off if it's on (below), and press Done.`),
+      h("div", { id: "signin-telemetry" }, telemetryNotice(null, a)),
+      problem ? h("div", { class: "notice bad" }, problem) : null,
+      aid && !a ? h("div", { class: "notice warn" }, "No such account (any more).") : null,
+      h("div", { class: "row", style: "gap:8px;margin:8px 0" },
+        h("button", { class: "small primary", disabled: !!problem || (aid && !a) || null, onclick: async () => {
+          const size = termSize($(".term-box"));
+          try {
+            const r = await api("POST", "/api/code/signin/start", { account: aid || null, ...size });
+            C.signin = r.account;
+            mountTerminal("account");
+          } catch (e) { fail(e); }
+        } }, "Start agy for the sign-in"),
+        h("button", { class: "small", onclick: async () => {
+          try {
+            const r = await api("POST", "/api/code/signin/stop");
+            closeTerminal();
+            await load();
+            toast(!r.account?.present ? "Not signed in: nothing saved"
+              : r.account.telemetry === "on" ? `Signed in${r.account.email ? ` as ${r.account.email}` : ""}, but telemetry is still on: its sessions stop until you switch it off here`
+              : `Signed in${r.account.email ? ` as ${r.account.email}` : ""}`, { ms: 6000, bad: r.account?.telemetry === "on" });
+            location.hash = "#code";
+          } catch (e) { fail(e); }
+        } }, "Done")),
+      h("div", { class: "term-box" }));
+    view.classList.add("term-page");
+    mountTerminal("account", true);
+  }
+
+  // pi's terminal for an account: pi in the same sandbox as a session, writing into the account's
+  // own folder, so what you set up here is what its sessions use.
+  function viewPiSetup(aid, a) {
+    const problem = agentProblem("pi");
+    const view = page(
+      h("p", { class: "help" }, `pi runs here in the same sandbox as a session, in ${a ? `${accountName(a)}'s` : "a new account's"} own configuration folder: what you set up here is kept, and every session of the account uses it. `,
+        h("code", {}, "/login"), " signs in to a provider (a subscription with OAuth, or an API key), ", h("code", {}, "/model"), " picks the default model, ",
+        h("code", {}, "/settings"), " the rest. Your own endpoints (Ollama, vLLM, a proxy) go in models.json in that folder", a ? ": " : ".", a ? h("code", {}, a.folder) : null,
+        ". pi has the network here, and no guard. Press Done when it's set up."),
+      problem ? h("div", { class: "notice bad" }, problem) : null,
+      aid && !a ? h("div", { class: "notice warn" }, "No such account (any more).") : null,
+      h("div", { class: "row", style: "gap:8px;margin:8px 0" },
+        h("button", { class: "small primary", disabled: !!problem || (aid && !a) || null, onclick: async () => {
+          const size = termSize($(".term-box"));
+          try {
+            const r = await api("POST", "/api/code/signin/start", { account: aid || null, kind: "pi", ...size });
+            C.signin = r.account;
+            mountTerminal("account");
+          } catch (e) { fail(e); }
+        } }, "Start pi"),
+        h("button", { class: "small", onclick: async () => {
+          try {
+            const r = await api("POST", "/api/code/signin/stop");
+            closeTerminal();
+            await load();
+            toast(!r.account ? "Closed" : !r.account.present ? "No provider set up yet: open its terminal again and /login"
+              : `Set up: ${r.account.providers.join(", ")}${r.account.model ? `, ${r.account.model}` : ""}`, { ms: 6000, bad: r.account && !r.account.present });
+            location.hash = "#code";
+          } catch (e) { fail(e); }
+        } }, "Done")),
+      h("div", { class: "term-box" }));
+    view.classList.add("term-page");
+    mountTerminal("account", true);
+  }
+
+  // ------------------------------------------------------------ projects
+  function repoPicker(repos, chosen) {
+    // chosen: [{name, base}] ticked to start with.
+    const picked = new Map();
+    const rows = h("div", { class: "repo-pick" }, repos.length ? repos.map((r) => {
+      const was = chosen.find((c) => c.name === r.name);
+      const base = h("input", { type: "text", value: (was && was.base) || r.default, title: "The branch the session starts from (and its pull requests go into)", style: "width:9em" });
+      const cb = h("input", { type: "checkbox", checked: was ? true : null, onchange: () => { cb.checked ? picked.set(r.name, base) : picked.delete(r.name); } });
+      if (was) picked.set(r.name, base);
+      return h("label", { class: "repo-row" }, cb, h("span", { class: "name" }, r.name), h("span", { class: "muted" }, "from"), base);
+    }) : h("p", { class: "help" }, "No repositories yet: add them under Repositories."));
+    rows.value = () => [...picked].map(([name, base]) => ({ name, base: base.value.trim() }));
+    return rows;
+  }
+
+  async function newProject(after) {
+    let repos = [];
+    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
+    const desc = h("input", { type: "text", placeholder: "Optional: what it is" });
+    const pick = repoPicker(repos, []);
+    modal("New project", [
+      h("label", { class: "field" }, "Name"), name,
+      h("label", { class: "field" }, "Description"), desc,
+      h("label", { class: "field" }, "Repositories"), pick,
+      h("p", { class: "help" }, "Its new sessions start with these (you can change them for each). The project's folder is made in the data folder, under projects/; it isn't a git repository, and each session mounts its own clones of the repositories in it."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const p = await api("POST", "/api/code/projects", { name: name.value.trim(), description: desc.value, repos: pick.value() });
+        close();
+        await load();
+        if (after) after(p);
+        else location.hash = `#project/${encodeURIComponent(p.name)}`;
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Create")]);
+  }
+
+  async function editProject(p) {
+    let repos = [];
+    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    const desc = h("input", { type: "text", value: p.description || "" });
+    const pick = repoPicker(repos, p.repos);
+    modal(`Project ${p.name}`, [
+      h("label", { class: "field" }, "Description"), desc,
+      h("label", { class: "field" }, "Repositories for new sessions"), pick,
+      h("p", { class: "help" }, "Sessions already made keep theirs; attach more on a session's page."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+      try { await api("PATCH", `/api/code/projects/${encodeURIComponent(p.name)}`, { description: desc.value, repos: pick.value() }); close(); await load(); rerender(); } catch (e) { fail(e); }
+    } }, "Save")]);
+  }
+
+  async function deleteProject(p) {
+    if (p.sessions) return toast(`${p.name} has ${p.sessions} session${p.sessions > 1 ? "s" : ""}: delete them first`, { bad: true, ms: 5000 });
+    const files = h("input", { type: "checkbox" });
+    modal(`Delete ${p.name}?`, [
+      h("p", {}, "The project goes. Its folder is kept, unless you tick this; a project made again with the same name takes it up as it is."),
+      h("p", { class: "help mono" }, p.path),
+      h("label", { class: "check" }, files, h("span", {}, "Also delete its folder and everything in it")),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "danger", onclick: async () => {
+      try { await api("DELETE", `/api/code/projects/${encodeURIComponent(p.name)}?files=${files.checked ? 1 : 0}`); close(); await load(); location.hash = "#code"; } catch (e) { fail(e); }
+    } }, "Delete")]);
+  }
+
+  async function viewProject(name) {
+    page(h("div", { class: "skeleton", style: "width:60%" }));
+    let p;
+    try { p = await api("GET", `/api/code/projects/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+    if (S.view.kind !== "project" || S.view.id !== name) return;
+    const problem = agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : null;
+    const sessions = [...C.sessions.values()].filter((s) => s.project === name).sort((a, b) => b.updated - a.updated);
+    const repoNames = new Set(p.repos.map((r) => r.name));
+    const sessionRepos = new Set(sessions.flatMap((s) => s.repos.map((r) => r.name)));
+    const fmtSize = (n) => (n == null ? "" : n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+    page(
+      h("div", { class: "page-head" }, h("h1", {}, p.name),
+        h("button", { class: "small", onclick: () => editProject(p) }, "Edit"),
+        h("button", { class: "primary", disabled: !!problem || !signedIn() || null, onclick: () => newSession(p.name) }, icon("plus"), "New session")),
+      p.description ? h("p", { class: "help" }, p.description) : null,
+      h("div", { class: "card" },
+        h("label", { class: "field" }, "Project folder"),
+        h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" },
+          h("code", { class: "mono", style: "flex:1;word-break:break-all" }, p.path),
+          h("button", { class: "small", onclick: () => { navigator.clipboard?.writeText(p.path).then(() => toast("Copied"), fail); } }, "Copy path")),
+        h("p", { class: "help" }, "Kept between sessions, and not a git repository: every session of the project works in it (it's the agent's working folder), with the session's own clone of each of its repositories mounted inside it by the repository's name. Put data, models and other big files here, outside the repositories; the agent is told not to commit them or make the folder a repository. Sessions of the project running at the same time share it.")),
+      h("h3", {}, "Repositories for new sessions"),
+      p.repos.length ? h("div", { class: "session-meta" }, p.repos.map((r) => h("a", { class: "chip", href: `#repo/${encodeURIComponent(r.name)}` }, icon("repo"), r.name, r.base ? ` · from ${r.base}` : "")))
+        : h("p", { class: "help" }, "None: pick them for each session, or Edit."),
+      h("h3", {}, `Sessions (${sessions.length})`),
+      sessions.length ? sessionTable(sessions) : h("p", { class: "help" }, "None yet."),
+      h("h3", {}, "In the project folder"),
+      p.files.length ? h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Changed"))),
+        h("tbody", {}, p.files.map((f) => h("tr", {},
+          h("td", { class: "mono" }, f.name + (f.dir ? "/" : ""), f.link ? h("span", { class: "help" }, " (link)") : null,
+            f.dir && (repoNames.has(f.name) || sessionRepos.has(f.name)) ? h("span", { class: "help" }, " · a repository goes here") : null,
+            f.name === "GEMINI.md" || f.name === "AGENTS.md" ? h("span", { class: "help" }, f.size ? ` · yours: its ${f.name === "GEMINI.md" ? "agy" : "pi"} sessions read it as the project's notes`
+              : ` · where a running ${f.name === "GEMINI.md" ? "agy" : "pi"} session's own ${f.name} goes`) : null),
+          h("td", {}, f.dir ? "" : fmtSize(f.size)),
+          h("td", {}, since(f.mtime))))))
+        : h("p", { class: "help" }, "Empty. Files you or the agent keep here stay for the project's next sessions. A GEMINI.md here is read by its agy sessions as the project's notes, an AGENTS.md by its pi sessions."));
+  }
+
+  // ------------------------------------------------------------ new session
+  async function newSession(projectName) {
+    if (!C.overview) await load();
+    if (!signedIn()) {
+      location.hash = "#code";
+      return toast(agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : "Sign in to agy, or set up pi, first (Settings › Accounts)", { bad: true, ms: 6000 });
+    }
+    if (!projectList().length) return newProject((p) => newSession(p.name));
+    let repos = [];
+    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    const projects = projectList();
+    const current = projectName || (S.view.kind === "project" ? S.view.id : null) || store("code:lastProject") || projects[0].name;
+    const proj = h("select", {}, projects.map((p) => h("option", { value: p.name, selected: p.name === current || null }, p.name)));
+    const agents = ["agy", "pi"].filter(usable);
+    const lastAgent = store("code:lastAgent");
+    const agentSel = h("select", {}, agents.map((k) => h("option", { value: k, selected: k === lastAgent || null },
+      k === "pi" ? "pi (any provider pi supports)" : "agy (Antigravity, behind the guard)")));
+    let accts = [];
+    const acct = h("select", {});
+    const drawAccounts = () => {
+      const k = agentSel.value;
+      accts = accountsOf(k).filter((a) => a.present);
+      const def = k === "pi" ? C.overview.default_account_pi : C.overview.default_account;
+      fill(acct, ...accts.map((a) => h("option", { value: a.id, selected: a.id === def || null },
+        accountName(a) + (a.label && a.email ? ` (${a.email})` : "") + (a.model ? ` · ${a.model}` : ""))));
+    };
+    const title = h("input", { type: "text", placeholder: "Optional: your first message names it otherwise" });
+    const box = h("div");
+    let pick = null;
+    const drawRepos = () => {
+      const p = projects.find((x) => x.name === proj.value) || { repos: [] };
+      pick = repoPicker(repos, p.repos);
+      fill(box, pick);
+    };
+    proj.addEventListener("change", drawRepos);
+    drawRepos();
+    const colab = h("input", { type: "checkbox" });
+    const colabNote = h("span", { class: "help", style: "margin-left:6px" });
+    const telemetryNote = h("div", { class: "notice warn", style: "display:none;margin-top:6px" });
+    const colabRow = h("label", { class: "check", style: "margin-top:12px" }, colab, h("span", {}, "Colab access"), colabNote);
+    const colabState = () => {
+      const a = accts.find((x) => x.id === acct.value);
+      colabRow.style.display = agentSel.value === "pi" ? "none" : "";
+      colab.disabled = !(a?.colab_available) || null;
+      colabNote.textContent = a?.colab_available ? "the Colab-only credential, nothing else" : "no Colab credential (agy-example-flake's colab-login)";
+      telemetryNote.style.display = a?.telemetry === "on" ? "" : "none";
+      fill(telemetryNote, "Telemetry was on for this account when agy last checked, so the session would stop. ",
+        h("button", { class: "link", onclick: () => { closeModalTop(); location.hash = `#signin/${a?.id}`; } }, "Switch it off first"));
+    };
+    acct.addEventListener("change", colabState);
+    const acctLabel = h("label", { class: "field" });
+    agentSel.addEventListener("change", () => { drawAccounts(); acctLabel.textContent = `${agentSel.value} account`; colabState(); });
+    drawAccounts();
+    acctLabel.textContent = `${agentSel.value} account`;
+    colabState();
+    modal("New code session", [
+      h("label", { class: "field" }, "Project"), proj,
+      h("label", { class: "field" }, "Agent"), agentSel,
+      acctLabel, acct, telemetryNote,
+      h("label", { class: "field" }, "Title"), title,
+      h("label", { class: "field" }, "Repositories"), box,
+      h("p", { class: "help" }, "Each is cloned for the session on a branch of its own, and mounted in the project folder by its name."),
+      colabRow,
+    ], (close) => [
+      h("button", { onclick: close }, "Cancel"),
+      h("button", { class: "primary", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try {
+          store("code:lastProject", proj.value);
+          store("code:lastAgent", agentSel.value);
+          const s = await api("POST", "/api/code/sessions", {
+            title: title.value, colab: agentSel.value === "agy" && colab.checked && !colab.disabled, start: true, ...termSize(),
+            project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
+          C.sessions.set(s.id, s);
+          close();
+          location.hash = `#code/${s.id}`;
+        } catch (e) { ev.target.disabled = false; fail(e); }
+      } }, "Start"),
+    ]);
+  }
+
+  // A session's account: changed while it's stopped (it stops first, if you say so).
+  async function changeAccount(s) {
+    if (!C.overview) await load();
+    const pi = agentOf(s) === "pi";
+    const accts = accountsOf(agentOf(s)).filter((a) => a.present);
+    if (accts.length < 2 && accts.some((a) => a.id === s.account)) {
+      return toast(`There's no other ${agentOf(s)} account: add one in Settings › Accounts`, { ms: 5000 });
+    }
+    const sel = h("select", {}, accts.map((a) => h("option", { value: a.id, selected: a.id === s.account || null }, accountName(a) + (a.label && a.email ? ` (${a.email})` : ""))));
+    modal(pi ? "The session uses the pi account" : "Sign the session in as", [
+      sel,
+      h("p", { class: "help" }, pi ? "pi uses that account's configuration (sign-ins, models, settings) from its next start. Its conversation and files stay; Resume carries on the conversation."
+        : "Its sign-in is replaced by a copy of that account's. Its conversation, files and MCP servers stay; Resume carries on the conversation as the new account.",
+        s.running ? " It's running: it stops first." : ""),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        if (s.running) await api("POST", `/api/code/sessions/${s.id}/stop`);
+        const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { account: sel.value });
+        C.sessions.set(s.id, fresh);
+        close();
+        toast(`${pi ? "Uses" : "Signs in as"} ${accountName(accountOf(fresh.account))} from now on`);
+        rerender();
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Change")]);
+  }
+
+  // ------------------------------------------------------------ a session
+  function viewSession(sid) {
+    const s = C.sessions.get(sid);
+    if (!s) { fill($("#view"), h("div", { class: "page" }, h("p", { class: "help" }, "No such session."))); return; }
+    const prs = C.prs.filter((p) => p.session === sid);
+    const paneSeg = h("div", { class: "seg usage-seg small pane-seg", role: "radiogroup", "aria-label": "Show the session as" },
+      [["chat", "Chat"], ["terminal", "Terminal"]].map(([k, label]) => h("button", { "data-pane": k, role: "radio",
+        title: k === "chat" ? `${agentOf(s)}'s conversation as a chat; what you send is pasted into ${agentOf(s)}` : `${agentOf(s)}'s own terminal`,
+        onclick: () => setPane(k) }, label)));
+    const view = h("div", { class: "page code-page term-page" }, h("div", { class: "inner wide" },
+      h("div", { class: "session-meta" },
+        s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
+        s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
+        h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository"),
+        prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)),
+        h("span", { class: "grow" }), paneSeg),
+      CodeChat.pane(sid, { send, request, showTerminal: () => setPane("terminal"), resume: () => startSession(C.sessions.get(sid) || s) }),
+      h("div", { class: "term-box" }),
+      h("div", { class: "term-keys", role: "group", "aria-label": "Keys" },
+        [["Esc", "\x1b"], ["Tab", "\t"], ["⇧Tab", "\x1b[Z"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"], ["Ctrl+C", "\x03"], ["Enter", "\r"]]
+          .map(([l, k]) => h("button", { class: "small", onclick: () => { send(k); C.term?.focus(); } }, l))),
+      h("form", { class: "term-line", onsubmit: (e) => {
+        e.preventDefault();
+        const ta = e.target.querySelector("textarea");
+        if (!ta.value || !C.term) return;
+        C.term.paste(ta.value);
+        setTimeout(() => send("\r"), 30);
+        ta.value = "";
+      } }, h("textarea", { rows: 1, placeholder: "Type, then Send" }), h("button", { class: "small primary" }, "Send"))));
+    fill($("#view"), view);
+    setPane(C.pane);
+    if (s.running) { CodeChat.onState(s.screen || null, true, s); mountTerminal(sid); }
+    else showStopped(s);
+  }
+
+  // Chat or terminal: the terminal stays connected underneath either way.
+  function setPane(k) {
+    C.pane = k;
+    store("code:pane", k);
+    const page = $(".term-page");
+    if (!page) return;
+    page.dataset.pane = k;
+    for (const b of $$(".pane-seg button")) { const on = b.dataset.pane === k; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
+    if (k === "terminal") requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); C.term?.focus(); });
+    else requestAnimationFrame(() => { CodeChat.render(true); $(".cc-composer textarea")?.focus({ preventScroll: true }); });
+  }
+
+  function showStopped(s) {
+    const box = $(".term-box");
+    if (!box) return;
+    closeTerminal(true);
+    CodeChat.onState(null, false, s);
+    if (CodeChat.active() === s.id) CodeChat.loadStopped(s.id);
+    const g = s.guard || {};
+    fill(box, h("div", { class: "term-stopped" },
+      h("b", {}, s.detail || "Stopped"),
+      g.violation ? h("p", { class: "help" }, "The guard stopped it: ", g.violation, ".") : null,
+      g.violation && /telemetry/.test(g.violation) ? h("div", { class: "notice warn", style: "text-align:left" },
+        "A session is stopped as soon as telemetry is on, so switch it off in the account's own terminal, where it isn't: ",
+        accountOf(s.account) ? h("button", { class: "small primary", onclick: () => { location.hash = `#signin/${s.account}`; } }, `Switch telemetry off for ${accountName(accountOf(s.account))}`)
+          : "Settings › Accounts, Sign in again.", " Then Resume.") : null,
+      s.conversation ? h("p", { class: "help" }, `Resume opens ${agentOf(s)} in the same conversation.`) : h("p", { class: "help" }, `Resume starts ${agentOf(s)} again in this workspace.`),
+      h("button", { class: "primary", onclick: () => startSession(s) }, icon("play"), "Resume")));
+  }
+
+  async function startSession(s) {
+    try {
+      await api("POST", `/api/code/sessions/${s.id}/start`, termSize($(".term-box")));
+      const fresh = await api("GET", `/api/code/sessions/${s.id}`);
+      C.sessions.set(s.id, fresh);
+      if (S.view.kind === "code" && S.view.id === s.id) { renderTopbar(); fill($(".term-box")); mountTerminal(s.id); }
+    } catch (e) { fail(e); }
+  }
+
+  async function stopSession(s) {
+    try { await api("POST", `/api/code/sessions/${s.id}/stop`); } catch (e) { fail(e); }
+  }
+
+  async function deleteSession(s) {
+    const ok = await confirmDialog("Delete this session?", `“${s.title}”, its workspace and ${agentOf(s)}'s state for it (its conversations) are deleted. Its pull requests and the branches already handed back stay.`, "Delete", true);
+    if (!ok) return;
+    try { await api("DELETE", `/api/code/sessions/${s.id}`); location.hash = "#code"; } catch (e) { fail(e); }
+  }
+
+  async function rename(s, el) {
+    const input = h("input", { class: "title-edit", value: s.title });
+    el.replaceWith(input);
+    input.focus(); input.select();
+    let done = false;
+    const finish = async (save) => {
+      if (done) return; done = true;
+      if (save && input.value.trim() && input.value.trim() !== s.title) {
+        try { C.sessions.set(s.id, await api("PATCH", `/api/code/sessions/${s.id}`, { title: input.value.trim() })); } catch (e) { fail(e); }
+      }
+      renderTopbar(); renderSidebar();
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+    input.addEventListener("blur", () => finish(true));
+  }
+
+  async function toggleColab(s) {
+    try {
+      const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { colab: !s.colab });
+      C.sessions.set(s.id, fresh);
+      renderTopbar();
+      toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `Colab access ${fresh.colab ? "on" : "off"}`);
+    } catch (e) { fail(e); }
+  }
+
+  async function attachRepo(s) {
+    let repos = [];
+    try { repos = (await api("GET", "/api/repos")).filter((r) => !s.repos.some((x) => x.name === r.name)); } catch (e) { return fail(e); }
+    if (!repos.length) return toast("No other repositories: add one under Repositories");
+    const sel = h("select", {}, repos.map((r) => h("option", { value: r.name }, r.name)));
+    const base = h("input", { type: "text", placeholder: "its default branch" });
+    modal("Attach a repository", [
+      h("label", { class: "field" }, "Repository"), sel,
+      h("label", { class: "field" }, "Start from branch"), base,
+      h("p", { class: "help" }, s.project ? `It's cloned for the session on a branch of its own and mounted in the project folder as ${s.project}/<name>/${s.running ? ", from the session's next start (Stop, then Resume): a running sandbox's mounts are fixed" : ""}. Tell the agent it's there.`
+        : "It's cloned into the workspace on a branch of this session's own. Tell the agent it's there."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+      try { C.sessions.set(s.id, await api("POST", `/api/code/sessions/${s.id}/repos`, { name: sel.value, base: base.value.trim() })); close(); rerender(); } catch (e) { fail(e); }
+    } }, "Attach")]);
+  }
+
+  async function guardLog(s) {
+    let d;
+    try { d = await api("GET", `/api/code/sessions/${s.id}/guard?limit=400`); } catch (e) { return fail(e); }
+    const st = d.state || {};
+    const rows = d.log.filter((r) => r.ev === "request").reverse();
+    const events = d.log.filter((r) => r.ev !== "request").reverse();
+    modal("The session's guard", [
+      h("p", { class: "help" }, "Every request from the sandbox, with what the guard did. Uploads and reporting are refused; anything with content waits until agy's own check says telemetry is off; other Google addresses are refused unless they're needed to start; other hosts are the agent's own tools."),
+      h("div", { class: "stats" },
+        h("div", { class: "stat" }, h("b", {}, st.violation ? "stopped" : st.telemetry_ok ? "off" : "unknown"), h("span", {}, "telemetry")),
+        ...Object.entries(st.counts || {}).map(([k, n]) => h("div", { class: "stat" }, h("b", {}, n), h("span", {}, k)))),
+      st.violation ? h("div", { class: "notice bad" }, h("b", {}, "Violation: "), st.violation) : null,
+      events.length ? h("p", { class: "help" }, events.slice(0, 5).map((e) => `${new Date(e.t * 1000).toLocaleTimeString()} ${e.ev}${e.reason ? `: ${e.reason}` : ""}`).join(" · ")) : null,
+      h("div", { class: "table-wrap" }, h("table", { class: "list guard-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, ""), h("th", {}, "Request"), h("th", {}, "Why"))),
+        h("tbody", {}, rows.slice(0, 300).map((r) => h("tr", {},
+          h("td", { class: "mono" }, new Date(r.t * 1000).toLocaleTimeString()),
+          h("td", {}, h("span", { class: `verdict ${r.verdict}` }, r.verdict)),
+          h("td", { class: "mono", title: `${r.method} ${r.host}${r.path}` }, `${r.method} ${r.host}${r.path}`),
+          h("td", {}, r.reason)))))),
+    ], (close) => [h("button", { class: "primary", onclick: close }, "Close")], true);
+  }
+
+  // ------------------------------------------------------------ the terminal
+  function termTheme() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n) => cs.getPropertyValue(n).trim();
+    return { background: v("--code-bg") || "#111", foreground: v("--text"), cursor: v("--text"), cursorAccent: v("--code-bg"),
+      selectionBackground: v("--accent-soft") };
+  }
+
+  function termSize(box) {
+    // Before the terminal exists: from the box's size and a 13px monospace cell.
+    const w = (box?.clientWidth || $("#view").clientWidth || 960) - 16, hh = (box?.clientHeight || window.innerHeight - 220) - 12;
+    return { cols: Math.max(40, Math.floor(w / 7.8)), rows: Math.max(10, Math.floor(hh / 17)) };
+  }
+
+  function mountTerminal(sid, waitForStart = false) {
+    const box = $(".term-box");
+    if (!box || !window.Terminal) return;
+    closeTerminal(true);
+    fill(box);
+    const term = new Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"), fontSize: 13,
+      cursorBlink: true, scrollback: 5000, allowProposedApi: false, theme: termTheme(), macOptionIsMeta: true });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(box);
+    C.term = term; C.fit = fit; C.sid = sid; C.exit = null;
+    try { fit.fit(); } catch { /* hidden */ }
+    if (waitForStart) {
+      term.write("\x1b[2mStart agy for the sign-in to see it here.\x1b[0m\r\n");
+      return;
+    }
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/term/${sid}`);
+    ws.binaryType = "arraybuffer";
+    C.ws = ws;
+    ws.onopen = () => sendSize();
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") { term.write(new Uint8Array(ev.data)); return; }
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "state") { C.termState = m.state; if (sid !== "account") CodeChat.onState(m.state, true, C.sessions.get(sid)); }
+      if (m.type === "steps" && sid !== "account") CodeChat.onSteps(m);
+      if (m.type === "guard" && sid === "account" && $("#signin-telemetry")) {
+        C.signinGuard = m.guard;
+        fill($("#signin-telemetry"), telemetryNotice(m.guard, accountOf(C.signin)));
+      }
+      if ((m.type === "done" || m.type === "refused") && C.reqs.has(m.id)) {
+        const r = C.reqs.get(m.id);
+        C.reqs.delete(m.id);
+        if (m.type === "done") r.resolve(); else r.reject(new Error(m.error || "Refused"));
+      }
+      if (m.type === "exit") {
+        C.exit = m;
+        term.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
+        if (sid !== "account") api("GET", `/api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSidebar(); showStopped(s); }).catch(() => {});
+      }
+    };
+    ws.onclose = () => {
+      if (C.ws === ws) C.ws = null;
+      for (const r of C.reqs.values()) r.reject(new Error("The connection to the session closed"));
+      C.reqs.clear();
+    };
+    term.onData((d) => send(d));
+    term.onBinary((d) => send(d));
+    C.resizeObs = new ResizeObserver(() => { try { fit.fit(); } catch { return; } sendSize(); });
+    C.resizeObs.observe(box);
+    setTimeout(() => term.focus(), 50);
+  }
+
+  const sendSize = debounce(() => {
+    if (C.ws?.readyState === 1 && C.term) C.ws.send(JSON.stringify({ type: "resize", cols: C.term.cols, rows: C.term.rows }));
+  }, 150);
+
+  function send(data) {
+    if (C.ws?.readyState === 1) C.ws.send(JSON.stringify({ type: "input", data }));
+  }
+
+  // A message or a choice from the chat view; the session answers done or refused (and why).
+  function request(msg) {
+    return new Promise((resolve, reject) => {
+      if (C.ws?.readyState !== 1) { reject(new Error("Not connected to the session")); return; }
+      const id = String(++C.reqSeq);
+      C.reqs.set(id, { resolve, reject });
+      C.ws.send(JSON.stringify({ ...msg, id }));
+      setTimeout(() => { if (C.reqs.delete(id)) reject(new Error("The session didn't answer")); }, 10000);
+    });
+  }
+
+  function closeTerminal(keepBox = false) {
+    C.resizeObs?.disconnect(); C.resizeObs = null;
+    if (C.ws) { const w = C.ws; C.ws = null; try { w.close(); } catch { /* gone */ } }
+    if (C.term) { try { C.term.dispose(); } catch { /* gone */ } C.term = null; }
+    C.sid = null;
+  }
+
+  // ------------------------------------------------------------ repositories
+  async function viewRepos() {
+    page(h("div", { class: "skeleton", style: "width:60%" }));
+    let repos;
+    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    C.repos = repos;
+    page(
+      h("div", { class: "page-head" }, h("h1", {}, "Repositories"),
+        h("button", { class: "primary", onclick: newRepo }, icon("plus"), "New repository")),
+      h("p", { class: "help" }, "Kept here, in plain git: nothing is hosted anywhere. Sessions get a clone each; their work comes back as branches with a pull request."),
+      repos.length ? h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Default branch"), h("th", {}, "Branches"), h("th", {}, "Open pull requests"))),
+        h("tbody", {}, repos.map((r) => h("tr", { onclick: () => { location.hash = `#repo/${encodeURIComponent(r.name)}`; } },
+          h("td", {}, h("b", {}, r.name), r.description ? h("div", { class: "help" }, r.description) : null),
+          h("td", { class: "mono" }, r.default), h("td", {}, r.branch_count), h("td", {}, r.open_prs || "—")))))
+        : h("div", { class: "notice" }, "No repositories yet. Make an empty one, or bring a folder (a git repository's branches, or plain files as a first commit), or a git bundle."));
+  }
+
+  function newRepo() {
+    const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
+    const desc = h("input", { type: "text", placeholder: "Optional" });
+    const folder = h("input", { type: "text", placeholder: "Optional: ~/src/project (a git repository or plain files)" });
+    const bundle = h("input", { type: "file", accept: ".bundle,application/octet-stream" });
+    modal("New repository", [
+      h("label", { class: "field" }, "Name"), name,
+      h("label", { class: "field" }, "Description"), desc,
+      h("label", { class: "field" }, "Bring a folder"), folder,
+      h("label", { class: "field" }, "…or a git bundle"), bundle,
+      h("p", { class: "help" }, "With neither, the repository starts empty on main."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        let r;
+        if (bundle.files[0]) {
+          const res = await fetch(`/api/repos/bundle?name=${encodeURIComponent(name.value.trim())}&description=${encodeURIComponent(desc.value)}`,
+            { method: "POST", body: bundle.files[0], headers: { "Content-Type": "application/octet-stream" } });
+          r = await res.json();
+          if (!res.ok) throw new Error(r.detail || res.statusText);
+        } else r = await api("POST", "/api/repos", { name: name.value.trim(), description: desc.value, folder: folder.value.trim() });
+        close();
+        location.hash = `#repo/${encodeURIComponent(r.name)}`;
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Create")]);
+  }
+
+  async function viewRepo(name) {
+    page(h("div", { class: "skeleton", style: "width:60%" }));
+    let r;
+    try { r = await api("GET", `/api/repos/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+    const act = async (method, path, body) => { try { await api(method, path, body); viewRepo(name); } catch (e) { fail(e); } };
+    page(
+      h("div", { class: "page-head" }, h("h1", {}, r.name),
+        h("button", { class: "small", onclick: () => newBranch(r) }, icon("branch"), "New branch"),
+        h("button", { class: "small", onclick: () => newPR(r) }, icon("pr"), "New pull request"),
+        h("button", { class: "small danger", onclick: async () => {
+          if (!await confirmDialog(`Delete ${r.name}?`, "The repository and its pull requests are deleted here. Sessions' own clones stay until the sessions are deleted.", "Delete", true)) return;
+          act("DELETE", `/api/repos/${encodeURIComponent(name)}`).then(() => { location.hash = "#repos"; });
+        } }, "Delete")),
+      r.description ? h("p", { class: "help" }, r.description) : null,
+      h("h3", {}, "Remote"),
+      remoteBox(r),
+      h("h3", {}, "Branches"),
+      h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Branch"), h("th", {}, "Last commit"), h("th", {}, `vs ${r.default}`), h("th", {}, ""))),
+        h("tbody", {}, r.branches.map((b) => h("tr", {},
+          h("td", { class: "mono" }, b.name, b.default ? h("span", { class: "tag", style: "margin-left:6px" }, "default") : null),
+          h("td", {}, b.subject, h("div", { class: "help" }, `${b.sha.slice(0, 8)} · ${since(b.when)}`)),
+          h("td", {}, b.default ? "—" : `${b.ahead} ahead · ${b.behind} behind`),
+          h("td", { class: "row-actions" }, r.origin ? h("button", { class: "small", title: `Push ${b.name} to origin`, onclick: (ev) => remoteRun(r, "push", { branches: [b.name] }, ev.target) }, "Push") : null, b.default ? null : [
+            h("button", { class: "small", title: "Make this the default branch", onclick: () => act("PUT", `/api/repos/${encodeURIComponent(name)}/default`, { branch: b.name }) }, "Default"),
+            h("button", { class: "small danger", title: "Delete branch", onclick: async () => {
+              if (await confirmDialog(`Delete ${b.name}?`, "Its commits stay only if another branch has them.", "Delete", true)) act("DELETE", `/api/repos/${encodeURIComponent(name)}/branches?branch=${encodeURIComponent(b.name)}`);
+            } }, "Delete")]))))),
+      h("h3", {}, "Pull requests"),
+      prTable(r.prs));
+  }
+
+  // Push and pull run your own git (r.git) with your config: credential managers, ssh keys.
+  let remoteOut = null;
+  async function remoteRun(r, action, body, btn) {
+    const label = btn?.textContent;
+    if (btn) { btn.disabled = true; btn.textContent = action === "push" ? "Pushing…" : "Pulling…"; }
+    let res, err;
+    try { res = await api("POST", `/api/repos/${encodeURIComponent(r.name)}/${action}`, body); } catch (e) { err = e; }
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+    remoteOut = { ok: !err, text: err ? (err.message || String(err)) : `${action === "push" ? "Pushed" : "Pulled"} ${res.branches.join(", ")}.\n${res.output || ""}`.trim() };
+    if (location.hash === `#repo/${encodeURIComponent(r.name)}`) viewRepo(r.name);
+  }
+
+  function remoteBox(r) {
+    const url = h("input", { type: "text", value: r.origin || "", placeholder: "https://github.com/you/project.git or git@github.com:you/project.git", style: "flex:1" });
+    const save = async () => {
+      try { await api("PUT", `/api/repos/${encodeURIComponent(r.name)}/origin`, { url: url.value.trim() }); remoteOut = null; viewRepo(r.name); } catch (e) { fail(e); }
+    };
+    url.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    const out = remoteOut;
+    remoteOut = null;
+    return h("div", {},
+      h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+        h("label", { class: "field", style: "margin:0" }, "origin"), url,
+        h("button", { class: "small", onclick: save }, r.origin ? "Save" : "Set")),
+      r.origin ? h("div", { style: "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap" },
+        h("button", { class: "small", title: `Push ${r.default} to origin`, onclick: (ev) => remoteRun(r, "push", {}, ev.target) }, `Push ${r.default}`),
+        h("button", { class: "small", title: "Every branch but the sessions' session/…", onclick: (ev) => remoteRun(r, "push", { all: true }, ev.target) }, "Push all branches"),
+        h("button", { class: "small", title: `Fast-forward ${r.default} from origin`, onclick: (ev) => remoteRun(r, "pull", {}, ev.target) }, `Pull ${r.default}`)) : null,
+      out ? h("pre", { class: `remote-out${out.ok ? "" : " bad"}` }, out.text) : null,
+      h("p", { class: "help" }, `With your own git (${r.git}), as in your terminal: your git config, credential manager and ssh keys. `
+        + "Nothing is forced: a push the remote refuses stays refused, and pull only fast-forwards. Sessions never see the remote."));
+  }
+
+  function newBranch(r) {
+    const name = h("input", { type: "text", placeholder: "feature/x" });
+    const from = h("input", { type: "text", value: r.default });
+    modal("New branch", [h("label", { class: "field" }, "Name"), name, h("label", { class: "field" }, "From (branch or commit)"), from],
+      (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+        try { await api("POST", `/api/repos/${encodeURIComponent(r.name)}/branches`, { name: name.value.trim(), start: from.value.trim() }); close(); viewRepo(r.name); } catch (e) { fail(e); }
+      } }, "Create")]);
+  }
+
+  function newPR(r) {
+    const branches = r.branches.map((b) => b.name);
+    const src = h("select", {}, branches.filter((b) => b !== r.default).map((b) => h("option", { value: b }, b)));
+    const tgt = h("select", {}, branches.map((b) => h("option", { value: b, selected: b === r.default || null }, b)));
+    const title = h("input", { type: "text" });
+    const body = h("textarea", { rows: 4 });
+    modal("New pull request", [h("label", { class: "field" }, "From"), src, h("label", { class: "field" }, "Into"), tgt,
+      h("label", { class: "field" }, "Title"), title, h("label", { class: "field" }, "Description"), body],
+    (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+      try { const p = await api("POST", "/api/prs", { repo: r.name, source: src.value, target: tgt.value, title: title.value, body: body.value }); close(); location.hash = `#pr/${p.id}`; } catch (e) { fail(e); }
+    } }, "Open")]);
+  }
+
+  // ------------------------------------------------------------ pull requests
+  // ------------------------------------------------------------ Colab (server/colab.py)
+  const fmtUnits = (n) => (n == null ? "–" : n >= 100 ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString());
+  const fmtHours = (hrs) => (hrs == null ? "–" : hrs >= 48 ? `${Math.round(hrs / 24)} days` : hrs >= 1 ? `${Math.round(hrs * 10) / 10} h` : `${Math.round(hrs * 60)} min`);
+  const runtimeName = (r) => [r.accelerator && r.accelerator !== "NONE" ? r.accelerator : r.variant || "Runtime", r.shape && r.shape !== "Standard" ? r.shape : null].filter(Boolean).join(" · ");
+
+  function colabBadge() {
+    const c = C.colab;
+    if (!c?.account) return null;
+    if (c.running?.length) return h("span", { class: "count-badge", title: `${c.running.length} Colab runtime${c.running.length > 1 ? "s" : ""} running` }, String(c.running.length));
+    return c.balance != null ? h("span", { class: "help", title: "Compute units left" }, fmtUnits(c.balance)) : null;
+  }
+
+  async function stopRuntime(r) {
+    const ok = await confirmDialog("End this Colab runtime?", `${runtimeName(r)}, running since ${new Date(r.first_seen * 1000).toLocaleString()}. Whatever is running on it, and its files, are gone. It may be a notebook of yours in the browser, not a code session's.`, "End runtime", true);
+    if (!ok) return;
+    try { C.colab = await api("POST", `/api/colab/runtimes/${encodeURIComponent(r.endpoint)}/stop`); toast("Runtime ended"); viewColab(); renderSidebar(); } catch (e) { fail(e); }
+  }
+
+  async function refreshColab(btn) {
+    if (btn) btn.disabled = true;
+    try { C.colab = await api("POST", "/api/colab/refresh"); } catch (e) { fail(e); }
+    if (S.view.kind === "colab") viewColab();
+  }
+
+  function viewColab() {
+    const c = C.colab;
+    if (!c) { page(h("div", { class: "skeleton", style: "width:60%" })); return; }
+    const refresh = h("button", { class: "small", onclick: () => refreshColab(refresh) }, "Refresh");
+    const head = h("div", { class: "page-head" }, h("h1", {}, "Colab"),
+      c.checked_at ? h("span", { class: "help" }, `checked ${since(c.checked_at)}`) : null, c.account ? refresh : null);
+    if (!c.account) {
+      const email = h("input", { type: "email", placeholder: "you@example.com", style: "flex:1;min-width:200px" });
+      const save = async () => {
+        const v = email.value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast("That isn't an email address", { bad: true }); return; }
+        await saveRunner("colab_account", v);
+        setTimeout(() => refreshColab(), 300);
+      };
+      email.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      return page(head, h("div", { class: "notice" }, h("b", {}, "Which Google account's Colab? "),
+        "Colab is read through Firefox, where you're signed in. With several accounts there, this picks the one; the page is checked to be on it.",
+        h("div", { class: "row" }, email, h("button", { class: "small primary", onclick: save }, "Save"))));
+    }
+    const ERR_TITLE = { signin: "Colab sign-in: ", offline: "Firefox: ", account: "Settings: " };
+    const err = c.error ? h("div", { class: `notice ${c.error.kind === "signin" ? "bad" : "warn"}` }, h("b", {}, ERR_TITLE[c.error.kind] || "Couldn't read Colab: "), c.error.message,
+      c.checked_at && c.balance != null ? h("div", { class: "help" }, "What's below is from the last check that worked.") : null) : null;
+    if (c.balance == null && !c.running.length && !c.ended.length) {
+      return page(head, err || h("p", { class: "help" }, `Reading Colab through Firefox, as ${c.account}…`));
+    }
+    const stats = h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("b", {}, fmtUnits(c.balance)), h("span", {}, "compute units left")),
+      h("div", { class: "stat" }, h("b", {}, c.rate ? `${fmtUnits(c.rate)}/h` : "0/h"), h("span", {}, "using now")),
+      c.rate ? h("div", { class: "stat" }, h("b", {}, fmtHours(c.hours_left)), h("span", {}, "left at this rate")) : null,
+      h("div", { class: "stat" }, h("b", {}, fmtUnits(c.used.day)), h("span", {}, "used today (24 h)")),
+      h("div", { class: "stat" }, h("b", {}, fmtUnits(c.used.week)), h("span", {}, "used in 7 days")),
+      h("div", { class: "stat" }, h("b", {}, fmtUnits(c.used.month)), h("span", {}, "used in 30 days")));
+    const max = Math.max(0.001, ...c.by_day.map((d) => d.units));
+    const last = c.by_day.length - 1;
+    const chart = h("div", { class: "chart sparse-labels", role: "img", "aria-label": "Compute units used per day" }, c.by_day.map((d, i) => {
+      const date = new Date(`${d.date}T12:00:00`);
+      return h("div", { class: "chart-col", title: `${date.toLocaleDateString()}: ${fmtUnits(d.units)} units` },
+        h("div", { class: "chart-bar" }, d.units ? h("span", { class: "chart-seg aistudio", style: `height:${(d.units / max) * 100}%` }) : null),
+        h("div", { class: "chart-label" }, (last - i) % 3 === 0 ? String(date.getDate()) : "\u00a0"));
+    }));
+    const now = Date.now() / 1000;
+    const running = c.running.length ? h("table", { class: "list usage-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Runtime"), h("th", {}, "Running for"), h("th", {}, c.split_estimate ? "Units (estimate)" : "Units"), h("th", {}, ""))),
+      h("tbody", {}, c.running.map((r) => h("tr", {},
+        h("td", {}, h("b", {}, runtimeName(r)), h("div", { class: "help mono" }, r.endpoint)),
+        h("td", {}, fmtDuration((now - r.first_seen) * 1000)),
+        h("td", {}, fmtUnits(r.units)),
+        h("td", {}, h("button", { class: "small", onclick: () => stopRuntime(r) }, "End"))))))
+      : h("p", { class: "help" }, "No runtime is running.");
+    const ended = c.ended.length ? h("table", { class: "list usage-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Runtime"), h("th", {}, "Started"), h("th", {}, "Ran for"), h("th", {}, "Units"))),
+      h("tbody", {}, c.ended.map((r) => h("tr", {},
+        h("td", {}, runtimeName(r)),
+        h("td", {}, new Date(r.first_seen * 1000).toLocaleString()),
+        h("td", {}, fmtDuration(((r.ended || r.last_seen) - r.first_seen) * 1000)),
+        h("td", {}, fmtUnits(r.units))))))
+      : h("p", { class: "help" }, "None yet.");
+    page(head, err, stats,
+      h("div", { class: "card usage-card" }, h("h2", {}, "Units used per day"), chart),
+      h("div", { class: "card usage-card" }, h("h2", {}, `Running (${c.running.length})`), h("div", { class: "table-wrap" }, running),
+        c.gpus.length || c.tpus.length ? h("p", { class: "help" }, `Your plan can use: ${[...c.gpus, ...c.tpus].join(", ")}.`) : null),
+      h("div", { class: "card usage-card" }, h("h2", {}, "Ended"), h("div", { class: "table-wrap" }, ended)),
+      h("p", { class: "help" }, `Read from Colab through Firefox, as ${c.account}${c.authuser != null ? ` (u/${c.authuser} in Firefox${c.account_seen === c.account ? ", checked on the page" : ""})` : ""}, whatever started the runtime (a code session or a notebook in your browser). The account is in Settings › Code. Units are drops of the balance between checks; with more than one runtime running they are split evenly, as Colab doesn't say which used what.`));
+  }
+
+  function prTable(prs) {
+    if (!prs.length) return h("p", { class: "help" }, "None.");
+    return h("table", { class: "list" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Pull request"), h("th", {}, "Branches"), h("th", {}, "State"), h("th", {}, "Updated"))),
+      h("tbody", {}, prs.map((p) => h("tr", { onclick: () => { location.hash = `#pr/${p.id}`; } },
+        h("td", {}, h("b", {}, `#${p.number} `), p.title, h("div", { class: "help" }, p.repo, p.session ? ` · from session ${C.sessions.get(p.session)?.title || p.session}` : "")),
+        h("td", { class: "mono" }, `${p.source} → ${p.target}`),
+        h("td", {}, h("span", { class: `pr-state ${p.state}` }, p.state)),
+        h("td", {}, since(p.updated))))));
+  }
+
+  async function viewPRs() {
+    try { C.prs = await api("GET", "/api/prs"); } catch (e) { return fail(e); }
+    const f = C.prFilter;
+    const seg = h("div", { class: "seg usage-seg", role: "radiogroup" }, ["open", "merged", "closed", "all"].map((k) =>
+      h("button", { class: f === k ? "on" : "", onclick: () => { C.prFilter = k; store("code:prFilter", k); viewPRs(); } }, k[0].toUpperCase() + k.slice(1))));
+    seg.style.gridTemplateColumns = "repeat(4, auto)";
+    page(h("div", { class: "page-head" }, h("h1", {}, "Pull requests"), seg),
+      prTable(C.prs.filter((p) => f === "all" || p.state === f)));
+    renderSidebar();
+  }
+
+  async function viewPR(pid) {
+    page(h("div", { class: "skeleton", style: "width:60%" }));
+    let p;
+    try { p = await api("GET", `/api/prs/${pid}`); } catch (e) { return fail(e); }
+    const act = async (a) => {
+      try { await api("POST", `/api/prs/${pid}/${a}`); toast(a === "merge" ? `Merged into ${p.target}` : a === "close" ? "Closed" : "Reopened"); viewPR(pid); load(); } catch (e) { fail(e); }
+    };
+    const m = p.mergeable;
+    const files = (p.stat || "").split("\n").filter(Boolean).map((l) => { const [a, d, ...f] = l.split("\t"); return { add: a, del: d, file: f.join("\t") }; });
+    const sess = p.session ? C.sessions.get(p.session) : null;
+    page(
+      h("div", { class: "page-head" }, h("h1", {}, `#${p.number} ${p.title}`), h("span", { class: `pr-state ${p.state}` }, p.state)),
+      h("p", { class: "help" }, h("a", { href: `#repo/${encodeURIComponent(p.repo)}` }, p.repo), " · ", h("span", { class: "mono" }, `${p.source} → ${p.target}`),
+        p.session ? [" · from session ", sess ? h("a", { href: `#code/${p.session}` }, sess.title) : p.session] : null,
+        ` · opened ${since(p.created)}`),
+      p.body ? h("div", { class: "card pr-body" }, renderMd(p.body)) : null,
+      p.state === "open" ? h("div", { class: `notice ${m?.ok ? "" : m?.kind === "conflict" ? "bad" : "warn"}`, style: "margin-top:12px" },
+        m?.ok ? h("b", {}, m.kind === "fast-forward" ? `Can be merged: ${p.target} moves forward to ${p.source}.` : `Can be merged with a merge commit.`)
+          : h("b", {}, m?.detail || "Can't be merged"),
+        m?.files?.length ? h("div", { class: "help mono" }, m.files.join(", ")) : null,
+        h("div", { class: "row" },
+          h("button", { class: "small primary", disabled: !m?.ok || null, onclick: () => act("merge") }, icon("merge"), `Merge into ${p.target}`),
+          h("button", { class: "small", onclick: () => act("close") }, "Close"))) : null,
+      p.state === "closed" ? h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "small", onclick: () => act("reopen") }, "Reopen")) : null,
+      p.state === "merged" ? h("p", { class: "help" }, `Merged ${since(p.merged_at)} as ${String(p.merge_commit).slice(0, 10)}`,
+        p.merged_by ? `, by the agent in ${p.merged_by.replace(/:.*/s, "")}, asked: “${p.merged_by.replace(/^[^:]*:\s*/, "")}”` : "", ".") : null,
+      p.error ? h("div", { class: "notice warn" }, p.error) : null,
+      h("h3", {}, `Commits (${p.commits.length})`),
+      h("ul", { class: "commit-list" }, p.commits.map((c) => h("li", {}, h("span", { class: "mono" }, c.sha.slice(0, 8)), " ", c.subject, h("span", { class: "help" }, ` · ${c.author} · ${since(c.when)}`)))),
+      h("h3", {}, `Files (${files.length})`),
+      diffView(p.patch, files, p.truncated));
+  }
+
+  function diffView(patch, files, truncated) {
+    const parts = (patch || "").split(/^(?=diff --git )/m).filter(Boolean);
+    const box = h("div", { class: "diff" });
+    for (const part of parts) {
+      const lines = part.replace(/\n$/, "").split("\n");
+      const name = (lines[0].match(/ b\/(.+)$/) || [])[1] || lines[0];
+      const st = files.find((f) => f.file === name);
+      const body = h("pre", { class: "diff-body" });
+      for (const l of lines.slice(1)) {
+        if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(l)) continue;
+        const cls = l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
+        body.append(h("span", { class: `dl ${cls}` }, l || " "));
+      }
+      box.append(h("details", { class: "diff-file", open: parts.length <= 12 || null },
+        h("summary", {}, h("span", { class: "mono" }, name), st ? h("span", { class: "help" }, ` +${st.add} −${st.del}`) : null), body));
+    }
+    if (!parts.length) box.append(h("p", { class: "help" }, "No changes."));
+    if (truncated) box.append(h("p", { class: "notice warn" }, "The diff is long; only the first part is shown."));
+    return box;
+  }
+
+  // ------------------------------------------------------------ settings › Code
+  function settingsPanel() {
+    const panel = h("div", { id: "code-prefs" }, h("div", { class: "skeleton", style: "width:60%" }));
+    (async () => {
+      try { await load(); } catch (e) { return fail(e); }
+      const a = C.overview.agy || {};
+      const r = S.runner || {};
+      const num = (key, label, help) => {
+        const inp = h("input", { type: "number", min: "0", step: "any", value: r[key] ?? "", onchange: () => saveRunner(key, Number(inp.value)) });
+        return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null), inp);
+      };
+      const txt = (key, label, help) => {
+        const inp = h("input", { type: "text", value: r[key] ?? "", onchange: () => saveRunner(key, inp.value) });
+        return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null), inp);
+      };
+      fill(panel,
+        h("p", { class: "help", style: "margin-top:0" }, "Code sessions run agy (the Antigravity CLI) in a sandbox, behind a guard that keeps telemetry off, or pi (any provider pi supports) in the same sandbox, with the network and no guard."),
+        h("div", { class: `notice ${a.verified ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : "agy: not usable. "),
+          a.verified ? "" : (agyProblem() || ""), h("div", { class: "help mono" }, a.path || "not found")),
+        h("div", { class: `notice ${agentProblem("pi") ? "bad" : ""}` }, h("b", {}, agentProblem("pi") ? "pi: not usable. " : "pi: ready. "),
+          agentProblem("pi") || "", h("div", { class: "help mono" }, C.overview.pi?.path || "not found")),
+        accountsCard(),
+        num("code_max_running", "Sessions running at once", null),
+        h("div", { class: "pref-row" }, h("div", {}, h("b", {}, "Project folders"),
+          h("div", { class: "help" }, "Each project's folder, kept between its sessions and not a git repository, is in the data folder under projects/<name>. Its sessions work in it, with their repositories mounted inside it.")),
+          h("button", { class: "small", onclick: () => { location.hash = "#code"; $(".modal.prefs > .row:last-child button.primary")?.click(); } }, "Projects")),
+        txt("colab_account", "Colab account (email)", "Whose compute units and runtimes Code › Colab shows, read through Firefox. With several Google accounts signed in there, this picks the one."),
+        num("colab_poll_min", "Check Colab every (min)", "Opens a Colab tab in the server's window for a moment; every 2 minutes while a runtime runs, with the tab kept open."),
+        txt("code_colab_credentials", "Colab credential (agy's Colab MCP)", `The file for sessions with Colab access, nothing else: agy-example-flake's colab-login writes it. An agy account can have its own (Settings › Accounts). ${C.overview.colab_available ? "Found." : "Not found."}`));
+    })();
+    return panel;
+  }
+
+  async function saveRunner(key, value) {
+    try { S.runner = await api("PUT", "/api/runner-settings", { ...S.runner, [key]: value }); toast("Saved"); } catch (e) { fail(e); }
+  }
+
+  return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, newSession, settingsPanel, accountsPanel, closeTerminal, load };
+})();

@@ -1,0 +1,21 @@
+[package]
+name = "jardin-bridge"
+description = "The WebSocket connection to the Firefox extension that drives AI Studio, the Gemini app and Colab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jardin-core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

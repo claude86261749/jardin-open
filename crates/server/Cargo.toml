@@ -1,0 +1,16 @@
+[package]
+name = "jardin-server"
+description = "The jardin server: HTTP, WebSockets, sign-in, and the static UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jardin"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

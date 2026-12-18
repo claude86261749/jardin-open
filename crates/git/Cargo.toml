@@ -1,0 +1,12 @@
+[package]
+name = "jardin-git"
+description = "Local bare git repositories, branches, pull requests and session hand-back bundles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "jardin-provenance"
+description = "Human-only input to coding agents: the input type only the UI can make, and the ledger that records it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

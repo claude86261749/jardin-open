@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+  // The theme before anything is drawn, so it never flashes the other one (Settings › UI).
+  (function () {
+    var pref = "system"; try { pref = JSON.parse(localStorage.getItem("theme")) || "system"; } catch (e) {}
+    var dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  })();
+</script>
+<title>AI Studio Local</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230b57d0' d='M12 2c.4 4.9 5.1 9.6 10 10-4.9.4-9.6 5.1-10 10-.4-4.9-5.1-9.6-10-10 4.9-.4 9.6-5.1 10-10z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/katex/katex.min.css">
+<link rel="stylesheet" href="/static/xterm/xterm.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar" aria-label="Chats">
+    <div class="side-head">
+      <a class="brand" href="#new" title="AI Studio Local">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.4 4.9 5.1 9.6 10 10-4.9.4-9.6 5.1-10 10-.4-4.9-5.1-9.6-10-10 4.9-.4 9.6-5.1 10-10z"/></svg>
+        <span>AI Studio Local</span>
+      </a>
+    </div>
+    <div class="new-row">
+      <button id="new-chat" class="new-chat" title="New chat (Alt+N)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
+        <span>New chat</span>
+      </button>
+      <div id="mode-seg" class="mode-seg" role="radiogroup" aria-label="Chats or code sessions">
+        <button data-mode="chat" role="radio" title="Chats">Chat</button>
+        <button data-mode="code" role="radio" title="Code sessions, repositories, pull requests">Code</button>
+      </div>
+    </div>
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 9.5 16a6.5 6.5 0 0 0 4.2-1.6l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
+      <input id="search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
+    </label>
+    <nav id="chat-list"></nav>
+    <div class="side-foot">
+      <button id="import-batch" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg><span>Import batch…</span></button>
+      <button id="open-usage" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z"/></svg><span>Usage</span></button>
+      <div class="nav-row"><button id="open-prefs" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.1 12.9a7 7 0 0 0 0-1.8l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.6-.9L14.8 3h-4l-.4 2.6a7 7 0 0 0-1.6.9l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 1.8l-2 1.6 2 3.4 2.4-1c.5.4 1 .7 1.6.9l.4 2.6h4l.4-2.6c.6-.2 1.1-.5 1.6-.9l2.4 1 2-3.4-2.1-1.6zM12.8 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg><span>Settings</span></button><button id="theme-toggle" class="icon theme-btn" title="Theme" aria-label="Theme"></button></div>
+      <button id="open-diag" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg><span>Diagnostics</span></button>
+    </div>
+  </aside>
+  <div id="scrim" aria-hidden="true"></div>
+
+  <main id="main">
+    <header id="topbar"></header>
+    <div id="view"></div>
+  </main>
+
+  <aside id="settings" aria-label="Run settings"></aside>
+</div>
+<div id="modal-root"></div>
+<div id="toasts" aria-live="polite"></div>
+<script src="/static/katex/katex.min.js"></script>
+<script src="/static/md.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/xterm/xterm.js"></script>
+<script src="/static/xterm/addon-fit.js"></script>
+<script src="/static/codechat.js"></script>
+<script src="/static/code.js"></script>
+<script>
+  // Chat / Code: each remembers where you were.
+  Code.setMode(Code.mode());
+  for (const b of document.querySelectorAll("#mode-seg button")) b.addEventListener("click", () => {
+    const m = b.dataset.mode;
+    if (m === Code.mode() && (m === "chat" ? !Code.VIEWS.has(S.view.kind) : Code.VIEWS.has(S.view.kind))) return;
+    if (m === "code") location.hash = store("lastCodeHash") || "#code";
+    else location.hash = S.lastHash && !/^#(code|repos?|prs?|project|signin|colab)\b/.test(S.lastHash) ? S.lastHash : "#new";
+  });
+</script>
+</body>
+</html>
