@@ -1,0 +1,462 @@
+//! Pictures made of simple shapes, one field per colour.
+//!
+//! A scene is painted back to front. Painting a shape sets its colour's field where the shape
+//! is and clears the other colours there, so a shrub in front hides the fog behind it: once
+//! dithered, each colour is a 1-bit layer, and the layers never draw over each other.
+
+use crate::dither::{Mask, Options, dither};
+use crate::field::Field;
+use crate::noise::Noise;
+
+/// The colour a layer is drawn in. The UI picks the actual colour per theme (`css_var`); the
+/// PNG stores the light theme's, for viewing the file on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Ink {
+    /// The darker green of jardin's art.
+    Green,
+    /// The slate blue of jardin's art.
+    Blue,
+    /// The ochre accent: a few pixels at most.
+    Accent,
+    /// A section band (`--green` or `--blue`), for band edges.
+    Band,
+    /// The page's fog, drawn over a band (wisps).
+    Fog,
+}
+
+impl Ink {
+    pub const ALL: [Ink; 5] = [Ink::Green, Ink::Blue, Ink::Accent, Ink::Band, Ink::Fog];
+
+    /// The file-name suffix and CSS class part.
+    pub fn name(self) -> &'static str {
+        match self {
+            Ink::Green => "green",
+            Ink::Blue => "blue",
+            Ink::Accent => "accent",
+            Ink::Band => "band",
+            Ink::Fog => "fog",
+        }
+    }
+
+    /// The CSS variable the UI fills the layer with.
+    pub fn css_var(self) -> &'static str {
+        match self {
+            Ink::Green => "--art-green",
+            Ink::Blue => "--art-blue",
+            Ink::Accent => "--accent",
+            Ink::Band => "--green or --blue",
+            Ink::Fog => "--fog",
+        }
+    }
+
+    /// The light theme's colour, stored in the PNG.
+    pub fn preview_rgb(self) -> [u8; 3] {
+        match self {
+            Ink::Green => [0x54, 0x6c, 0x50],
+            Ink::Blue => [0x60, 0x80, 0x96],
+            Ink::Accent => [0xc8, 0xa5, 0x48],
+            Ink::Band => [0xa9, 0xb8, 0xa1],
+            Ink::Fog => [0xe3, 0xe7, 0xe1],
+        }
+    }
+}
+
+/// A shape: where it is, and its tone (the share of pixels to set) at each point.
+pub trait Shape {
+    /// The box it covers: `(x0, y0, x1, y1)` in pixels.
+    fn bounds(&self) -> (f32, f32, f32, f32);
+    /// At `(x, y)`: how much of the pixel the shape covers, and its tone there; both 0 to 1.
+    fn sample(&self, x: f32, y: f32) -> (f32, f32);
+}
+
+/// Coverage from a signed distance in pixels (negative inside): a one-pixel soft edge, so
+/// outlines dither into a ragged edge instead of a stair-step.
+fn edge(d: f32) -> f32 {
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// A light direction, normalised: `(x, y, z)` with y down and z towards the viewer.
+#[derive(Clone, Copy, Debug)]
+pub struct Light(f32, f32, f32);
+
+impl Light {
+    pub fn new(x: f32, y: f32, z: f32) -> Self {
+        let n = (x * x + y * y + z * z).sqrt();
+        Light(x / n, y / n, z / n)
+    }
+
+    /// From the upper left, as in jardin's art.
+    pub fn upper_left() -> Self {
+        Light::new(-0.55, -0.65, 0.55)
+    }
+
+    fn dot(self, nx: f32, ny: f32, nz: f32) -> f32 {
+        (self.0 * nx + self.1 * ny + self.2 * nz).max(0.0)
+    }
+}
+
+/// A shaded ball. Tone is `lit` where the light hits it squarely and `shade` where it doesn't:
+/// the pixels are darker than the page, so more of them reads as shadow.
+#[derive(Clone, Copy, Debug)]
+pub struct Ball {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    pub lit: f32,
+    pub shade: f32,
+    pub light: Light,
+}
+
+impl Ball {
+    pub fn new(cx: f32, cy: f32, r: f32, lit: f32, shade: f32) -> Self {
+        Self {
+            cx,
+            cy,
+            r,
+            lit,
+            shade,
+            light: Light::upper_left(),
+        }
+    }
+}
+
+impl Shape for Ball {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        (
+            self.cx - self.r - 1.0,
+            self.cy - self.r - 1.0,
+            self.cx + self.r + 1.0,
+            self.cy + self.r + 1.0,
+        )
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = ((x - self.cx) / self.r, (y - self.cy) / self.r);
+        let q = dx * dx + dy * dy;
+        let d = (q.sqrt() - 1.0) * self.r;
+        let nz = (1.0 - q.min(1.0)).sqrt();
+        let lambert = self.light.dot(dx, dy, nz);
+        (edge(d), self.shade + (self.lit - self.shade) * lambert)
+    }
+}
+
+/// A cypress: a tall flame-shaped tree, widest near its foot, shaded across like a cylinder.
+#[derive(Clone, Copy, Debug)]
+pub struct Cypress {
+    pub x: f32,
+    pub foot: f32,
+    pub height: f32,
+    pub half_width: f32,
+    pub lit: f32,
+    pub shade: f32,
+    pub light: Light,
+}
+
+impl Cypress {
+    pub fn new(x: f32, foot: f32, height: f32, half_width: f32, lit: f32, shade: f32) -> Self {
+        Self {
+            x,
+            foot,
+            height,
+            half_width,
+            lit,
+            shade,
+            light: Light::upper_left(),
+        }
+    }
+
+    /// Half its width at height `t` (0 at the foot, 1 at the tip).
+    fn half_at(&self, t: f32) -> f32 {
+        let s = 1.0 - t;
+        let rounded = if t < 0.1 { (t / 0.1).sqrt() } else { 1.0 };
+        self.half_width * s * (0.7 + 0.6 * t) * rounded
+    }
+}
+
+impl Shape for Cypress {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let w = self.half_width * 1.2 + 1.0;
+        (
+            self.x - w,
+            self.foot - self.height - 1.0,
+            self.x + w,
+            self.foot + 1.0,
+        )
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let t = (self.foot - y) / self.height;
+        if !(0.0..=1.0).contains(&t) {
+            return (0.0, 0.0);
+        }
+        let half = self.half_at(t);
+        if half <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let u = ((x - self.x) / half).clamp(-1.0, 1.0);
+        let nz = (1.0 - u * u).sqrt();
+        let lambert = self.light.dot(u, -0.25, nz);
+        (
+            edge((x - self.x).abs() - half),
+            self.shade + (self.lit - self.shade) * lambert,
+        )
+    }
+}
+
+/// An ellipse along a direction: a leaf, a cloud, a stone.
+#[derive(Clone, Copy, Debug)]
+pub struct Ellipse {
+    pub cx: f32,
+    pub cy: f32,
+    /// Radius along `dir`, and across it.
+    pub along: f32,
+    pub across: f32,
+    /// The direction of the long axis, as a vector (any length).
+    pub dir: (f32, f32),
+    /// Tone on the side the axis' left normal points to, and on the other side.
+    pub tone_a: f32,
+    pub tone_b: f32,
+}
+
+impl Shape for Ellipse {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let r = self.along.max(self.across) + 1.0;
+        (self.cx - r, self.cy - r, self.cx + r, self.cy + r)
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let n = (self.dir.0 * self.dir.0 + self.dir.1 * self.dir.1).sqrt();
+        let (ux, uy) = (self.dir.0 / n, self.dir.1 / n);
+        let (px, py) = (x - self.cx, y - self.cy);
+        let a = (px * ux + py * uy) / self.along;
+        let b = (-px * uy + py * ux) / self.across;
+        let d = ((a * a + b * b).sqrt() - 1.0) * self.across.min(self.along);
+        let side = (b * 0.5 + 0.5).clamp(0.0, 1.0);
+        (edge(d), self.tone_a + (self.tone_b - self.tone_a) * side)
+    }
+}
+
+/// A thick line between two points with round ends: a stem, a branch.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub radius: f32,
+    pub tone: f32,
+}
+
+impl Shape for Stroke {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let r = self.radius + 1.0;
+        (
+            self.from.0.min(self.to.0) - r,
+            self.from.1.min(self.to.1) - r,
+            self.from.0.max(self.to.0) + r,
+            self.from.1.max(self.to.1) + r,
+        )
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let (ax, ay) = self.from;
+        let (bx, by) = (self.to.0 - ax, self.to.1 - ay);
+        let len2 = bx * bx + by * by;
+        let t = if len2 > 0.0 {
+            (((x - ax) * bx + (y - ay) * by) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (dx, dy) = (x - ax - bx * t, y - ay - by * t);
+        (edge((dx * dx + dy * dy).sqrt() - self.radius), self.tone)
+    }
+}
+
+/// Ground: everything below a noisy line, with a noisy tone.
+#[derive(Clone, Copy, Debug)]
+pub struct Ground {
+    pub top: f32,
+    pub roughness: f32,
+    pub width: f32,
+    pub height: f32,
+    pub tone: f32,
+    pub texture: f32,
+    pub noise: Noise,
+}
+
+impl Shape for Ground {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        (
+            0.0,
+            self.top - self.roughness - 1.0,
+            self.width,
+            self.height,
+        )
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let line = self.top - self.roughness * self.noise.fbm1(x / 23.0, 3);
+        let tone = self.tone + self.texture * (self.noise.fbm(x / 9.0, y / 5.0, 2) - 0.5);
+        (edge(line - y), tone)
+    }
+}
+
+/// One field per colour, the same size.
+#[derive(Clone, Debug)]
+pub struct Scene {
+    width: usize,
+    height: usize,
+    layers: Vec<(Ink, Field)>,
+    /// For each pixel, the layer of the last shape that covered at least half of it: where
+    /// the dithering sets two colours at an edge, that one is kept.
+    top: Vec<Option<usize>>,
+}
+
+impl Scene {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            layers: Vec::new(),
+            top: vec![None; width * height],
+        }
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    fn layer(&mut self, ink: Ink) -> usize {
+        if let Some(i) = self.layers.iter().position(|(k, _)| *k == ink) {
+            return i;
+        }
+        self.layers.push((ink, Field::new(self.width, self.height)));
+        self.layers.len() - 1
+    }
+
+    /// Paints `shape` in `ink` over what's there, and clears the other colours under it.
+    pub fn paint(&mut self, ink: Ink, shape: &dyn Shape) {
+        let me = self.layer(ink);
+        let (x0, y0, x1, y1) = shape.bounds();
+        let clampx = |v: f32| (v.floor().max(0.0) as usize).min(self.width);
+        let clampy = |v: f32| (v.floor().max(0.0) as usize).min(self.height);
+        let (x0, x1, y0, y1) = (clampx(x0), clampx(x1 + 1.0), clampy(y0), clampy(y1 + 1.0));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (a, tone) = shape.sample(x as f32 + 0.5, y as f32 + 0.5);
+                if a <= 0.0 {
+                    continue;
+                }
+                if a >= 0.5 {
+                    self.top[y * self.width + x] = Some(me);
+                }
+                for (i, (_, f)) in self.layers.iter_mut().enumerate() {
+                    let v = f.get(x, y);
+                    f.set(
+                        x,
+                        y,
+                        if i == me {
+                            v * (1.0 - a) + tone * a
+                        } else {
+                            v * (1.0 - a)
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Adds `f(x, y)` to `ink`'s field (a haze, scattered dots), under what's painted later.
+    pub fn haze(&mut self, ink: Ink, f: impl Fn(f32, f32) -> f32) {
+        let me = self.layer(ink);
+        let (w, h) = (self.width, self.height);
+        let field = &mut self.layers[me].1;
+        for y in 0..h {
+            for x in 0..w {
+                let v = field.get(x, y) + f(x as f32 + 0.5, y as f32 + 0.5).max(0.0);
+                field.set(x, y, v);
+            }
+        }
+    }
+
+    pub fn field(&self, ink: Ink) -> Option<&Field> {
+        self.layers.iter().find(|(k, _)| *k == ink).map(|(_, f)| f)
+    }
+
+    /// Each colour dithered to a mask, in the order the colours were first used. No pixel is
+    /// set in two masks: where the dithering sets two at a shape's edge, the shape in front
+    /// keeps it (or, away from shapes, the colour with more there).
+    pub fn render(&self, opts: Options) -> Vec<(Ink, Mask)> {
+        let mut masks: Vec<Mask> = self
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, (_, f))| {
+                dither(
+                    f,
+                    Options {
+                        seed: opts.seed.wrapping_add(i as u64),
+                        ..opts
+                    },
+                )
+            })
+            .collect();
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let set: Vec<usize> = (0..masks.len()).filter(|&i| masks[i].get(x, y)).collect();
+                if set.len() < 2 {
+                    continue;
+                }
+                let front = self.top[y * self.width + x].filter(|t| set.contains(t));
+                let keep = front.unwrap_or_else(|| {
+                    let value = |i: usize| self.layers[i].1.get(x, y);
+                    set.iter().copied().fold(
+                        set[0],
+                        |best, i| if value(i) > value(best) { i } else { best },
+                    )
+                });
+                for i in set {
+                    if i != keep {
+                        masks[i].set(x, y, false);
+                    }
+                }
+            }
+        }
+        self.layers.iter().map(|(ink, _)| *ink).zip(masks).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_shapes_hide_back_ones() {
+        let mut s = Scene::new(40, 40);
+        s.paint(Ink::Blue, &Ball::new(20.0, 20.0, 12.0, 0.6, 0.6));
+        s.paint(Ink::Green, &Ball::new(20.0, 20.0, 6.0, 1.0, 1.0));
+        let layers = s.render(Options::default());
+        let (_, blue) = &layers[0];
+        let (_, green) = &layers[1];
+        for y in 0..40 {
+            for x in 0..40 {
+                assert!(!(blue.get(x, y) && green.get(x, y)), "both set at {x},{y}");
+            }
+        }
+        assert!(green.get(20, 20) && !blue.get(20, 20));
+        assert!(
+            blue.density_in(8, 18, 13, 23) > 0.3,
+            "the blue ring is still there"
+        );
+    }
+
+    #[test]
+    fn balls_are_denser_in_shadow() {
+        let mut s = Scene::new(64, 64);
+        s.paint(Ink::Green, &Ball::new(32.0, 32.0, 28.0, 0.15, 0.95));
+        let (_, m) = &s.render(Options::default())[0];
+        assert!(m.density_in(10, 10, 26, 26) < m.density_in(38, 38, 54, 54));
+    }
+}
