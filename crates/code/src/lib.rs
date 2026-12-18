@@ -77,6 +77,9 @@ pub struct CodeOptions {
     /// The sandbox launchers (built by the Nix flake from sandbox/*.sh).
     pub agy_launcher: String,
     pub pi_launcher: String,
+    /// TESTS ONLY: an agy binary taken as verified by its sha256 (a fake agy has no policy of
+    /// its own; the guard then uses the newest). Always None outside tests.
+    pub testing_trust_agy_sha256: Option<String>,
 }
 
 impl CodeOptions {
@@ -89,6 +92,7 @@ impl CodeOptions {
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX").unwrap_or_else(|_| "jardin-agy-sandbox".into()),
             pi_launcher: std::env::var("JARDIN_PI_SANDBOX").unwrap_or_else(|_| "jardin-pi-sandbox".into()),
+            testing_trust_agy_sha256: None,
         }
     }
 }
@@ -221,7 +225,8 @@ impl Code {
             }
             Some(hex::encode(h.finalize()))
         });
-        let version = sha.as_deref().and_then(guard::verified_version);
+        let trusted = sha.is_some() && sha == self.opts.testing_trust_agy_sha256;
+        let version = sha.as_deref().and_then(guard::verified_version).or_else(|| trusted.then(|| "trusted for a test".to_string()));
         let v = json!({
             "path": path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             "version": version, "verified": version.is_some(), "sha256": sha,

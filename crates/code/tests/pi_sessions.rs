@@ -134,6 +134,7 @@ fn world() -> World {
         pi_bin: Some(root.join("pi")),
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
         pi_launcher: launcher.to_string_lossy().into_owned(),
+        testing_trust_agy_sha256: None,
     };
     let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
     let config = Arc::new(StaticConfig(json!({"code_max_running": 2, "code_nix_daemon": false})));
