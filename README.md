@@ -1,0 +1,128 @@
+# jardin-open
+
+A local chat UI for Google AI Studio and the Gemini app, and coding agents (agy, pi) in
+sandboxes of their own. Everything runs on your computer: a Rust server keeps your chats,
+settings, repositories and code sessions; the sites only ever see Temporary chats, driven by a
+Firefox extension; and **every input a coding agent receives comes from you**.
+
+This is the Rust port of AI Studio Local (as-plugin, branch `pi-sessions`). The extension, the
+web UI and the data folder's layout are the same; the server was rewritten, the holes a review
+found were closed (below), and the UI wears jardin's palette and dithering.
+
+```
+browser UI  http://127.0.0.1:8787   (signed in: the link the server prints)
+      ⇅  HTTP + WebSocket
+jardin       Rust: axum + SQLite. chats, queue, retries, batches, tools, git, code sessions
+      ⇅  WebSocket (/ws/bridge, paired with a token)
+extension/   Firefox extension, keeps no state; drives AI Studio, the Gemini app, Colab
+      ⇅
+code sessions: agy behind its guard, pi in a network namespace of its own, both in bubblewrap
+```
+
+## Running it
+
+```bash
+nix run .#serve
+```
+
+The server prints a sign-in link, `http://127.0.0.1:8787/?key=…`, and writes it to
+`<data>/signin-url`. Open it once in the Firefox that has the extension: it signs that browser
+in (a cookie) and pairs the extension. For development, start Firefox with the extension loaded
+temporarily, in a profile of its own (it opens the sign-in link when the server has written it):
+
+```bash
+nix run .#plugin
+```
+
+Data lives in `~/.local/share/jardin/server` (`JARDIN_DATA` moves it; an AI Studio Local data
+folder works as it is: the database and folders have the same layout). `nix develop` gives a
+shell with Rust and everything the server runs.
+
+The extension installs for good once signed by Mozilla as "unlisted": `nix run .#sign` with
+your AMO API credentials in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`, then install the `.xpi`
+from `./dist`. `nix run .#lint` runs AMO's checks.
+
+## What you can count on
+
+### Coding agents are driven by you
+
+A code session runs agy (Google's Antigravity CLI) or pi in a terminal of its own. The app
+**never types into it on its own**: it never sends a prompt, never answers a question for you,
+never starts or resumes a session, and never retries one.
+
+- **Only your input reaches the agent.** The agent's terminal accepts one kind of value,
+  `HumanInput` (crates/provenance), which can't be built, copied or read from JSON anywhere in
+  the server except the terminal WebSocket, where each frame a signed-in browser sends (a key,
+  a paste, the chat view's Send, a click on one of the agent's options) becomes one input. A
+  test fails the build if any other file can make one.
+- **Every input is recorded.** Each session keeps `inputs.jsonl` (outside the sandbox): when,
+  what kind, how many bytes and their SHA-256, which browser tab, and the start of a message
+  (never of keystrokes, which may be a password). Each line carries the hash of the one before,
+  so a line changed or removed later shows. *Input log* in the session's top bar shows it.
+- **What the agent received is checked against it.** agy's log and pi's session file record the
+  agent's inputs. Any that no input of yours accounts for (something else typed into the agent:
+  a pi extension, a program in the sandbox) is listed as a warning, with a badge on the session.
+- **Long messages arrive whole.** The old server wrote without waiting and dropped what didn't
+  fit; a long message reached the agent cut off.
+- **What a session runs with is declared**, under *Runs with*: agy approves its own actions
+  (`--dangerously-skip-permissions`: your choice for these sessions; the sandbox is the
+  boundary), the folder it trusts, its own terminal sandbox off (it runs in ours), its network,
+  the ports it may reach, whether it may use this computer's Nix, its MCP servers.
+- **An agent's merge waits for you.** `pr merge` from the sandbox doesn't merge: the pull request
+  shows what the agent quoted you saying, with **Merge** and **Decline**.
+
+What this can't promise: that the person at the browser isn't a script of your own.
+
+### Sandboxes have no hidden ways out
+
+A review of the old server found ways out of the sandboxes; each is closed, and what the agent
+is meant to be able to do is kept:
+
+| Was | Now |
+|---|---|
+| agy's guard forwarded anything that wasn't Google, including `127.0.0.1`: the agent could call this server's API, type into any session, merge pull requests, or run code outside every sandbox | The guard refuses this computer and the local network (it resolves a name once and connects to the address it checked), and the API needs a sign-in no sandbox has |
+| The API trusted any request without an `Origin`; the extension's socket any client claiming to be an extension | Sign-in (cookie, or a Bearer key for scripts), and the extension pairs with a token only a signed-in page has |
+| The guard decided on the `Host` header, so a request for Google's telemetry with another name in `Host` went through | It decides on where the connection goes; a `Host` that doesn't match is refused |
+| The server followed symlinks the agent planted in folders it can write (`.pr`, agy's state, pi's account folder, the project folder): it could write files anywhere you can, read your files into the agent's instructions, or hang on a FIFO | Those folders are read and written one name at a time without following symlinks, only regular files, with size caps |
+| pi shared this computer's network: this server, every local service, and the desktop's X11 and D-Bus sockets | pi has a network namespace of its own (pasta): the internet, and only the ports on this computer its account lists (local model servers) |
+| `GET /api/repos/{name}/log?ref=--output=…` overwrote any file | Refs and branches can't be options to git |
+| The Nix daemon socket was a way to the network outside the guard nobody was told of | Declared on every session; Settings › Code can turn it off |
+
+agy's telemetry stays off, as before: the guard holds everything you or the agent write until
+agy's own check of your account says telemetry is off, uploads never leave, switching it on is
+refused, and only the agy build its rules were checked against runs (by sha256).
+
+## The rest
+
+The chat side works as AI Studio Local's did: chats on AI Studio or the Gemini app in Temporary
+chats, hot tabs and replay, retries with backoff, usage limits per account, function calling
+answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
+skills, files, the reader, Colab's compute units. Code mode has projects, repositories and pull
+requests (plain bare git repositories in the data folder), and agy and pi accounts. as-plugin's
+README describes all of it in detail; it applies here as written.
+
+## The code
+
+| Crate | What |
+|---|---|
+| `crates/core` | Errors as the API answers them, ids, time, the UI event hub, the seams between crates |
+| `crates/store` | SQLite: one connection, versioned migrations per module that accept the old schema |
+| `crates/provenance` | `HumanInput`, the input ledger, the check of what an agent received |
+| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, pull request intake |
+| `crates/guard` | agy's guard: the egress proxy, its policy per verified agy build (`policies/`) |
+| `crates/agents` | Reading agy's log, screen and conversation file, pi's session and live files |
+| `crates/git` | Repositories, branches, pull requests, session bundles |
+| `crates/chat` | Chats: the store, the runner, the providers (AI Studio, the Gemini app), batches, skills |
+| `crates/pages` | Reading AI Studio's and the Gemini app's answers into Markdown |
+| `crates/bridge` | The extension's WebSocket protocol |
+| `crates/tools` | Function calling: tool files, the shell sandbox, the browser |
+| `crates/colab` | Colab's compute units and runtimes |
+| `crates/dither` | The UI's 1-bit dithered art |
+| `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
+| `sandbox/` | The sandbox launchers (built by the flake) and the agent's `pr` tool |
+| `extension/`, `ui/`, `agents/pi_live.ts` | The Firefox extension, the web UI, pi's live extension |
+
+```bash
+nix develop -c cargo test --workspace
+tests/run-e2e.sh    # the server, headless Firefox with the extension, and a mock AI Studio page
+```

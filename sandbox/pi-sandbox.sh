@@ -1,0 +1,73 @@
+# jardin-pi-sandbox: a pi code session's sandbox (bubblewrap), started by the server in a
+# terminal of its own. Built by the Nix flake, which fills in the @...@ store paths.
+#
+# As agy's, only what the server mounts writable is (mounts.tsv: the project folder, the
+# session's clones in it, its AGENTS.md read only, its pr folder), plus pi's own: its account's
+# configuration folder (PI_AGENT_DIR, ~/.pi/agent: sign-ins, models, settings, shared by the
+# account's sessions), the session's conversations, and the live file the chat view's extension
+# (PI_LIVE_EXT, read only) writes.
+#
+# pi has no guard (it sends nothing of its own) and reaches the internet, for the provider you
+# configure, through a network namespace of its own (pasta): not this computer's network. So it
+# can't reach services on this computer (the server, a database, a desktop's X11 or D-Bus
+# sockets) except the ports its account lists (JARDIN_PI_PORTS: local model servers), each
+# forwarded on its own. With JARDIN_NIX_DAEMON=1 it may also use this computer's nix-daemon,
+# which downloads on its own, as declared on the session.
+: "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
+ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
+cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
+mkdir -p "$st/pi-sessions" "$st/pi-live" "$PI_AGENT_DIR"
+ca=@cacert@/etc/ssl/certs/ca-bundle.crt
+args=(
+  # pasta made this namespace: --share-net shares it, not this computer's.
+  --unshare-all --share-net --die-with-parent --clearenv
+  --ro-bind /nix/store /nix/store
+  --ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/group --ro-bind-data 5 /etc/hosts
+  --ro-bind-try /etc/resolv.conf /etc/resolv.conf
+  --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
+  --symlink @bash@/bin/sh /bin/sh --symlink @coreutils@/bin/env /usr/bin/env
+  --dev /dev --proc /proc --tmpfs /tmp --perms 0700 --dir /tmp/runtime
+  --tmpfs /home --dir "$home"
+  --bind "$PI_AGENT_DIR" "$home/.pi/agent"
+  --bind "$st/pi-sessions" "$home/.pi/sessions"
+  --bind "$st/pi-live" /run/pi-live
+  --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
+)
+if [ "${JARDIN_NIX_DAEMON:-0}" = 1 ]; then
+  args+=(--ro-bind-try /nix/var/nix/daemon-socket /nix/var/nix/daemon-socket
+         --ro-bind-try /etc/nix /etc/nix --ro-bind-try /etc/static /etc/static
+         --setenv NIX_REMOTE daemon)
+fi
+if [ -f "$PI_SESSION/mounts.tsv" ]; then
+  while IFS=$'\t' read -r mode src dest; do
+    [ -n "$dest" ] || continue
+    if [ "$mode" = rw ]; then args+=(--bind "$src" "$dest"); else args+=(--ro-bind "$src" "$dest"); fi
+  done < "$PI_SESSION/mounts.tsv"
+else
+  args+=(--bind "$ws" "$ws")
+fi
+args+=(--chdir "$cwd")
+args+=(
+  --setenv HOME "$home" --setenv USER pi --setenv LOGNAME pi
+  --setenv PATH "@piPath@"
+  --setenv SHELL @bash@/bin/bash --setenv TERM "${TERM:-xterm-256color}"
+  --setenv COLORTERM truecolor --setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /tmp/runtime
+  --setenv BROWSER xdg-open
+  --setenv PI_CODING_AGENT_DIR "$home/.pi/agent" --setenv PI_CODING_AGENT_SESSION_DIR "$home/.pi/sessions"
+  --setenv JARDIN_PI_LIVE /run/pi-live/live.json --setenv PI_SKIP_VERSION_CHECK 1
+  --setenv AGY_WORKSPACE "$cwd" --setenv AGY_PR_DIR "$prdir" --setenv AGY_SESSION_ID "${AGY_SESSION_ID:-}"
+  --setenv SSL_CERT_FILE "$ca" --setenv NIX_SSL_CERT_FILE "$ca" --setenv NODE_EXTRA_CA_CERTS "$ca"
+  --setenv GIT_CONFIG_GLOBAL /dev/null --setenv NIX_PATH "nixpkgs=@nixpkgs@"
+)
+# The ports on this computer the account lists, each forwarded from the namespace's own
+# 127.0.0.1 to this computer's. Nothing else of this computer is reachable.
+forward=()
+IFS=, read -ra ports <<< "${JARDIN_PI_PORTS:-}"
+for p in "${ports[@]}"; do
+  case "$p" in ''|*[!0-9]*) continue ;; esac
+  forward+=(-T "$p")
+done
+exec pasta --config-net --quiet --no-map-gw "${forward[@]}" -- \
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "$@" \
+  3< <(echo "pi:x:$(id -u):$(id -g)::$home:/bin/sh") 4< <(echo "pi:x:$(id -g):") \
+  5< <(printf '127.0.0.1 localhost\n::1 localhost\n')

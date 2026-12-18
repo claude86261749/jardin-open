@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8787")
+# The server needs a sign-in now: run-e2e.sh makes its secret and gives us the key.
+KEY_SIGNIN = os.environ.get("E2E_KEY", "")
 MOCK = "http://localhost:9100/prompts/new_chat"
 SERVER_CMD = os.environ["SERVER_CMD"]
 SERVER_LOG = os.environ.get("SERVER_LOG", "/dev/null")
@@ -103,6 +105,8 @@ def sleep_laptop(seconds):
 def req(method, path, body=None, raw=None, headers=None):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     r = urllib.request.Request(BASE + path, data=data, method=method, headers=headers or {})
+    if KEY_SIGNIN:
+        r.add_header("Authorization", f"Bearer {KEY_SIGNIN}")
     if body is not None:
         r.add_header("Content-Type", "application/json")
     try:
