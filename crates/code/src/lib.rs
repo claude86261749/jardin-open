@@ -854,6 +854,7 @@ impl Code {
             let sess = SafeDir::open(&folder).map_err(bad)?;
             let st = sess.subdir("state", true).map_err(bad)?;
             st.subdir("pi-sessions", true).map_err(bad)?;
+            st.subdir("etc", true).map_err(bad)?; // the sandbox's /etc files (pi-sandbox.sh)
             st.subdir("pi-live", true)
                 .map_err(bad)?
                 .remove_file(jardin_agents::piconv::LIVE)
