@@ -1,0 +1,1683 @@
+[
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node>a &amp; b &lt;c&gt; &quot;q&quot; &nbsp;x &copy &notit; &#233; &#x1F600; &#128; &#0; &bogus; & alone &#; &#x;</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "a & b <c> \"q\" x © ¬it; é 😀 € � &bogus; & alone &#; &#x;",
+   "plain": "a & b <c> \"q\" x © ¬it; é 😀 € � &bogus; & alone &#; &#x;",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 55,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">a &amp; b &lt;c&gt; &quot;q&quot; &nbsp;x &copy &notit; &#233; &#x1F600; &#128; &#0; &bogus; & alone &#; &#x;</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "a & b <c> \"q\" x © ¬it; é 😀 € � &bogus; & alone &#; &#x;",
+   "plain": "a & b <c> \"q\" x © ¬it; é 😀 € � &bogus; & alone &#; &#x;",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 55,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><p>one <b>bold</b><i> it </i><em>\n</em><strong>s  \n t</strong> end</p><p>two</p></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "one **bold** *it*  **s t** end\n\ntwo",
+   "plain": "one **bold** *it*  **s t** end\n\ntwo",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 33,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><p>one <b>bold</b><i> it </i><em>\n</em><strong>s  \n t</strong> end</p><p>two</p></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "one **bold** *it*  **s t** end\n\ntwo",
+   "plain": "one **bold** *it*  **s t** end\n\ntwo",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 22,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><span style='font-style: italic'>slanted</span> <span class=inline-code>c</span> <code>x &lt; y</code></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "*slanted* `c` `x < y`",
+   "plain": "*slanted* `c` `x < y`",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 21,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><span style='font-style: italic'>slanted</span> <span class=inline-code>c</span> <code>x &lt; y</code></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "*slanted* `c` `x < y`",
+   "plain": "*slanted* `c` `x < y`",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 15,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node>a < b and c <d and e <!-- gone --> f <? pi ?> g <!DOCTYPE x> h <![CDATA[ hidden ]]> i </> j </ bogus> k</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "a < b and c  f  g  h  i  j  k",
+   "plain": "a < b and c  f  g  h  i  j  k",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 23,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">a < b and c <d and e <!-- gone --> f <? pi ?> g <!DOCTYPE x> h <![CDATA[ hidden ]]> i </> j </ bogus> k</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "a < b and c  f  g  h  i  j  k",
+   "plain": "a < b and c  f  g  h  i  j  k",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 23,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><div class='a' class='b'>dup class</div><div hidden data-x=bare/>after self-closing</div></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "dup class\n\nafter self-closing",
+   "plain": "dup class\n\nafter self-closing",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 28,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><div class='a' class='b'>dup class</div><div hidden data-x=bare/>after self-closing</div></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "dup class\n\nafter self-closing",
+   "plain": "dup class\n\nafter self-closing",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 27,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><p>unclosed <b>bold <i>both</p> outside</b> tail</i></p></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "unclosed **bold *both***\n\n outside tail",
+   "plain": "unclosed **bold *both***\n\n outside tail",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 37,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><p>unclosed <b>bold <i>both</p> outside</b> tail</i></p></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "unclosed **bold *both***\n\n outside tail",
+   "plain": "unclosed **bold *both***\n\n outside tail",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 31,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><ul><li>a</li><div><li>wrapped</li></div><li>b<ol start='7'><li>x</li><li>y<br>z</li></ol></li></ul></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "- a\n- wrapped\n- b\n\n   7. x\n   8. y\n      z",
+   "plain": "- a\n- wrapped\n- b\n\n   7. x\n   8. y\n      z",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 29,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><ul><li>a</li><div><li>wrapped</li></div><li>b<ol start='7'><li>x</li><li>y<br>z</li></ol></li></ul></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "- a\n- wrapped\n- b\n\n   7. x\n   8. y\n      z",
+   "plain": "- a\n- wrapped\n- b\n\n   7. x\n   8. y\n      z",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 12,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><ol start=''><li>e</li></ol><ol start='abc'><li>f</li></ol><ol start='0010'><li>g</li></ol></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "1. e\n\n1. f\n\n10. g",
+   "plain": "1. e\n\n1. f\n\n10. g",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 15,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><ol start=''><li>e</li></ol><ol start='abc'><li>f</li></ol><ol start='0010'><li>g</li></ol></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "1. e\n\n1. f\n\n10. g",
+   "plain": "1. e\n\n1. f\n\n10. g",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 3,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><table><thead><tr><th>h|1</th><th>h2</th></tr></thead><ms-cmark-node><tr><td>a</td><td><table><tr><td>in</td></tr></table></td></tr></ms-cmark-node><tr><td>only</td></tr></table></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "| h\\|1 | h2 |\n| --- | --- |\n| a | \\| in \\| \\| --- \\| |\n| only |",
+   "plain": "| h\\|1 | h2 |\n| --- | --- |\n| a | \\| in \\| \\| --- \\| |\n| only |",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 63,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><table><thead><tr><th>h|1</th><th>h2</th></tr></thead><ms-cmark-node><tr><td>a</td><td><table><tr><td>in</td></tr></table></td></tr></ms-cmark-node><tr><td>only</td></tr></table></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "| h\\|1 | h2 |\n| --- | --- |\n| a | \\| in \\| \\| --- \\| |\n| only |",
+   "plain": "| h\\|1 | h2 |\n| --- | --- |\n| a | \\| in \\| \\| --- \\| |\n| only |",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 12,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><table></table><table><tr></tr></table></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "|  |\n| --- |",
+   "plain": "|  |\n| --- |",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 11,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><table></table><table><tr></tr></table></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "|  |\n| --- |",
+   "plain": "|  |\n| --- |",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><blockquote><p>q1</p><blockquote>q2</blockquote></blockquote><hr><h3> Head <b>x</b>\n</h3></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "> q1\n>\n> > q2\n\n---\n\n### Head **x**",
+   "plain": "> q1\n>\n> > q2\n\n---\n\n### Head **x**",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 32,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><blockquote><p>q1</p><blockquote>q2</blockquote></blockquote><hr><h3> Head <b>x</b>\n</h3></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "> q1\n>\n> > q2\n\n---\n\n### Head **x**",
+   "plain": "> q1\n>\n> > q2\n\n---\n\n### Head **x**",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 11,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><pre><code class='language-c++ other'>int x;\n```\nmore</code></pre><pre>plain\n\n\n</pre></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "````c++\nint x;\n```\nmore\n````\n\n```\nplain\n```",
+   "plain": "````c++\nint x;\n```\nmore\n````\n\n```\nplain\n```",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 42,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><pre><code class='language-c++ other'>int x;\n```\nmore</code></pre><pre>plain\n\n\n</pre></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "````c++\nint x;\n```\nmore\n````\n\n```\nplain\n```",
+   "plain": "````c++\nint x;\n```\nmore\n````\n\n```\nplain\n```",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 20,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><ms-code-block data-test-language='python'><div class='header'>python</div><pre><code>print(1)\n</code></pre></ms-code-block></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "```python\nprint(1)\n```",
+   "plain": "print(1)",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 22,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><ms-code-block data-test-language='python'><div class='header'>python</div><pre><code>print(1)\n</code></pre></ms-code-block></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "python\n\n```\nprint(1)\n```",
+   "plain": "python\n\n```\nprint(1)\n```",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 14,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><ms-code-block><div class='preview'>preview</div></ms-code-block><ms-code-block>nothing</ms-code-block></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "> [AI Studio hid this HTML code behind its preview warning; it isn't part of this text.]",
+   "plain": "> [AI Studio hid this HTML code behind its preview warning; it isn't part of this text.]",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 88,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><ms-code-block><div class='preview'>preview</div></ms-code-block><ms-code-block>nothing</ms-code-block></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "preview\n\nnothing",
+   "plain": "preview\n\nnothing",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 14,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><a href='https://e.com/x?a=1&amp;b=2'>link</a> <a href='javascript:x'>js</a> <a>none</a> <a href='HTTP://up'>up</a></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "[link](https://e.com/x?a=1&b=2) js none up",
+   "plain": "[link](https://e.com/x?a=1&b=2) js none up",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 42,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><a href='https://e.com/x?a=1&amp;b=2'>link</a> <a href='javascript:x'>js</a> <a>none</a> <a href='HTTP://up'>up</a></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "[link](https://e.com/x?a=1&b=2) js none up",
+   "plain": "[link](https://e.com/x?a=1&b=2) js none up",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 15,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><img src=x alt='a pic'><img alt=''><img></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "[image: a pic][image][image]",
+   "plain": "[image: a pic][image][image]",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 28,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><img src=x alt='a pic'><img alt=''><img></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "[image: a pic][image][image]",
+   "plain": "[image: a pic][image][image]",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><span class='math-inline' data-math='x &lt; y'><span class='katex'>k</span></span> and <div data-math=' E=mc^2 ' class='q'><span class='katex'></span></div></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "$x < y$ and\n\n$$E=mc^2$$",
+   "plain": "$x < y$ and\n\n$$E=mc^2$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 22,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><span class='math-inline' data-math='x &lt; y'><span class='katex'>k</span></span> and <div data-math=' E=mc^2 ' class='q'><span class='katex'></span></div></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "$x < y$ and\n\n$$E=mc^2$$",
+   "plain": "$x < y$ and\n\n$$E=mc^2$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 5,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><ms-katex><pre><code class='rendered'><span class='katex'><span class='katex-mathml'><math><semantics><annotation encoding='application/x-tex'>\\frac{a}{b}</annotation></semantics></math></span></span></code></pre></ms-katex></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "$$\\frac{a}{b}$$",
+   "plain": "$$\\frac{a}{b}$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 15,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><ms-katex><pre><code class='rendered'><span class='katex'><span class='katex-mathml'><math><semantics><annotation encoding='application/x-tex'>\\frac{a}{b}</annotation></semantics></math></span></span></code></pre></ms-katex></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "$$\\frac{a}{b}$$",
+   "plain": "$$\\frac{a}{b}$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 11,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><span class='katex-display'><span class='katex'><annotation encoding='application/x-tex'> \\sum </annotation></span></span></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "$$\\sum$$",
+   "plain": "$$\\sum$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 8,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><span class='katex-display'><span class='katex'><annotation encoding='application/x-tex'> \\sum </annotation></span></span></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "$$\\sum$$",
+   "plain": "$$\\sum$$",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 4,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><span class='katex'>no annotation</span> <ms-katex class='inline'>none</ms-katex></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "no annotation none",
+   "plain": "no annotation none",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 18,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><span class='katex'>no annotation</span> <ms-katex class='inline'>none</ms-katex></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "no annotation none",
+   "plain": "no annotation none",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 18,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><script>var x = '<b>' &amp; 1;</script>after script<style>p{}</style><textarea>t &amp; a</textarea><title>T &amp;</title>end</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "after scriptT &end",
+   "plain": "after scriptT &end",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 18,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><script>var x = '<b>' &amp; 1;</script>after script<style>p{}</style><textarea>t &amp; a</textarea><title>T &amp;</title>end</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "after scriptT &end",
+   "plain": "after scriptT &end",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 48,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><input value=x>in<button>btn</button><mat-icon>icon</mat-icon><span class='material-symbols-outlined'>sym</span>kept</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "inkept",
+   "plain": "inkept",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 6,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><input value=x>in<button>btn</button><mat-icon>icon</mat-icon><span class='material-symbols-outlined'>sym</span>kept</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "insymkept",
+   "plain": "insymkept",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 16,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node>text with line sep and nbsp and \u001f sep and\ttab</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "text with line sep and nbsp and sep and tab",
+   "plain": "text with line sep and nbsp and sep and tab",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 43,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">text with line sep and nbsp and \u001f sep and\ttab</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "text with line sep and nbsp and sep and tab",
+   "plain": "text with line sep and nbsp and sep and tab",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 43,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><p>\u001c lead</p><b>\u001f</b><i> x </i></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "lead\n\n  *x*",
+   "plain": "lead\n\n  *x*",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 8,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><p>\u001c lead</p><b>\u001f</b><i> x </i></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "lead\n\n  *x*",
+   "plain": "lead\n\n  *x*",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 6,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><div><p>deep <span><span><span><b>bold</b></span></span></span></p></div></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "deep **bold**",
+   "plain": "deep **bold**",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 13,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><div><p>deep <span><span><span><b>bold</b></span></span></span></p></div></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "deep **bold**",
+   "plain": "deep **bold**",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 9,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><details><summary>Sum</summary>Body</details><dl><dt>t</dt><dd>d</dd></dl></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "Sum\n\nBody\n\nt\n\nd",
+   "plain": "Sum\n\nBody\n\nt\n\nd",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 12,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><details><summary>Sum</summary>Body</details><dl><dt>t</dt><dd>d</dd></dl></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "Sum\n\nBody\n\nt\n\nd",
+   "plain": "Sum\n\nBody\n\nt\n\nd",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 9,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><p>a</p>\n\n\n\n<p>b</p>   \n  <p>c</p></ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "a\n\nb\n\nc",
+   "plain": "a\n\nb\n\nc",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 5,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><p>a</p>\n\n\n\n<p>b</p>   \n  <p>c</p></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "a\n\nb\n\nc",
+   "plain": "a\n\nb\n\nc",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 5,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><br/><br><br />x<wbr>y</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "xy",
+   "plain": "xy",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 2,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><br/><br><br />x<wbr>y</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "xy",
+   "plain": "xy",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 2,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class=\"turn-content\"><ms-cmark-node><div attr=\"unterminated>rest of the doc</ms-cmark-node></div><div class=\"model-run-time-pill\">2s</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "2s",
+   "plain": "2s",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 2,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><div attr=\"unterminated>rest of the doc</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><ms-chat-loading-indicator></ms-chat-loading-indicator></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": true,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'></div><div class='virtual-scroll-container'></div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 1
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'><ms-text-chunk>Hi</ms-text-chunk></div><ms-callout>An internal error has occurred</ms-callout></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "Hi",
+   "plain": "Hi",
+   "via": "text-chunks",
+   "turnError": "An internal error has occurred",
+   "calls": [],
+   "turnChars": 33,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'>Failed to generate content: quota exceeded</div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "Failed to generate content: quota exceeded",
+   "plain": "Failed to generate content: quota exceeded",
+   "via": "turn-content",
+   "turnError": "Failed to generate content: quota exceeded",
+   "calls": [],
+   "turnChars": 42,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'><ms-thought-chunk><span>Thoughts</span><p>Assessed Rate Limits</p></ms-thought-chunk><ms-text-chunk>Answer</ms-text-chunk></div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "Answer",
+   "plain": "Answer",
+   "via": "text-chunks",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 36,
+   "thoughtChars": 20,
+   "thoughts": "Assessed Rate Limits",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'><ms-function-call><span class='title-text'>get_weather</span><pre><code>{\"city\": \"Oslo\", \"n\": 1.5, \"big\": 12345678901234567890}</code></pre></ms-function-call></div></ms-chat-turn>",
+   "<ms-chat-turn><div class='turn-content'><div class='function-call-chunk'><span class='name'>code</span>lookup_thing with stuff: here</div></div></ms-chat-turn>",
+   "<ms-chat-turn><div class='turn-content'><ms-function-call>noargs_fn</ms-function-call><ms-function-response>{\"x\":1}</ms-function-response></div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [
+    {
+     "index": 0,
+     "turn": 0,
+     "name": "get_weather",
+     "args": {
+      "city": "Oslo",
+      "n": 1.5,
+      "big": 12345678901234567890
+     },
+     "raw": ""
+    },
+    {
+     "index": 1,
+     "turn": 1,
+     "name": "codelookup_thing",
+     "args": null,
+     "raw": "with stuff: here"
+    },
+    {
+     "index": 2,
+     "turn": 2,
+     "name": "noargs_fn",
+     "args": {},
+     "raw": ""
+    }
+   ],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><ms-prompt-chunk>first <ms-prompt-chunk>nested</ms-prompt-chunk></ms-prompt-chunk><ms-prompt-chunk>```json\n{}\n```</ms-prompt-chunk></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "first nested\n\n```json {} ```",
+   "plain": "first nested\n\n```json {} ```",
+   "via": "chunks",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 26,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><div class='turn-content'><ms-cmark-node><pre><code>```json\n{\"a\": 1}\n```</code></pre></ms-cmark-node></div></ms-chat-turn>",
+   "<ms-chat-turn><div class='turn-content'><ms-cmark-node>second</ms-cmark-node></div><div class='model-run-time-pill'> </div></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "````\n```json\n{\"a\": 1}\n```\n````\n\nsecond",
+   "plain": "```json\n{\"a\": 1}\n```\n\nsecond",
+   "via": "markdown+markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 36,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   "<ms-chat-turn><ms-agent-activity-steps><button class='header-title'>Thought</button><button class='tool-summary-row'><span class='tool-primary'>Planning it</span></button><div class='thought-detail-text'>Details here</div></ms-agent-activity-steps><ms-text-chunk>Done</ms-text-chunk></ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "Done",
+   "plain": "Done",
+   "via": "text-chunks",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 33,
+   "thoughtChars": 29,
+   "thoughts": "**Planning it**\n\nDetails here",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "unknown",
+  "turns": [
+   "text before<ms-chat-turn>x</ms-chat-turn>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 1,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "aistudio",
+  "turns": [
+   ""
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "unrenderedTurns": 0
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">Something went wrong (13)</div></message-content><div class='error-message'>  </div><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "Something went wrong (13)",
+   "via": "markdown",
+   "turnError": "Something went wrong (13)",
+   "calls": [],
+   "turnChars": 25,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">ok</div></message-content><div class='errorMessage'>Network error</div><message-actions></message-actions></model-response>",
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\">second</div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "ok\n\nsecond",
+   "plain": "ok\n\nsecond",
+   "via": "markdown+markdown",
+   "turnError": "Network error",
+   "calls": [],
+   "turnChars": 8,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><p>See <a href='https://a.dev'>a</a></p><sources-list><a href='https://s.dev/1'>Source one</a><a href='https://s.dev/1'>dup</a><a href='ftp://x'>ftp</a></sources-list><source-inline-chip><a href='http://c.dev'>chip</a></source-inline-chip></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "See [a](https://a.dev)",
+   "plain": "See [a](https://a.dev)",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 25,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [
+    {
+     "url": "https://s.dev/1",
+     "title": "Source one"
+    },
+    {
+     "url": "http://c.dev",
+     "title": "chip"
+    }
+   ],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><immersive-entry-chip><div class='card-title'>Quiz</div><button data-test-id='retry-without-tool-button'> Try again without Canvas </button></immersive-entry-chip><immersive-entry-chip></immersive-entry-chip></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "> [A Gemini app widget: Quiz. Its content opens in the app's side panel and isn't part of this text.]\n\n> [A Gemini app widget. Its content opens in the app's side panel and isn't part of this text.]",
+   "plain": "> [A Gemini app widget: Quiz. Its content opens in the app's side panel and isn't part of this text.]\n\n> [A Gemini app widget. Its content opens in the app's side panel and isn't part of this text.]",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 29,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [
+    {
+     "title": "Quiz",
+     "retry": "Try again without Canvas"
+    },
+    {
+     "title": "",
+     "retry": null
+    }
+   ],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><generated-image><single-image><button><img src='blob:x'></button></single-image></generated-image><generated-image></generated-image></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "[Generated image]\n\n[Generated image]",
+   "plain": "[Generated image]\n\n[Generated image]",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 2,
+   "busy": true
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><expansion-link><button class='ec-anchor'><span class='ec-anchor-text'>SMILES</span><span class='ec-cue'>?</span></button></expansion-link> and <button class='ec-anchor'><b>term</b><span class='ec-cue'>?</span><sup>1</sup></button></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "SMILES and term",
+   "plain": "SMILES and term",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 18,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><message-content><div class=\"markdown\" aria-busy=\"false\"><code-block><div class='code-block-decoration'><span>Python</span><button>copy</button></div><pre><code>x = 1</code></pre></code-block><code-block><div class='code-block-decoration'><span>Code snippet</span></div><pre>y</pre></code-block><code-block>nopre</code-block></div></message-content><message-actions></message-actions></model-response>"
+  ],
+  "expected": {
+   "text": "```python\nx = 1\n```\n\n```\ny\n```",
+   "plain": "x = 1\n```\n\n```\ny",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 33,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><div class='markdown markdown-main-panel' aria-busy='true'>Working</div><thinking-dots-animation></thinking-dots-animation></model-response>"
+  ],
+  "expected": {
+   "text": "Working",
+   "plain": "Working",
+   "via": "markdown",
+   "turnError": null,
+   "calls": [],
+   "turnChars": 7,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": false,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": true
+  }
+ },
+ {
+  "provider": "gemini",
+  "turns": [
+   "<model-response><div class='response-footer complete'></div><div class='markdown'>not in message-content</div></model-response>"
+  ],
+  "expected": {
+   "text": "",
+   "plain": "",
+   "via": null,
+   "turnError": null,
+   "calls": [],
+   "turnChars": 0,
+   "thoughtChars": 0,
+   "thoughts": "",
+   "finished": true,
+   "queuedTurn": false,
+   "sources": [],
+   "widgets": [],
+   "images": 0,
+   "busy": false
+  }
+ }
+]

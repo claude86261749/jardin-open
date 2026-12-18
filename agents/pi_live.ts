@@ -1,7 +1,7 @@
 // A pi extension for AI Studio Local's code sessions: what pi is doing right now, in a file the
-// server reads (piconv.py, LIVE). pi writes a message to its session file only once it's complete,
+// server reads (crates/agents piconv, LIVE). pi writes a message to its session file only once it's complete,
 // so this is how the chat view shows a reply (and its reasoning) as it comes in, and a command's
-// output while it runs. It only writes this one file ($AS_PLUGIN_PI_LIVE), never anything else,
+// output while it runs. It only writes this one file ($JARDIN_PI_LIVE), never anything else,
 // and changes nothing in pi: no tools, no prompts, no messages.
 //
 // The file: {"v": 1, "sessionFile", "sessionId", "state": "working" | "idle", "model",
@@ -9,7 +9,7 @@
 //            "tools": [{"id", "name", "arguments", "output", "started"}], "at"}
 import { renameSync, writeFileSync } from "node:fs";
 
-const OUT = process.env.AS_PLUGIN_PI_LIVE;
+const OUT = process.env.JARDIN_PI_LIVE;
 const KEEP = 20000; // the end of a running command's output that's kept
 
 export default function (pi: any) {

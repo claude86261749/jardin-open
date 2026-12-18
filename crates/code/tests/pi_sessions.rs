@@ -62,7 +62,7 @@ impl Repos for FakeRepos {
 /// its extension's live file; records every message it gets. "please inject" makes it add a user
 /// message nobody sent (as a pi extension could).
 const FAKE_PI: &str = r#"
-import json, os, sys, time, uuid, tty
+import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
     ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR")}))
@@ -95,6 +95,8 @@ while True:
     if not c:
         break
     buf += c
+    # Esc on its own is a key pi handles, not part of a message.
+    buf = re.sub(rb"\x1b(?!\[)", b"", buf)
     if not buf.endswith(b"\r") or buf.count(b"\x1b[200~") != buf.count(b"\x1b[201~"):
         continue
     text = buf[:-1].replace(b"\x1b[200~", b"").replace(b"\x1b[201~", b"").decode()
@@ -249,7 +251,11 @@ async fn a_pi_session_from_start_to_stop() {
     assert_eq!(code.summary(&sid).unwrap()["unmatched_inputs"], 0, "{}", code.inputs(&sid, 50).unwrap());
     // Something types into pi that nobody sent (an extension of its own): it shows.
     code.send_message(mint(InputClass::Message, "please inject")).await.unwrap();
-    until(15, "the injected input to show", || (code.summary(&sid).unwrap()["unmatched_inputs"] == 1).then_some(())).await;
+    let end = std::time::Instant::now() + Duration::from_secs(15);
+    while code.summary(&sid).unwrap()["unmatched_inputs"] != 1 {
+        assert!(std::time::Instant::now() < end, "the injected input didn't show: {} / chat: {}", code.inputs(&sid, 50).unwrap(), code.chat(&sid).unwrap());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     let unmatched = code.inputs(&sid, 50).unwrap()["unmatched"].clone();
     assert_eq!(unmatched[0]["text"], "continue on your own");
 
