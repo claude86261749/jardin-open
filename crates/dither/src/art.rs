@@ -83,13 +83,13 @@ fn fog(
 
 /// A distant tree in the fog (blue, faint) or a near one (green, dense), standing on the ground.
 fn cypress(x: f32, height: f32, near: bool) -> Cypress {
-    let (lit, shade) = if near { (0.4, 0.96) } else { (0.08, 0.44) };
-    Cypress::new(x, GROUND, height, height * 0.115, lit, shade)
+    let (lit, shade) = if near { (0.32, 1.0) } else { (0.06, 0.5) };
+    Cypress::new(x, GROUND, height, height / 6.0, lit, shade)
 }
 
 /// A round shrub resting on the ground (green), or a round tree in the fog (blue).
 fn shrub(x: f32, r: f32, near: bool) -> Ball {
-    let (lit, shade) = if near { (0.16, 0.96) } else { (0.08, 0.42) };
+    let (lit, shade) = if near { (0.2, 1.0) } else { (0.06, 0.46) };
     Ball::new(x, GROUND - r * 0.55, r, lit, shade)
 }
 
@@ -139,17 +139,17 @@ impl crate::scene::Shape for TiledGround {
 
 /// Distant trees of the middle (blue): x and height.
 const MID_FAR: [(f32, f32); 6] = [
-    (64.0, 30.0),
-    (78.0, 22.0),
-    (244.0, 26.0),
-    (402.0, 34.0),
-    (417.0, 25.0),
-    (526.0, 20.0),
+    (64.0, 32.0),
+    (86.0, 24.0),
+    (244.0, 28.0),
+    (404.0, 36.0),
+    (426.0, 26.0),
+    (526.0, 22.0),
 ];
 /// Distant round trees of the middle (blue): x and radius.
 const MID_FAR_ROUND: [(f32, f32); 2] = [(160.0, 9.0), (336.0, 8.0)];
 /// Near trees of the middle, in pairs (green).
-const MID_NEAR: [(f32, f32); 4] = [(206.0, 38.0), (219.0, 28.0), (468.0, 42.0), (481.0, 31.0)];
+const MID_NEAR: [(f32, f32); 4] = [(204.0, 40.0), (222.0, 30.0), (466.0, 44.0), (486.0, 32.0)];
 /// Shrubs of the middle, in four clusters (green).
 const MID_SHRUBS: [(f32, f32); 10] = [
     (112.0, 7.0),
@@ -206,56 +206,41 @@ struct End {
     fog_reach: (f32, f32),
 }
 
-// The left end is taller: the sidebar's foot (a card) hides its lower part.
+// The ends are taller: the sidebar's foot (a card) hides the left one's lower part.
 const LEFT_END: End = End {
-    far: &[(70.0, 84.0), (150.0, 70.0), (200.0, 50.0)],
-    far_round: &[(88.0, 14.0)],
-    // A group of three by the edge, a pair, and one short tree towards the middle.
-    near: &[
-        (18.0, 140.0),
-        (34.0, 116.0),
-        (50.0, 92.0),
-        (108.0, 126.0),
-        (124.0, 100.0),
-        (184.0, 62.0),
-    ],
+    far: &[(86.0, 96.0), (156.0, 78.0), (204.0, 50.0)],
+    far_round: &[],
+    // Two by the edge, one tall on its own, and a short one towards the middle.
+    near: &[(22.0, 136.0), (58.0, 106.0), (120.0, 124.0), (184.0, 60.0)],
     shrubs: &[
-        (8.0, 9.0),
-        (26.0, 14.0),
-        (46.0, 11.0),
-        (62.0, 7.0),
-        (96.0, 12.0),
-        (118.0, 10.0),
-        (136.0, 7.0),
-        (176.0, 8.0),
-        (192.0, 6.0),
+        (6.0, 10.0),
+        (34.0, 14.0),
+        (70.0, 11.0),
+        (104.0, 10.0),
+        (140.0, 13.0),
+        (160.0, 8.0),
+        (196.0, 9.0),
+        (210.0, 6.0),
     ],
     sun: None,
     fog_reach: (130.0, 64.0),
 };
 
 const RIGHT_END: End = End {
-    far: &[(26.0, 74.0), (140.0, 64.0), (184.0, 50.0)],
-    far_round: &[(162.0, 11.0)],
-    // A group of four by the edge, and one on its own.
-    near: &[
-        (18.0, 74.0),
-        (34.0, 94.0),
-        (50.0, 118.0),
-        (66.0, 102.0),
-        (114.0, 86.0),
-    ],
+    far: &[(122.0, 76.0), (196.0, 62.0), (222.0, 44.0)],
+    far_round: &[(178.0, 11.0)],
+    // A group of three by the edge, and one on its own.
+    near: &[(22.0, 108.0), (58.0, 136.0), (96.0, 98.0), (154.0, 82.0)],
     shrubs: &[
-        (6.0, 8.0),
-        (24.0, 11.0),
-        (48.0, 15.0),
-        (74.0, 12.0),
-        (108.0, 8.0),
-        (126.0, 10.0),
-        (162.0, 5.0),
-        (174.0, 7.0),
+        (6.0, 9.0),
+        (38.0, 14.0),
+        (76.0, 12.0),
+        (108.0, 10.0),
+        (136.0, 8.0),
+        (170.0, 9.0),
+        (204.0, 7.0),
     ],
-    sun: Some((90.0, 40.0, 6.0)),
+    sun: Some((110.0, 34.0, 6.0)),
     fog_reach: (104.0, 64.0),
 };
 

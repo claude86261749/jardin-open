@@ -95,8 +95,8 @@ impl Light {
     }
 }
 
-/// A shaded ball. Tone is `lit` where the light hits it squarely and `shade` where it doesn't:
-/// the pixels are darker than the page, so more of them reads as shadow.
+/// A shaded ball: a shrub, a round tree. Tone is `lit` where the light hits it squarely and
+/// `shade` where it doesn't: the pixels are darker than the page, so more of them reads as shadow.
 #[derive(Clone, Copy, Debug)]
 pub struct Ball {
     pub cx: f32,
@@ -135,21 +135,33 @@ impl Shape for Ball {
         let q = dx * dx + dy * dy;
         let d = (q.sqrt() - 1.0) * self.r;
         let nz = (1.0 - q.min(1.0)).sqrt();
-        let lambert = self.light.dot(dx, dy, nz);
-        (edge(d), self.shade + (self.lit - self.shade) * lambert)
+        // Solid where the light doesn't reach (the lower right), dithered lighter towards the
+        // lit side, so a shrub reads as a rounded clump.
+        let lit = ramp(0.15, 0.9, self.light.dot(dx, dy, nz));
+        (edge(d), self.shade + (self.lit - self.shade) * lit)
     }
 }
 
-/// A cypress: a tall flame-shaped tree, widest near its foot, shaded across like a cylinder.
+/// Smoothstep from `a` to `b` (either way round): 0 at `a`, 1 at `b`.
+fn ramp(a: f32, b: f32, v: f32) -> f32 {
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A cypress the way jardin.dev draws them: a broad cone, its base about a third of its height,
+/// its sides bulging a little, and a blunt, rounded crown, never thinner than three pixels.
+/// Shaded as a volume lit from the upper left: solid on the shadow side (the right), thinning to
+/// dithered towards the lit side (the left), and solid where it's too narrow for a gradient.
 #[derive(Clone, Copy, Debug)]
 pub struct Cypress {
     pub x: f32,
     pub foot: f32,
     pub height: f32,
+    /// Half its width at the foot.
     pub half_width: f32,
+    /// Tone on the lit edge, and on the shadow side.
     pub lit: f32,
     pub shade: f32,
-    pub light: Light,
 }
 
 impl Cypress {
@@ -161,44 +173,59 @@ impl Cypress {
             half_width,
             lit,
             shade,
-            light: Light::upper_left(),
         }
     }
 
-    /// Half its width at height `t` (0 at the foot, 1 at the tip).
+    /// Half the width of the crown: the top is this wide, then rounds off.
+    fn crown(&self) -> f32 {
+        (self.half_width * 0.1).clamp(1.75, 2.5)
+    }
+
+    /// Half its width at height `t` (0 at the foot, 1 where the crown starts to round off).
     fn half_at(&self, t: f32) -> f32 {
-        let s = 1.0 - t;
-        let rounded = if t < 0.1 { (t / 0.1).sqrt() } else { 1.0 };
-        self.half_width * s * (0.7 + 0.6 * t) * rounded
+        let top = self.crown();
+        let foot = if t < 0.04 { (t / 0.04).sqrt() } else { 1.0 };
+        (top + (self.half_width - top) * (1.0 - t) * (1.0 + 0.35 * t)) * foot
     }
 }
 
 impl Shape for Cypress {
     fn bounds(&self) -> (f32, f32, f32, f32) {
-        let w = self.half_width * 1.2 + 1.0;
+        let w = self.half_width + 1.0;
         (
             self.x - w,
-            self.foot - self.height - 1.0,
+            self.foot - self.height - self.crown() * 0.7 - 1.0,
             self.x + w,
             self.foot + 1.0,
         )
     }
 
     fn sample(&self, x: f32, y: f32) -> (f32, f32) {
-        let t = (self.foot - y) / self.height;
-        if !(0.0..=1.0).contains(&t) {
-            return (0.0, 0.0);
-        }
-        let half = self.half_at(t);
-        if half <= 0.0 {
-            return (0.0, 0.0);
-        }
-        let u = ((x - self.x) / half).clamp(-1.0, 1.0);
-        let nz = (1.0 - u * u).sqrt();
-        let lambert = self.light.dot(u, -0.25, nz);
+        let top = self.foot - self.height;
+        let crown = self.crown();
+        let half = if y < top {
+            // The rounded crown: a low half ellipse on the flat top, never narrower than three
+            // pixels.
+            let (dy, cap) = (top - y, crown * 0.7);
+            if dy >= cap {
+                return (0.0, 0.0);
+            }
+            let q = dy / cap;
+            (crown * (1.0 - q * q).sqrt()).max(1.5)
+        } else {
+            let t = (self.foot - y) / self.height;
+            if t < 0.0 {
+                return (0.0, 0.0);
+            }
+            self.half_at(t)
+        };
+        let u = ((x - self.x) / half.max(0.5)).clamp(-1.0, 1.0);
+        let shadow = ramp(-1.0, 0.55, u);
+        let narrow = ramp(4.0, 2.0, half);
+        let tone = self.lit + (self.shade - self.lit) * shadow;
         (
             edge((x - self.x).abs() - half),
-            self.shade + (self.lit - self.shade) * lambert,
+            tone + (self.shade - tone) * narrow,
         )
     }
 }
@@ -502,6 +529,50 @@ mod tests {
             blue.density_in(8, 18, 13, 23) > 0.3,
             "the blue ring is still there"
         );
+    }
+
+    #[test]
+    fn cypresses_have_blunt_crowns_and_no_needles() {
+        for h in [22.0f32, 40.0, 90.0, 140.0] {
+            let mut s = Scene::new(80, 160);
+            s.paint(
+                Ink::Green,
+                &Cypress::new(40.0, 150.0, h, h / 6.0, 0.32, 1.0),
+            );
+            let shape = s.silhouette();
+            let rows: Vec<usize> = (0..160)
+                .map(|y| (0..80).filter(|&x| shape.get(x, y)).count())
+                .filter(|&n| n > 0)
+                .collect();
+            assert!(
+                rows.iter().all(|&n| n >= 3),
+                "h {h}: a row thinner than 3 px: {rows:?}"
+            );
+            let base = *rows.iter().max().unwrap() as f32;
+            assert!(
+                base >= h / 3.0 - 2.0,
+                "h {h}: base {base} is about a third of the height"
+            );
+            // Dithered, the crown's top rows are still solid enough to read as a blunt top.
+            let (_, m) = &s.render(Options::default())[0];
+            let first = (0..160).find(|&y| (0..80).any(|x| m.get(x, y))).unwrap();
+            let top: usize = (first..first + 3)
+                .map(|y| (0..80).filter(|&x| m.get(x, y)).count())
+                .sum();
+            assert!(top >= 6, "h {h}: the top three rows have {top} pixels");
+        }
+    }
+
+    #[test]
+    fn cypresses_are_solid_on_the_shadow_side() {
+        let mut s = Scene::new(80, 160);
+        s.paint(
+            Ink::Green,
+            &Cypress::new(40.0, 150.0, 120.0, 20.0, 0.32, 1.0),
+        );
+        let (_, m) = &s.render(Options::default())[0];
+        assert!(m.density_in(44, 90, 52, 140) > 0.95, "the right is solid");
+        assert!(m.density_in(24, 110, 32, 140) < 0.6, "the left is lighter");
     }
 
     #[test]
