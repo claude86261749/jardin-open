@@ -17,12 +17,21 @@
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
 mkdir -p "$st/pi-sessions" "$st/pi-live" "$PI_AGENT_DIR"
+# The sandbox's /etc/passwd, group and hosts, as files in the session's state folder (which the
+# sandbox can't reach: it only gets pi-sessions and pi-live in it). Not as file descriptors, as
+# agy's sandbox takes them: pasta closes every descriptor it inherits before it starts bwrap.
+etc="$st/etc"; mkdir -p "$etc"
+echo "pi:x:$(id -u):$(id -g)::$home:/bin/sh" > "$etc/passwd"
+echo "pi:x:$(id -g):" > "$etc/group"
+printf '127.0.0.1 localhost\n::1 localhost\n' > "$etc/hosts"
 ca=@cacert@/etc/ssl/certs/ca-bundle.crt
 args=(
-  # pasta made this namespace: --share-net shares it, not this computer's.
+  # pasta made this namespace: --share-net shares it, not this computer's. pasta's own user
+  # namespace makes you root in it; --uid and --gid make pi you again, as /etc/passwd says.
   --unshare-all --share-net --die-with-parent --clearenv
+  --uid "$(id -u)" --gid "$(id -g)"
   --ro-bind /nix/store /nix/store
-  --ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/group --ro-bind-data 5 /etc/hosts
+  --ro-bind "$etc/passwd" /etc/passwd --ro-bind "$etc/group" /etc/group --ro-bind "$etc/hosts" /etc/hosts
   --ro-bind-try /etc/resolv.conf /etc/resolv.conf
   --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
   --symlink @bash@/bin/sh /bin/sh --symlink @coreutils@/bin/env /usr/bin/env
@@ -68,6 +77,4 @@ for p in "${ports[@]}"; do
   forward+=(-T "$p")
 done
 exec pasta --config-net --quiet --no-map-gw "${forward[@]}" -- \
-  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "$@" \
-  3< <(echo "pi:x:$(id -u):$(id -g)::$home:/bin/sh") 4< <(echo "pi:x:$(id -g):") \
-  5< <(printf '127.0.0.1 localhost\n::1 localhost\n')
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "$@"

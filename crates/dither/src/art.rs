@@ -267,14 +267,14 @@ fn fade_up(s: &mut Scene) {
 // The landscape is laid out by hand: every tree and shrub has its place, size, form and lean
 // here, and its outline a fixed id. The seed only moves the grain of the fog and the dithering.
 //
-// It comes in three parts:
-// - the middle, which repeats across any width: rolling ground, fog in drifts that gathers in
-//   the hollows, shrubs tucked in, and a few small trees and clumps, calm and faint behind the
-//   conversation;
-// - the left and right ends, fixed to the window's edges, each on a rise: the tallest trees, in
-//   clusters that overlap and half-hide each other, some cut by the window's edge; fainter the
-//   further they stand from it. They don't mirror each other. The UI uses each end's silhouette
-//   to take the middle's colours out from behind it.
+// It comes in two parts:
+// - the middle, which repeats across any width, to the right edge: rolling ground, fog in drifts
+//   that gathers in the hollows, shrubs tucked in, and a few small trees and clumps, calm and
+//   faint behind the conversation and the right column (nothing tall stands under it);
+// - the left end, fixed to the window's left edge, on a rise: the tallest trees, in a cluster
+//   that overlaps and half-hides itself, one cut by the window's edge; fainter the further they
+//   stand from it. The UI uses its silhouette to take the middle's colours out from behind it.
+//   (land_end can mirror an end for the right edge; there's none there now.)
 //
 // It's a backdrop: low, sparse (the densest part is about half solid), in colours close to the
 // page's (tokens.css: --land-*).
@@ -445,40 +445,6 @@ const LEFT_END: End = End {
     fog_reach: (84.0, 40.0),
 };
 
-const RIGHT_END: End = End {
-    far: &[
-        col(40.0, 46.0, 1.0, 0.01, 0.85),
-        broad(100.0, 12.0, 24.0, 0.7),
-        col(168.0, 40.0, 0.9, -0.03, 0.75),
-        round(214.0, 14.0, 9.0, 0.6),
-    ],
-    // A round tree half cut by the edge, the tallest cypress just in from it with two others
-    // around, a round one; a gap; one on its own and a broad low one.
-    near: &[
-        col(70.0, 58.0, 0.8, 0.05, 0.85),
-        round(-4.0, 34.0, 16.0, 0.85),
-        col(14.0, 64.0, 0.95, 0.03, 0.9),
-        col(34.0, 86.0, 1.05, -0.02, 1.0),
-        round(98.0, 30.0, 14.0, 0.8),
-        col(150.0, 50.0, 0.95, -0.04, 0.7),
-        broad(180.0, 12.0, 22.0, 0.6),
-    ],
-    shrubs: &[
-        (4.0, 8.0, 1.0),
-        (26.0, 10.0, 1.0),
-        (54.0, 7.5, 0.9),
-        (84.0, 9.0, 0.9),
-        (116.0, 6.0, 0.8),
-        (138.0, 5.0, 0.75),
-        (160.0, 7.0, 0.7),
-        (200.0, 5.5, 0.6),
-    ],
-    sun: Some((128.0, 22.0, 4.0)),
-    rise: 9.0,
-    id: 0x2E,
-    fog_reach: (70.0, 40.0),
-};
-
 /// Paints one end. `mirror`: the edge is on the right (x counts from the right).
 fn land_end(
     width: usize,
@@ -583,11 +549,6 @@ pub fn land_left(width: usize, height: usize, seed: u64, light: Light) -> Scene 
     land_end(width, height, seed, &LEFT_END, false, light)
 }
 
-/// The right end of the landscape (under the settings column).
-pub fn land_right(width: usize, height: usize, seed: u64, light: Light) -> Scene {
-    land_end(width, height, seed, &RIGHT_END, true, light)
-}
-
 fn land_middle_day(w: usize, h: usize, seed: u64) -> Scene {
     land_middle(w, h, seed, Light::Day)
 }
@@ -599,12 +560,6 @@ fn land_left_day(w: usize, h: usize, seed: u64) -> Scene {
 }
 fn land_left_night(w: usize, h: usize, seed: u64) -> Scene {
     land_left(w, h, seed, Light::Night)
-}
-fn land_right_day(w: usize, h: usize, seed: u64) -> Scene {
-    land_right(w, h, seed, Light::Day)
-}
-fn land_right_night(w: usize, h: usize, seed: u64) -> Scene {
-    land_right(w, h, seed, Light::Night)
 }
 
 /// What an asset is made from.
@@ -743,16 +698,6 @@ pub fn catalogue() -> Vec<Asset> {
             true,
         ),
         part(
-            "land-right",
-            "the right end: three cypresses by the edge and one on its own, shrubs, a faint sun",
-            "the window's background, at the right edge (light theme)",
-            240,
-            13,
-            land_right_day as Build,
-            false,
-            true,
-        ),
-        part(
             "land-night",
             "the middle, shaded for the dark theme (denser on the lit side)",
             "the window's background (dark theme)",
@@ -772,16 +717,6 @@ pub fn catalogue() -> Vec<Asset> {
             false,
             false,
         ),
-        part(
-            "land-right-night",
-            "the right end, shaded for the dark theme",
-            "the window's background, at the right edge (dark theme)",
-            240,
-            13,
-            land_right_night as Build,
-            false,
-            false,
-        ),
     ]
 }
 
@@ -797,8 +732,8 @@ pub fn readme(assets: &[Asset]) -> String {
          (Floyd-Steinberg error diffusion). The UI uses them as CSS mask-image over a background-color, so one\n\
          file serves the light and the dark theme, and scales them by a whole number with image-rendering: pixelated.\n\n\
          Together they're one landscape along the bottom of the window (#scene, app.css): the middle repeats\n\
-         across any width, and the two ends sit at the window's edges. Each end's -shape.png is where its\n\
-         trees and shrubs are; the UI takes the middle's colours out from there, so nothing shows through them.\n\
+         across any width, to the right edge, and the left end sits at the window's left edge. Its -shape.png is\n\
+         where its trees and shrubs are; the UI takes the middle's colours out from there, so nothing shows through.\n\
          The -night files are the same pictures shaded for the dark theme (they share the day's shapes).\n\
          The layout (every tree's place and size) is fixed in art.rs; the seeds only change the grain.\n\
          It's a backdrop: low, sparse, in colours close to the page's (tokens.css: --land-green, --land-blue,\n\
@@ -885,10 +820,8 @@ mod tests {
         };
         for build in [
             land_left_day as Build,
-            land_right_day,
             land_middle_day,
             land_left_night,
-            land_right_night,
             land_middle_night,
         ] {
             let (a, b) = (build(200, LAND_HEIGHT, 1), build(200, LAND_HEIGHT, 2));
@@ -940,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ends_fade_into_the_middle() {
+    fn the_end_fades_into_the_middle() {
         // Away from the window's edge, an end has no fog of its own: the middle's takes over.
         let left = land_left(220, LAND_HEIGHT, 12, Light::Day);
         let blue = left.field(Ink::Blue).unwrap();
@@ -948,16 +881,10 @@ mod tests {
             .map(|y| (216..220).map(|x| blue.get(x, y)).sum::<f32>())
             .sum();
         assert!(inner < 0.01, "{inner}");
-        let right = land_right(240, LAND_HEIGHT, 13, Light::Day);
-        let blue = right.field(Ink::Blue).unwrap();
-        let inner: f32 = (0..LAND_HEIGHT)
-            .map(|y| (0..4).map(|x| blue.get(x, y)).sum::<f32>())
-            .sum();
-        assert!(inner < 0.01, "{inner}");
     }
 
     #[test]
-    fn the_ends_are_taller_than_the_middle() {
+    fn the_end_is_taller_than_the_middle() {
         let tallest = |s: &Scene| {
             let m = s.silhouette();
             (0..LAND_HEIGHT)
@@ -966,7 +893,6 @@ mod tests {
         };
         let mid = tallest(&land_middle(560, LAND_HEIGHT, 11, Light::Day));
         assert!(tallest(&land_left(220, LAND_HEIGHT, 12, Light::Day)) + 30 < mid);
-        assert!(tallest(&land_right(240, LAND_HEIGHT, 13, Light::Day)) + 30 < mid);
     }
 
     #[test]
@@ -1029,7 +955,6 @@ mod tests {
     fn day_and_night_share_their_shapes() {
         for (day, night) in [
             (land_left_day as Build, land_left_night as Build),
-            (land_right_day, land_right_night),
             (land_middle_day, land_middle_night),
         ] {
             assert!(

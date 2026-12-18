@@ -6,8 +6,8 @@ Each PNG is 1 bit per pixel: one colour or fully transparent, tone only from how
 file serves the light and the dark theme, and scales them by a whole number with image-rendering: pixelated.
 
 Together they're one landscape along the bottom of the window (#scene, app.css): the middle repeats
-across any width, and the two ends sit at the window's edges. Each end's -shape.png is where its
-trees and shrubs are; the UI takes the middle's colours out from there, so nothing shows through them.
+across any width, to the right edge, and the left end sits at the window's left edge. Its -shape.png is
+where its trees and shrubs are; the UI takes the middle's colours out from there, so nothing shows through.
 The -night files are the same pictures shaded for the dark theme (they share the day's shapes).
 The layout (every tree's place and size) is fixed in art.rs; the seeds only change the grain.
 It's a backdrop: low, sparse, in colours close to the page's (tokens.css: --land-green, --land-blue,
@@ -17,11 +17,7 @@ land (560x112 px, seed 11, shown at 2x): the middle of the landscape: a light gr
     land-blue.png (--land-blue), land-green.png (--land-green)
 land-left (220x112 px, seed 12, shown at 2x): the left end: two cypresses by the edge, one on its own and a short one, shrubs at their feet, fog rising higher. Where: the window's background, at the left edge (light theme).
     land-left-blue.png (--land-blue), land-left-green.png (--land-green), land-left-shape.png (mask only)
-land-right (240x112 px, seed 13, shown at 2x): the right end: three cypresses by the edge and one on its own, shrubs, a faint sun. Where: the window's background, at the right edge (light theme).
-    land-right-blue.png (--land-blue), land-right-accent.png (--land-accent), land-right-green.png (--land-green), land-right-shape.png (mask only)
 land-night (560x112 px, seed 11, shown at 2x): the middle, shaded for the dark theme (denser on the lit side). Where: the window's background (dark theme).
     land-night-blue.png (--land-blue), land-night-green.png (--land-green)
 land-left-night (220x112 px, seed 12, shown at 2x): the left end, shaded for the dark theme. Where: the window's background, at the left edge (dark theme).
     land-left-night-blue.png (--land-blue), land-left-night-green.png (--land-green)
-land-right-night (240x112 px, seed 13, shown at 2x): the right end, shaded for the dark theme. Where: the window's background, at the right edge (dark theme).
-    land-right-night-blue.png (--land-blue), land-right-night-accent.png (--land-accent), land-right-night-green.png (--land-green)
