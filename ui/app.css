@@ -561,11 +561,18 @@ table.list tbody tr:hover { background: var(--hover); }
   display: flex; align-items: center; justify-content: center; outline: none; }
 .reader-handle.left { left: calc(var(--reader-margin) - 22px); }
 .reader-handle.right { right: calc(var(--reader-right) - 22px); }
+/* A margin's handle is out of sight until it's wanted: hovering its grab area (as wide as ever),
+   dragging it or focusing it (the arrow keys move it) shows it, twice as long. */
 .reader-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 7.5px; width: 1px; background: var(--border-strong);
-  opacity: 0; transition: opacity .2s; }
-.reader-handle .grip { width: 4px; height: 36px; border-radius: 2px; background: var(--border-strong); opacity: .55; transition: opacity .2s, background-color .2s; position: relative; }
+  opacity: 0; transition: opacity .15s ease-out; }
+.reader-handle .grip { width: 4px; height: 36px; border-radius: 2px; background: var(--border-strong); opacity: 0; position: relative;
+  transition: opacity .15s ease-out, height .15s ease-out, background-color .15s ease-out; }
 .reader-handle:hover::before, .reader.dragging .reader-handle::before, .reader-handle:focus-visible::before { opacity: .7; }
-.reader-handle:hover .grip, .reader.dragging .grip, .reader-handle:focus-visible .grip { opacity: 1; background: var(--muted); }
+.reader-handle:hover .grip, .reader.dragging .grip, .reader-handle:focus-visible .grip { opacity: 1; height: 72px; background: var(--muted); }
+/* Its own grip shows focus: no box around the grab area. */
+.reader-handle:focus-visible { outline: none; }
+/* Without hover (touch), a faint handle stays, so it can be found. */
+@media (hover: none) { .reader-handle .grip { opacity: .4; } }
 .reader.dragging, .reader.dragging * { cursor: col-resize; user-select: none; }
 body.reading { overflow: hidden; }
 @media (max-width: 700px) {
@@ -786,61 +793,81 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .chip.account-chip.warn { color: var(--warn); }
 @media (hover: none) { .project-item .small-icon { opacity: 1; } }
 
-/* ---------- the landscape (art/land*.png, made by crates/dither): one dithered garden along the
-   bottom of the window, behind everything and across its whole width. The middle repeats; the ends
+/* ---------- the landscape (art/land*.png, made by crates/dither): one quiet dithered garden along
+   the bottom of the window, behind everything and across its whole width, in colours close to the
+   page's (--land-*). The middle repeats; the ends
    sit at the window's edges, and each end's silhouette takes the middle's colours out from behind
    it. 1-bit masks filled with the theme's colours, at 2× with image-rendering: pixelated.
    The columns are transparent over it; cards, inputs and answers keep their own solid surfaces,
    and what scrolls fades out before it reaches the trees (see "fades" below). */
 #app { position: relative; z-index: 1; }
-#scene { position: fixed; left: 0; right: 0; bottom: 0; height: 320px; z-index: 0; pointer-events: none; user-select: none; }
+#scene { position: fixed; left: 0; right: 0; bottom: 0; height: 224px; z-index: 0; pointer-events: none; user-select: none; }
 #scene > i { position: absolute; inset: 0; image-rendering: pixelated; }
-#scene > i.blue { background: var(--art-blue);
-  mask: url(/static/art/land-left-blue.png) left bottom / 440px 320px no-repeat,
-    url(/static/art/land-right-blue.png) right bottom / 480px 320px no-repeat,
-    url(/static/art/land-blue.png) left bottom / 1120px 320px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 320px no-repeat,
-    url(/static/art/land-right-shape.png) right bottom / 480px 320px no-repeat;
+#scene > i.blue { background: var(--land-blue);
+  mask: url(/static/art/land-left-blue.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-blue.png) right bottom / 480px 224px no-repeat,
+    url(/static/art/land-blue.png) left bottom / 1120px 224px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 224px no-repeat;
   mask-composite: add, add, subtract, add; }
-#scene > i.green { background: var(--art-green);
-  mask: url(/static/art/land-left-green.png) left bottom / 440px 320px no-repeat,
-    url(/static/art/land-right-green.png) right bottom / 480px 320px no-repeat,
-    url(/static/art/land-green.png) left bottom / 1120px 320px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 320px no-repeat,
-    url(/static/art/land-right-shape.png) right bottom / 480px 320px no-repeat;
+#scene > i.green { background: var(--land-green);
+  mask: url(/static/art/land-left-green.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-green.png) right bottom / 480px 224px no-repeat,
+    url(/static/art/land-green.png) left bottom / 1120px 224px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 224px no-repeat;
   mask-composite: add, add, subtract, add; }
-#scene > i.accent { background: var(--accent); mask: url(/static/art/land-right-accent.png) right bottom / 480px 320px no-repeat; }
+#scene > i.accent { background: var(--land-accent); mask: url(/static/art/land-right-accent.png) right bottom / 480px 224px no-repeat; }
+/* By night the same picture, shaded so the light still comes from the left (light pixels on a
+   dark page: the lit side is the denser one there). */
+[data-theme="dark"] #scene > i.blue {
+  mask: url(/static/art/land-left-night-blue.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-night-blue.png) right bottom / 480px 224px no-repeat,
+    url(/static/art/land-night-blue.png) left bottom / 1120px 224px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 224px no-repeat;
+  mask-composite: add, add, subtract, add; }
+[data-theme="dark"] #scene > i.green {
+  mask: url(/static/art/land-left-night-green.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-night-green.png) right bottom / 480px 224px no-repeat,
+    url(/static/art/land-night-green.png) left bottom / 1120px 224px repeat-x,
+    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat,
+    url(/static/art/land-right-shape.png) right bottom / 480px 224px no-repeat;
+  mask-composite: add, add, subtract, add; }
+[data-theme="dark"] #scene > i.accent { mask: url(/static/art/land-right-night-accent.png) right bottom / 480px 224px no-repeat; }
 /* Too narrow for both ends: the middle alone. */
 @media (max-width: 959px) {
-  #scene > i.blue { mask: url(/static/art/land-blue.png) left bottom / 1120px 320px repeat-x; }
-  #scene > i.green { mask: url(/static/art/land-green.png) left bottom / 1120px 320px repeat-x; }
+  #scene > i.blue { mask: url(/static/art/land-blue.png) left bottom / 1120px 224px repeat-x; }
+  #scene > i.green { mask: url(/static/art/land-green.png) left bottom / 1120px 224px repeat-x; }
+  [data-theme="dark"] #scene > i.blue { mask: url(/static/art/land-night-blue.png) left bottom / 1120px 224px repeat-x; }
+  [data-theme="dark"] #scene > i.green { mask: url(/static/art/land-night-green.png) left bottom / 1120px 224px repeat-x; }
   #scene > i.accent { display: none; }
 }
 
 /* The columns let it show; their hairlines stop above it. */
 #sidebar, #main, #settings { background-color: transparent; }
 #sidebar { border-right: 0;
-  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 330px), transparent calc(100% - 250px));
+  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 250px), transparent calc(100% - 190px));
   background-size: 1px 100%; background-position: right top; background-repeat: no-repeat; }
 #settings { border-left: 0;
-  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 330px), transparent calc(100% - 250px));
+  background-image: linear-gradient(to bottom, var(--border) 0 calc(100% - 250px), transparent calc(100% - 190px));
   background-size: 1px 100%; background-position: left top; background-repeat: no-repeat; }
-/* The sidebar's foot is a card the garden stands behind. */
-.side-foot { background: var(--panel); border: 1px solid var(--border); border-top: 1px solid var(--border); border-radius: var(--r-card); padding: 6px; }
+
 /* The note under a composer is on a surface of its own. */
 .composer-note { width: fit-content; background: var(--bg); border-radius: var(--r-chip); padding: 1px 10px; }
 
 /* Fades: what scrolls fades out before the garden, and can scroll clear of it. Text is never
-   drawn over the trees: it's faded out where they are, and fully drawn only above them. */
-#messages, .cc-scroll { -webkit-mask: linear-gradient(to top, transparent 0, #000 96px); mask: linear-gradient(to top, transparent 0, #000 96px); }
-#messages { padding-bottom: 104px; }
-.cc-scroll { padding-bottom: 104px; }
-#chat-list { -webkit-mask: linear-gradient(to top, transparent 0 24px, #000 150px); mask: linear-gradient(to top, transparent 0 24px, #000 150px); padding-bottom: 150px; }
-.page:not(.term-page) { -webkit-mask: linear-gradient(to top, transparent 0 120px, #000 236px); mask: linear-gradient(to top, transparent 0 120px, #000 236px);
-  padding-bottom: 260px; }
+   drawn over the trees: it's faded out where they are, and fully drawn only above them. (The
+   sidebar's foot sits over the garden: it's ink on colours close to the page, 6:1 or more.) */
+#messages, .cc-scroll { -webkit-mask: linear-gradient(to top, transparent 0, #000 56px); mask: linear-gradient(to top, transparent 0, #000 56px); }
+#messages { padding-bottom: 64px; }
+.cc-scroll { padding-bottom: 64px; }
+#chat-list { -webkit-mask: linear-gradient(to top, transparent 0, #000 64px); mask: linear-gradient(to top, transparent 0, #000 64px); padding-bottom: 64px; }
+.page:not(.term-page) { -webkit-mask: linear-gradient(to top, transparent 0 64px, #000 150px); mask: linear-gradient(to top, transparent 0 64px, #000 150px);
+  padding-bottom: 170px; }
 @media (min-width: 1181px) {
-  #settings { -webkit-mask: linear-gradient(to top, transparent 0 250px, #000 330px); mask: linear-gradient(to top, transparent 0 250px, #000 330px);
-    padding-bottom: 340px; }
+  #settings { -webkit-mask: linear-gradient(to top, transparent 0 150px, #000 210px); mask: linear-gradient(to top, transparent 0 150px, #000 210px);
+    padding-bottom: 220px; }
 }
 /* Where a column floats over the page as a drawer, it's solid again. */
 @media (max-width: 1180px) {

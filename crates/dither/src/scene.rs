@@ -41,9 +41,9 @@ impl Ink {
     /// The CSS variable the UI fills the layer with.
     pub fn css_var(self) -> &'static str {
         match self {
-            Ink::Green => "--art-green",
-            Ink::Blue => "--art-blue",
-            Ink::Accent => "--accent",
+            Ink::Green => "--land-green",
+            Ink::Blue => "--land-blue",
+            Ink::Accent => "--land-accent",
             Ink::Band => "--green or --blue",
             Ink::Fog => "--fog",
         }
@@ -150,8 +150,9 @@ fn ramp(a: f32, b: f32, v: f32) -> f32 {
 
 /// A cypress the way jardin.dev draws them: a broad cone, its base about a third of its height,
 /// its sides bulging a little, and a blunt, rounded crown, never thinner than three pixels.
-/// Shaded as a volume lit from the upper left: solid on the shadow side (the right), thinning to
-/// dithered towards the lit side (the left), and solid where it's too narrow for a gradient.
+/// Shaded as a volume lit from the upper left: denser on the shadow side (the right), thinning
+/// towards the lit side (the left), and even where it's too narrow for a gradient. It can lean,
+/// and its outline can be bumpy, as foliage is.
 #[derive(Clone, Copy, Debug)]
 pub struct Cypress {
     pub x: f32,
@@ -162,6 +163,12 @@ pub struct Cypress {
     /// Tone on the lit edge, and on the shadow side.
     pub lit: f32,
     pub shade: f32,
+    /// How far it leans: pixels sideways per pixel of height (+: to the right).
+    pub lean: f32,
+    /// How bumpy its outline is (a share of its width), and which bumps: a fixed id, so a tree
+    /// keeps its outline whatever the picture's seed.
+    pub bumps: f32,
+    pub id: u64,
 }
 
 impl Cypress {
@@ -173,6 +180,23 @@ impl Cypress {
             half_width,
             lit,
             shade,
+            lean: 0.0,
+            bumps: 0.0,
+            id: 0,
+        }
+    }
+
+    /// Leaning by `lean` pixels per pixel of height.
+    pub fn leaning(self, lean: f32) -> Self {
+        Self { lean, ..self }
+    }
+
+    /// With an irregular outline: bumps of `amount` of its width, from bumps `id`.
+    pub fn bumpy(self, amount: f32, id: u64) -> Self {
+        Self {
+            bumps: amount,
+            id,
+            ..self
         }
     }
 
@@ -191,11 +215,12 @@ impl Cypress {
 
 impl Shape for Cypress {
     fn bounds(&self) -> (f32, f32, f32, f32) {
-        let w = self.half_width + 1.0;
+        let w = self.half_width * (1.0 + self.bumps) + 1.0;
+        let tilt = self.lean * (self.height + 2.0);
         (
-            self.x - w,
+            self.x - w + tilt.min(0.0),
             self.foot - self.height - self.crown() * 0.7 - 1.0,
-            self.x + w,
+            self.x + w + tilt.max(0.0),
             self.foot + 1.0,
         )
     }
@@ -219,14 +244,74 @@ impl Shape for Cypress {
             }
             self.half_at(t)
         };
-        let u = ((x - self.x) / half.max(0.5)).clamp(-1.0, 1.0);
+        let cx = self.x + self.lean * (self.foot - y);
+        // Bumps: each side its own, a few along the height; never thinner than three pixels.
+        let half = if self.bumps > 0.0 {
+            let n = Noise::new(self.id);
+            let side = if x < cx { 0.0 } else { 5.0 };
+            let along = (self.foot - y) / self.height.max(1.0) * 4.0;
+            (half * (1.0 + 2.0 * self.bumps * (n.fbm(along, side, 2) - 0.5))).max(1.5)
+        } else {
+            half
+        };
+        let u = ((x - cx) / half.max(0.5)).clamp(-1.0, 1.0);
         let shadow = ramp(-1.0, 0.55, u);
         let narrow = ramp(4.0, 2.0, half);
         let tone = self.lit + (self.shade - self.lit) * shadow;
         (
-            edge((x - self.x).abs() - half),
+            edge((x - cx).abs() - half),
             tone + (self.shade - tone) * narrow,
         )
+    }
+}
+
+/// A clump of foliage: a lumpy ellipse, shaded like a ball. Shrubs, round trees, and broad low
+/// ones. Its lumps come from a fixed id, so its outline doesn't change with a picture's seed.
+#[derive(Clone, Copy, Debug)]
+pub struct Clump {
+    pub cx: f32,
+    pub cy: f32,
+    pub rx: f32,
+    pub ry: f32,
+    /// How lumpy the outline is: a share of the radius.
+    pub lumps: f32,
+    pub id: u64,
+    /// Tone where the light hits it squarely, and where it doesn't.
+    pub lit: f32,
+    pub shade: f32,
+}
+
+impl Shape for Clump {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let k = 1.0 + self.lumps + 0.1;
+        (
+            self.cx - self.rx * k - 1.0,
+            self.cy - self.ry * k - 1.0,
+            self.cx + self.rx * k + 1.0,
+            self.cy + self.ry * k + 1.0,
+        )
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = ((x - self.cx) / self.rx, (y - self.cy) / self.ry);
+        let q = (dx * dx + dy * dy).sqrt();
+        // The outline wanders with the direction from the centre: noise on a circle.
+        let (nx, ny) = if q > 1e-6 {
+            (dx / q, dy / q)
+        } else {
+            (1.0, 0.0)
+        };
+        let n = Noise::new(self.id);
+        let reach = 1.0 + 2.0 * self.lumps * (n.fbm(nx * 1.7 + 3.0, ny * 1.7 + 3.0, 2) - 0.5);
+        let d = (q - reach) * self.rx.min(self.ry);
+        let (sx, sy) = (dx / reach, dy / reach);
+        let r2 = (sx * sx + sy * sy).min(1.0);
+        let lit = ramp(
+            0.15,
+            0.9,
+            Light::upper_left().dot(sx, sy, (1.0 - r2).sqrt()),
+        );
+        (edge(d), self.shade + (self.lit - self.shade) * lit)
     }
 }
 
@@ -435,6 +520,20 @@ impl Scene {
         m
     }
 
+    /// Multiplies every colour's field by `f(y)`, row by row: to fade a picture upward, say.
+    pub fn scale_rows(&mut self, f: impl Fn(f32) -> f32) {
+        let (w, h) = (self.width, self.height);
+        for (_, field) in &mut self.layers {
+            for y in 0..h {
+                let k = f(y as f32 + 0.5);
+                for x in 0..w {
+                    let v = field.get(x, y);
+                    field.set(x, y, v * k);
+                }
+            }
+        }
+    }
+
     /// Adds `f(x, y)` to `ink`'s field (a haze, scattered dots), under what's painted later.
     pub fn haze(&mut self, ink: Ink, f: impl Fn(f32, f32) -> f32) {
         let me = self.layer(ink);
@@ -561,6 +660,52 @@ mod tests {
                 .sum();
             assert!(top >= 6, "h {h}: the top three rows have {top} pixels");
         }
+    }
+
+    #[test]
+    fn leaning_bumpy_cypresses_keep_their_crown() {
+        let mut s = Scene::new(120, 160);
+        s.paint(
+            Ink::Green,
+            &Cypress::new(50.0, 150.0, 100.0, 16.0, 0.32, 1.0)
+                .leaning(0.1)
+                .bumpy(0.15, 7),
+        );
+        let shape = s.silhouette();
+        let rows: Vec<(usize, usize)> = (0..160)
+            .filter_map(|y| {
+                let xs: Vec<usize> = (0..120).filter(|&x| shape.get(x, y)).collect();
+                xs.first().map(|&a| (a, xs.len()))
+            })
+            .collect();
+        assert!(rows.iter().all(|&(_, n)| n >= 3), "never thinner than 3 px");
+        let (top_x, _) = rows[0];
+        assert!(top_x > 50 + 5, "the crown leans right: {top_x}");
+    }
+
+    #[test]
+    fn clumps_are_lumpy_but_whole() {
+        let mut s = Scene::new(60, 60);
+        let c = Clump {
+            cx: 30.0,
+            cy: 30.0,
+            rx: 20.0,
+            ry: 14.0,
+            lumps: 0.12,
+            id: 3,
+            lit: 0.2,
+            shade: 1.0,
+        };
+        s.paint(Ink::Green, &c);
+        let m = s.silhouette();
+        assert!(m.get(30, 30) && !m.get(2, 2));
+        let rows = (0..60).filter(|&y| (0..60).any(|x| m.get(x, y))).count();
+        assert!((22..36).contains(&rows), "about its height: {rows}");
+        let (_, d) = &s.render(Options::default())[0];
+        assert!(
+            d.density_in(34, 34, 44, 40) > d.density_in(16, 20, 26, 26),
+            "denser in shadow"
+        );
     }
 
     #[test]

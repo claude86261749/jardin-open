@@ -7,7 +7,7 @@ use crate::dither::{Mask, Options, Scan};
 use crate::field::Field;
 use crate::noise::Noise;
 use crate::pngio;
-use crate::scene::{Ball, Cypress, Ink, Scene};
+use crate::scene::{Ball, Clump, Cypress, Ink, Scene};
 
 /// Which side of a band an edge texture is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,9 +47,11 @@ pub fn band_edge(width: usize, height: usize, seed: u64, edge: Edge) -> Field {
 }
 
 /// The landscape's height, in pixels before the UI's 2× scale.
-pub const LAND_HEIGHT: usize = 160;
+pub const LAND_HEIGHT: usize = 112;
 /// Where the ground starts, from the top of the landscape.
-const GROUND: f32 = 148.0;
+const GROUND: f32 = 104.0;
+/// How much the density falls towards the top of the landscape: it fades up into the page.
+const FADE_UP: f32 = 0.3;
 
 /// Smoothstep from `a` to `b`: 0 before `a`, 1 after `b`.
 fn ramp(a: f32, b: f32, v: f32) -> f32 {
@@ -58,21 +60,23 @@ fn ramp(a: f32, b: f32, v: f32) -> f32 {
 }
 
 /// Fog: sparse dots, thickest just over the ground and thinning upward until they dissolve
-/// into the page. `reach` is how high it goes above the ground (pixels, at each x), `amount`
-/// the share of pixels just over the ground, `weight` a factor per x (1: all of it).
+/// into the page. `ground` is the ground line at each x, `reach` how high the fog goes above it,
+/// `amount` the share of pixels just over the ground, `weight` a factor per x (drifts, hollows).
 fn fog(
     s: &mut Scene,
     grain: Noise,
     cell: (f32, f32),
     amount: f32,
+    ground: impl Fn(f32) -> f32,
     reach: impl Fn(f32) -> f32,
     weight: impl Fn(f32) -> f32,
 ) {
     s.haze(Ink::Blue, |x, y| {
-        if y >= GROUND {
+        let g = ground(x);
+        if y >= g {
             return 0.0;
         }
-        let u = (GROUND - y) / reach(x);
+        let u = (g - y) / reach(x);
         if u >= 1.0 {
             return 0.0;
         }
@@ -81,209 +85,526 @@ fn fog(
     });
 }
 
-/// A distant tree in the fog (blue, faint) or a near one (green, dense), standing on the ground.
-fn cypress(x: f32, height: f32, near: bool) -> Cypress {
-    let (lit, shade) = if near { (0.32, 1.0) } else { (0.06, 0.5) };
-    Cypress::new(x, GROUND, height, height / 6.0, lit, shade)
+/// How a picture is shaded. Its pixels are darker than the page by day and lighter by night,
+/// so by day the shadow side is the denser one, and by night the lit side: either way the
+/// light comes from the upper left, and nothing is more than about half solid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    Day,
+    Night,
 }
 
-/// A round shrub resting on the ground (green), or a round tree in the fog (blue).
-fn shrub(x: f32, r: f32, near: bool) -> Ball {
-    let (lit, shade) = if near { (0.2, 1.0) } else { (0.06, 0.46) };
-    Ball::new(x, GROUND - r * 0.55, r, lit, shade)
-}
-
-/// Ground whose line and grain repeat every `period` pixels.
-#[derive(Clone, Copy, Debug)]
-struct TiledGround {
-    period: f32,
-    line: Noise,
-    grain: Noise,
-}
-
-const GROUND_LINE_CELLS: u32 = 14;
-const GROUND_GRAIN_CELLS: u32 = 70;
-
-impl TiledGround {
-    fn new(period: usize, seed: u64) -> Self {
-        Self {
-            period: period as f32,
-            line: Noise::new(seed ^ 0x61).periodic(Some(GROUND_LINE_CELLS), None),
-            grain: Noise::new(seed ^ 0x62).periodic(Some(GROUND_GRAIN_CELLS), None),
+impl Light {
+    /// (lit side, shadow side) for a tone pair given as (light, dark) by day.
+    fn tones(self, lit: f32, shadow: f32) -> (f32, f32) {
+        match self {
+            Light::Day => (lit, shadow),
+            Light::Night => (shadow, lit),
         }
     }
 }
 
-impl crate::scene::Shape for TiledGround {
-    fn bounds(&self) -> (f32, f32, f32, f32) {
-        (0.0, GROUND - 3.0, self.period, LAND_HEIGHT as f32)
-    }
+/// What a tree looks like.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    /// A cypress, leaning by this much (pixels per pixel of height).
+    Column(f32),
+    /// A round, bushy tree.
+    Round,
+    /// A broad, low one.
+    Broad,
+}
 
-    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
-        let u = x / self.period;
-        let line = GROUND - 1.6 * self.line.fbm1(u * GROUND_LINE_CELLS as f32, 3);
-        let tone = 0.72 + 0.4 * (self.grain.fbm(u * GROUND_GRAIN_CELLS as f32, y / 4.0, 2) - 0.5);
-        ((y - line + 0.5).clamp(0.0, 1.0), tone)
+/// One tree of the layout: where it stands (x), how tall, how wide (a factor for a column, the
+/// half width in pixels for the others), its form, and its depth (0 far .. 1 near: how dense).
+#[derive(Clone, Copy, Debug)]
+struct Tree {
+    x: f32,
+    h: f32,
+    w: f32,
+    form: Form,
+    depth: f32,
+}
+
+const fn col(x: f32, h: f32, w: f32, lean: f32, depth: f32) -> Tree {
+    Tree {
+        x,
+        h,
+        w,
+        form: Form::Column(lean),
+        depth,
+    }
+}
+const fn round(x: f32, h: f32, w: f32, depth: f32) -> Tree {
+    Tree {
+        x,
+        h,
+        w,
+        form: Form::Round,
+        depth,
+    }
+}
+const fn broad(x: f32, h: f32, w: f32, depth: f32) -> Tree {
+    Tree {
+        x,
+        h,
+        w,
+        form: Form::Broad,
+        depth,
     }
 }
 
-// The landscape is laid out by hand: every tree and shrub has its place and size here. The seed
-// only moves the grain of the fog and of the dithering, never a tree.
-//
-// It comes in three parts, all on the same ground line and the same fog:
-// - the middle, which repeats across any width: the ground, low fog, low shrubs and a few short
-//   trees, calm behind the conversation;
-// - the left and right ends, fixed to the window's edges: tall cypresses in groups with shrubs
-//   at their feet, where the side columns are. The UI uses each end's silhouette to take the
-//   middle's colours out from behind it.
+/// A plant, painted as one shape.
+#[derive(Clone, Copy, Debug)]
+enum Plant {
+    Column(Cypress),
+    Clump(Clump),
+}
 
-/// Distant trees of the middle (blue): x and height.
-const MID_FAR: [(f32, f32); 6] = [
-    (64.0, 32.0),
-    (86.0, 24.0),
-    (244.0, 28.0),
-    (404.0, 36.0),
-    (426.0, 26.0),
-    (526.0, 22.0),
+impl crate::scene::Shape for Plant {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        match self {
+            Plant::Column(c) => c.bounds(),
+            Plant::Clump(c) => c.bounds(),
+        }
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        match self {
+            Plant::Column(c) => c.sample(x, y),
+            Plant::Clump(c) => c.sample(x, y),
+        }
+    }
+}
+
+/// A tree of the layout as a shape, standing on the ground at `foot`. `near`: green and denser,
+/// or blue in the fog. `strength` scales its density (aerial perspective), `id` fixes its bumps.
+fn plant(t: &Tree, x: f32, foot: f32, near: bool, strength: f32, light: Light, id: u64) -> Plant {
+    let k = strength * (0.6 + 0.4 * t.depth);
+    match t.form {
+        Form::Column(lean) => {
+            let (lit, shadow) = if near { (0.24, 0.6) } else { (0.08, 0.34) };
+            let (a, b) = light.tones(lit * k, shadow * k);
+            Plant::Column(
+                Cypress::new(x, foot, t.h, t.h / 6.0 * t.w, a, b)
+                    .leaning(lean)
+                    .bumpy(0.1, id),
+            )
+        }
+        Form::Round | Form::Broad => {
+            let (lit, shadow) = if near { (0.22, 0.58) } else { (0.07, 0.32) };
+            let (a, b) = light.tones(lit * k, shadow * k);
+            let (lumps, rise) = if matches!(t.form, Form::Round) {
+                (0.1, 0.5)
+            } else {
+                (0.13, 0.42)
+            };
+            Plant::Clump(Clump {
+                cx: x,
+                cy: foot - t.h * rise,
+                rx: t.w,
+                ry: t.h * 0.5,
+                lumps,
+                id,
+                lit: a,
+                shade: b,
+            })
+        }
+    }
+}
+
+/// A shrub tucked in at the ground: x, radius and depth.
+fn bush(x: f32, r: f32, depth: f32, foot: f32, strength: f32, light: Light, id: u64) -> Clump {
+    let k = strength * (0.6 + 0.4 * depth);
+    let (a, b) = light.tones(0.22 * k, 0.58 * k);
+    Clump {
+        cx: x,
+        cy: foot - r * 0.5,
+        rx: r * 1.2,
+        ry: r * 0.85,
+        lumps: 0.14,
+        id,
+        lit: a,
+        shade: b,
+    }
+}
+
+/// Ground along a line (one value per column): a light dithered strip, with its own grain.
+struct Earth {
+    line: Vec<f32>,
+    grain: Noise,
+    cells: Option<u32>,
+}
+
+impl Earth {
+    fn line_at(&self, x: f32) -> f32 {
+        let i = (x.floor().max(0.0) as usize).min(self.line.len() - 1);
+        self.line[i]
+    }
+}
+
+impl crate::scene::Shape for Earth {
+    fn bounds(&self) -> (f32, f32, f32, f32) {
+        let top = self.line.iter().copied().fold(f32::MAX, f32::min);
+        (0.0, top - 1.0, self.line.len() as f32, LAND_HEIGHT as f32)
+    }
+
+    fn sample(&self, x: f32, y: f32) -> (f32, f32) {
+        let gx = match self.cells {
+            Some(c) => x / self.line.len() as f32 * c as f32,
+            None => x / 8.0,
+        };
+        let tone = 0.3 + 0.2 * (self.grain.fbm(gx, y / 4.0, 2) - 0.5);
+        ((y - self.line_at(x) + 0.5).clamp(0.0, 1.0), tone)
+    }
+}
+
+/// Fades the whole picture upward: full density on the ground, less towards the top.
+fn fade_up(s: &mut Scene) {
+    s.scale_rows(|y| 1.0 - FADE_UP * ramp(GROUND, 0.0, y));
+}
+
+// The landscape is laid out by hand: every tree and shrub has its place, size, form and lean
+// here, and its outline a fixed id. The seed only moves the grain of the fog and the dithering.
+//
+// It comes in three parts:
+// - the middle, which repeats across any width: rolling ground, fog in drifts that gathers in
+//   the hollows, shrubs tucked in, and a few small trees and clumps, calm and faint behind the
+//   conversation;
+// - the left and right ends, fixed to the window's edges, each on a rise: the tallest trees, in
+//   clusters that overlap and half-hide each other, some cut by the window's edge; fainter the
+//   further they stand from it. They don't mirror each other. The UI uses each end's silhouette
+//   to take the middle's colours out from behind it.
+//
+// It's a backdrop: low, sparse (the densest part is about half solid), in colours close to the
+// page's (tokens.css: --land-*).
+
+/// How faint the middle's trees are, next to the ends' nearest ones.
+const MID_STRENGTH: f32 = 0.72;
+
+const MID_FAR: [Tree; 8] = [
+    col(52.0, 19.0, 1.0, -0.02, 0.8),
+    col(71.0, 14.0, 0.9, 0.03, 0.7),
+    round(148.0, 10.0, 9.0, 0.7),
+    col(251.0, 17.0, 1.1, 0.03, 0.8),
+    broad(330.0, 9.0, 22.0, 0.6),
+    col(392.0, 22.0, 0.95, -0.01, 0.85),
+    col(409.0, 15.0, 0.85, -0.04, 0.7),
+    round(520.0, 11.0, 8.0, 0.75),
 ];
-/// Distant round trees of the middle (blue): x and radius.
-const MID_FAR_ROUND: [(f32, f32); 2] = [(160.0, 9.0), (336.0, 8.0)];
-/// Near trees of the middle, in pairs (green).
-const MID_NEAR: [(f32, f32); 4] = [(204.0, 40.0), (222.0, 30.0), (466.0, 44.0), (486.0, 32.0)];
-/// Shrubs of the middle, in four clusters (green).
-const MID_SHRUBS: [(f32, f32); 10] = [
-    (112.0, 7.0),
-    (122.0, 9.0),
-    (133.0, 6.0),
-    (288.0, 5.0),
-    (298.0, 8.0),
-    (309.0, 6.0),
-    (452.0, 6.0),
-    (462.0, 8.0),
-    (544.0, 7.0),
-    (553.0, 5.0),
+const MID_NEAR: [Tree; 6] = [
+    col(198.0, 25.0, 1.0, 0.03, 0.9),
+    round(214.0, 14.0, 8.0, 0.85),
+    broad(318.0, 10.0, 19.0, 0.7),
+    col(472.0, 19.0, 0.8, 0.05, 0.8),
+    col(458.0, 28.0, 1.05, -0.02, 1.0),
+    round(488.0, 12.0, 7.0, 0.85),
 ];
+/// Shrubs of the middle: x, radius, depth.
+const MID_SHRUBS: [(f32, f32, f32); 12] = [
+    (108.0, 5.5, 0.8),
+    (121.0, 4.0, 0.7),
+    (190.0, 5.0, 0.9),
+    (206.0, 6.5, 1.0),
+    (224.0, 4.5, 0.8),
+    (288.0, 4.5, 0.7),
+    (334.0, 4.0, 0.8),
+    (450.0, 5.0, 0.9),
+    (481.0, 6.0, 1.0),
+    (497.0, 4.0, 0.8),
+    (540.0, 5.0, 0.8),
+    (553.0, 3.5, 0.7),
+];
+
+/// The middle's ground line: a gentle, uneven rise and fall that repeats every `period`. Fixed,
+/// not seeded: the trees stand on it.
+fn mid_ground(x: f32, period: f32) -> f32 {
+    let swell = Noise::new(0x6A2D).periodic(Some(3), None);
+    let ripple = Noise::new(0x6A2E).periodic(Some(9), None);
+    let u = x / period;
+    GROUND - 1.0 + 7.0 * (swell.fbm1(u * 3.0, 2) - 0.5) + 1.6 * (ripple.fbm1(u * 9.0, 1) - 0.5)
+}
 
 /// The middle of the landscape, `width` wide, repeating across.
-pub fn land_middle(width: usize, height: usize, seed: u64) -> Scene {
+pub fn land_middle(width: usize, height: usize, seed: u64, light: Light) -> Scene {
     let w = width as f32;
     let mut s = Scene::new(width, height);
-    const LINE_CELLS: u32 = 14;
-    let line = Noise::new(seed ^ 0x71).periodic(Some(LINE_CELLS), None);
+    let ground = |x: f32| mid_ground(x.rem_euclid(w), w);
+    let drift = Noise::new(0x6A30).periodic(Some(4), None);
+    let reach_line = Noise::new(0x6A31).periodic(Some(14), None);
     let grain = Noise::new(seed ^ 0x72).periodic(Some((width / 20) as u32), None);
     fog(
         &mut s,
         grain,
         (20.0, 12.0),
-        0.13,
-        |x| 60.0 * (0.8 + 0.4 * line.fbm1(x / w * LINE_CELLS as f32, 2)),
-        |_| 1.0,
+        0.06,
+        ground,
+        |x| 40.0 * (0.8 + 0.4 * reach_line.fbm1(x / w * 14.0, 2)),
+        // Drifts, and more where the ground dips.
+        |x| {
+            (2.4 * (drift.fbm1(x / w * 4.0, 2) - 0.3)).max(0.05)
+                * (1.0 + 0.15 * (ground(x) - GROUND)).max(0.3)
+        },
     );
-    for (x, h) in MID_FAR {
-        s.paint_wrapped(Ink::Blue, cypress(x, h, false));
+    for (i, t) in MID_FAR.iter().enumerate() {
+        s.paint_wrapped(
+            Ink::Blue,
+            plant(
+                t,
+                t.x,
+                ground(t.x) + 1.0,
+                false,
+                MID_STRENGTH,
+                light,
+                100 + i as u64,
+            ),
+        );
     }
-    for (x, r) in MID_FAR_ROUND {
-        s.paint_wrapped(Ink::Blue, shrub(x, r, false));
+    for (i, t) in MID_NEAR.iter().enumerate() {
+        s.paint_wrapped(
+            Ink::Green,
+            plant(
+                t,
+                t.x,
+                ground(t.x) + 1.5,
+                true,
+                MID_STRENGTH,
+                light,
+                200 + i as u64,
+            ),
+        );
     }
-    for (x, h) in MID_NEAR {
-        s.paint_wrapped(Ink::Green, cypress(x, h, true));
+    for (i, &(x, r, d)) in MID_SHRUBS.iter().enumerate() {
+        s.paint_wrapped(
+            Ink::Green,
+            bush(
+                x,
+                r,
+                d,
+                ground(x) + 1.0,
+                MID_STRENGTH,
+                light,
+                300 + i as u64,
+            ),
+        );
     }
-    for (x, r) in MID_SHRUBS {
-        s.paint_wrapped(Ink::Green, shrub(x, r, true));
-    }
-    s.paint(Ink::Green, &TiledGround::new(width, seed));
+    let earth = Earth {
+        line: (0..width).map(|x| ground(x as f32 + 0.5)).collect(),
+        grain: Noise::new(seed ^ 0x62).periodic(Some(70), None),
+        cells: Some(70),
+    };
+    s.paint(Ink::Green, &earth);
+    fade_up(&mut s);
     s
 }
 
 /// One end of the landscape: what stands where (x measured from the window's edge inwards).
 struct End {
-    far: &'static [(f32, f32)],
-    far_round: &'static [(f32, f32)],
-    near: &'static [(f32, f32)],
-    shrubs: &'static [(f32, f32)],
+    far: &'static [Tree],
+    /// Painted back to front: later ones stand in front of earlier ones.
+    near: &'static [Tree],
+    shrubs: &'static [(f32, f32, f32)],
     sun: Option<(f32, f32, f32)>,
+    /// How high the ground rises at the window's edge, and its bumps (a fixed id).
+    rise: f32,
+    id: u64,
     /// How high its fog rises above the ground: at the window's edge, and where it ends inwards.
     fog_reach: (f32, f32),
 }
 
-// The ends are taller: the sidebar's foot (a card) hides the left one's lower part.
 const LEFT_END: End = End {
-    far: &[(86.0, 96.0), (156.0, 78.0), (204.0, 50.0)],
-    far_round: &[],
-    // Two by the edge, one tall on its own, and a short one towards the middle.
-    near: &[(22.0, 136.0), (58.0, 106.0), (120.0, 124.0), (184.0, 60.0)],
+    far: &[
+        col(74.0, 58.0, 1.0, -0.02, 0.9),
+        round(150.0, 22.0, 12.0, 0.8),
+        col(196.0, 30.0, 0.9, 0.03, 0.8),
+    ],
+    // A cluster at the edge, the first half cut by it; a gap; a tall one with a shorter one
+    // behind; a broad low tree; a small one leaning out towards the middle.
+    near: &[
+        col(130.0, 54.0, 0.85, -0.02, 0.75),
+        col(-6.0, 82.0, 1.1, 0.02, 0.85),
+        col(24.0, 70.0, 0.9, -0.03, 1.0),
+        round(50.0, 40.0, 15.0, 0.9),
+        col(112.0, 76.0, 1.0, 0.035, 0.95),
+        broad(166.0, 14.0, 26.0, 0.75),
+        col(194.0, 34.0, 0.9, 0.04, 0.65),
+    ],
     shrubs: &[
-        (6.0, 10.0),
-        (34.0, 14.0),
-        (70.0, 11.0),
-        (104.0, 10.0),
-        (140.0, 13.0),
-        (160.0, 8.0),
-        (196.0, 9.0),
-        (210.0, 6.0),
+        (8.0, 7.0, 1.0),
+        (36.0, 9.5, 1.0),
+        (62.0, 6.5, 0.9),
+        (96.0, 8.0, 0.9),
+        (122.0, 6.0, 0.85),
+        (146.0, 9.0, 0.85),
+        (182.0, 5.5, 0.7),
+        (206.0, 4.0, 0.6),
     ],
     sun: None,
-    fog_reach: (130.0, 64.0),
+    rise: 12.0,
+    id: 0x1E,
+    fog_reach: (84.0, 40.0),
 };
 
 const RIGHT_END: End = End {
-    far: &[(122.0, 76.0), (196.0, 62.0), (222.0, 44.0)],
-    far_round: &[(178.0, 11.0)],
-    // A group of three by the edge, and one on its own.
-    near: &[(22.0, 108.0), (58.0, 136.0), (96.0, 98.0), (154.0, 82.0)],
-    shrubs: &[
-        (6.0, 9.0),
-        (38.0, 14.0),
-        (76.0, 12.0),
-        (108.0, 10.0),
-        (136.0, 8.0),
-        (170.0, 9.0),
-        (204.0, 7.0),
+    far: &[
+        col(40.0, 46.0, 1.0, 0.01, 0.85),
+        broad(100.0, 12.0, 24.0, 0.7),
+        col(168.0, 40.0, 0.9, -0.03, 0.75),
+        round(214.0, 14.0, 9.0, 0.6),
     ],
-    sun: Some((110.0, 34.0, 6.0)),
-    fog_reach: (104.0, 64.0),
+    // A round tree half cut by the edge, the tallest cypress just in from it with two others
+    // around, a round one; a gap; one on its own and a broad low one.
+    near: &[
+        col(70.0, 58.0, 0.8, 0.05, 0.85),
+        round(-4.0, 34.0, 16.0, 0.85),
+        col(14.0, 64.0, 0.95, 0.03, 0.9),
+        col(34.0, 86.0, 1.05, -0.02, 1.0),
+        round(98.0, 30.0, 14.0, 0.8),
+        col(150.0, 50.0, 0.95, -0.04, 0.7),
+        broad(180.0, 12.0, 22.0, 0.6),
+    ],
+    shrubs: &[
+        (4.0, 8.0, 1.0),
+        (26.0, 10.0, 1.0),
+        (54.0, 7.5, 0.9),
+        (84.0, 9.0, 0.9),
+        (116.0, 6.0, 0.8),
+        (138.0, 5.0, 0.75),
+        (160.0, 7.0, 0.7),
+        (200.0, 5.5, 0.6),
+    ],
+    sun: Some((128.0, 22.0, 4.0)),
+    rise: 9.0,
+    id: 0x2E,
+    fog_reach: (70.0, 40.0),
 };
 
 /// Paints one end. `mirror`: the edge is on the right (x counts from the right).
-fn land_end(width: usize, height: usize, seed: u64, end: &End, mirror: bool) -> Scene {
+fn land_end(
+    width: usize,
+    height: usize,
+    seed: u64,
+    end: &End,
+    mirror: bool,
+    light: Light,
+) -> Scene {
     let w = width as f32;
     let at = |x: f32| if mirror { w - x } else { x };
+    let from_edge = |x: f32| if mirror { w - x } else { x };
+    // The ground rises towards the window's edge; inwards it sinks below the middle's, so the
+    // middle's ground carries on above it.
+    let bumps = Noise::new(end.id);
+    let ground = |x: f32| {
+        let e = from_edge(x);
+        GROUND + 4.0
+            - end.rise * (1.0 - ramp(0.0, 0.8 * w, e))
+            - 2.2 * (bumps.fbm1(e / 26.0, 2) - 0.5)
+    };
     let mut s = Scene::new(width, height);
     let grain = Noise::new(seed ^ 0x81);
-    // Fog that rises higher near the edge, and fades out towards the middle.
-    let from_edge = |x: f32| if mirror { w - x } else { x };
+    let drift = Noise::new(end.id ^ 0x5A);
     let (edge_reach, inner_reach) = end.fog_reach;
-    let reach = |x: f32| edge_reach + (inner_reach - edge_reach) * ramp(0.0, w, from_edge(x));
-    fog(&mut s, grain, (20.0, 12.0), 0.11, reach, |x| {
-        let from_edge = if mirror { w - x } else { x };
-        1.0 - ramp(0.45 * w, 0.92 * w, from_edge)
-    });
+    fog(
+        &mut s,
+        grain,
+        (20.0, 12.0),
+        0.08,
+        ground,
+        |x| edge_reach + (inner_reach - edge_reach) * ramp(0.0, w, from_edge(x)),
+        |x| {
+            (1.0 - ramp(0.45 * w, 0.92 * w, from_edge(x)))
+                * (0.3 + 1.4 * drift.fbm1(from_edge(x) / 40.0, 2))
+        },
+    );
+    // Aerial perspective: the further from the window's edge, the fainter, down to the middle's.
+    let strength = |e: f32| 1.0 - (1.0 - MID_STRENGTH) * ramp(0.0, w, e.max(0.0));
     if let Some((x, y, r)) = end.sun {
-        s.paint(Ink::Accent, &Ball::new(at(x), y, r, 0.3, 0.85));
+        // The faintest thing in the picture, the same by day and by night.
+        s.paint(Ink::Accent, &Ball::new(at(x), y, r, 0.3, 0.3));
     }
-    for &(x, h) in end.far {
-        s.paint(Ink::Blue, &cypress(at(x), h, false));
+    let id = end.id * 1000;
+    for (i, t) in end.far.iter().enumerate() {
+        let x = at(t.x);
+        s.paint(
+            Ink::Blue,
+            &plant(
+                t,
+                x,
+                ground(x) + 1.0,
+                false,
+                strength(t.x),
+                light,
+                id + i as u64,
+            ),
+        );
     }
-    for &(x, r) in end.far_round {
-        s.paint(Ink::Blue, &shrub(at(x), r, false));
+    for (i, t) in end.near.iter().enumerate() {
+        let x = at(t.x);
+        s.paint(
+            Ink::Green,
+            &plant(
+                t,
+                x,
+                ground(x) + 1.5,
+                true,
+                strength(t.x),
+                light,
+                id + 100 + i as u64,
+            ),
+        );
     }
-    for &(x, h) in end.near {
-        s.paint(Ink::Green, &cypress(at(x), h, true));
+    for (i, &(x, r, d)) in end.shrubs.iter().enumerate() {
+        let x = at(x);
+        s.paint(
+            Ink::Green,
+            &bush(
+                x,
+                r,
+                d,
+                ground(x) + 1.0,
+                strength(from_edge(x)),
+                light,
+                id + 200 + i as u64,
+            ),
+        );
     }
-    for &(x, r) in end.shrubs {
-        s.paint(Ink::Green, &shrub(at(x), r, true));
-    }
+    let earth = Earth {
+        line: (0..width).map(|x| ground(x as f32 + 0.5)).collect(),
+        grain: Noise::new(seed ^ 0x62),
+        cells: None,
+    };
+    s.paint(Ink::Green, &earth);
+    fade_up(&mut s);
     s
 }
 
 /// The left end of the landscape (under the sidebar).
-pub fn land_left(width: usize, height: usize, seed: u64) -> Scene {
-    land_end(width, height, seed, &LEFT_END, false)
+pub fn land_left(width: usize, height: usize, seed: u64, light: Light) -> Scene {
+    land_end(width, height, seed, &LEFT_END, false, light)
 }
 
 /// The right end of the landscape (under the settings column).
-pub fn land_right(width: usize, height: usize, seed: u64) -> Scene {
-    land_end(width, height, seed, &RIGHT_END, true)
+pub fn land_right(width: usize, height: usize, seed: u64, light: Light) -> Scene {
+    land_end(width, height, seed, &RIGHT_END, true, light)
+}
+
+fn land_middle_day(w: usize, h: usize, seed: u64) -> Scene {
+    land_middle(w, h, seed, Light::Day)
+}
+fn land_middle_night(w: usize, h: usize, seed: u64) -> Scene {
+    land_middle(w, h, seed, Light::Night)
+}
+fn land_left_day(w: usize, h: usize, seed: u64) -> Scene {
+    land_left(w, h, seed, Light::Day)
+}
+fn land_left_night(w: usize, h: usize, seed: u64) -> Scene {
+    land_left(w, h, seed, Light::Night)
+}
+fn land_right_day(w: usize, h: usize, seed: u64) -> Scene {
+    land_right(w, h, seed, Light::Day)
+}
+fn land_right_night(w: usize, h: usize, seed: u64) -> Scene {
+    land_right(w, h, seed, Light::Night)
 }
 
 /// What an asset is made from.
@@ -386,51 +707,86 @@ pub fn dither_options(seed: u64) -> Options {
 /// Every picture the UI uses. Changing a seed or a size changes the files: regenerate them
 /// (`jardin-dither generate ui/art`).
 pub fn catalogue() -> Vec<Asset> {
+    let part = |name, what, where_used, width, seed, build, wrap, silhouette| Asset {
+        name,
+        what,
+        where_used,
+        width,
+        height: LAND_HEIGHT,
+        seed,
+        scale: 2,
+        source: Source::Scene {
+            build,
+            wrap,
+            silhouette,
+        },
+    };
     vec![
-        Asset {
-            name: "land",
-            what: "the middle of the landscape: ground, low fog, low shrubs and a few short trees; repeats across",
-            where_used: "the window's background, along the bottom, all the way across",
-            width: 560,
-            height: LAND_HEIGHT,
-            seed: 11,
-            scale: 2,
-            source: Source::Scene {
-                build: land_middle,
-                wrap: true,
-                silhouette: false,
-            },
-        },
-        Asset {
-            name: "land-left",
-            what: "the left end: a group of tall cypresses and a pair, shrubs at their feet, fog rising higher",
-            where_used: "the window's background, at the left edge (under the sidebar)",
-            width: 220,
-            height: LAND_HEIGHT,
-            seed: 12,
-            scale: 2,
-            source: Source::Scene {
-                build: land_left,
-                wrap: false,
-                silhouette: true,
-            },
-        },
-        Asset {
-            name: "land-right",
-            what: "the right end: a group of four tall cypresses and one on its own, shrubs, a small sun",
-            where_used: "the window's background, at the right edge (under the settings column)",
-            width: 240,
-            height: LAND_HEIGHT,
-            seed: 13,
-            scale: 2,
-            source: Source::Scene {
-                build: land_right,
-                wrap: false,
-                silhouette: true,
-            },
-        },
+        part(
+            "land",
+            "the middle of the landscape: a light ground, low fog, low shrubs and a few short faint trees; repeats across",
+            "the window's background, along the bottom, all the way across (light theme)",
+            560,
+            11,
+            land_middle_day as Build,
+            true,
+            false,
+        ),
+        part(
+            "land-left",
+            "the left end: two cypresses by the edge, one on its own and a short one, shrubs at their feet, fog rising higher",
+            "the window's background, at the left edge (light theme)",
+            220,
+            12,
+            land_left_day as Build,
+            false,
+            true,
+        ),
+        part(
+            "land-right",
+            "the right end: three cypresses by the edge and one on its own, shrubs, a faint sun",
+            "the window's background, at the right edge (light theme)",
+            240,
+            13,
+            land_right_day as Build,
+            false,
+            true,
+        ),
+        part(
+            "land-night",
+            "the middle, shaded for the dark theme (denser on the lit side)",
+            "the window's background (dark theme)",
+            560,
+            11,
+            land_middle_night as Build,
+            true,
+            false,
+        ),
+        part(
+            "land-left-night",
+            "the left end, shaded for the dark theme",
+            "the window's background, at the left edge (dark theme)",
+            220,
+            12,
+            land_left_night as Build,
+            false,
+            false,
+        ),
+        part(
+            "land-right-night",
+            "the right end, shaded for the dark theme",
+            "the window's background, at the right edge (dark theme)",
+            240,
+            13,
+            land_right_night as Build,
+            false,
+            false,
+        ),
     ]
 }
+
+/// What builds a scene.
+type Build = fn(usize, usize, u64) -> Scene;
 
 /// The README written next to the files: what each is and how it's shown.
 pub fn readme(assets: &[Asset]) -> String {
@@ -443,7 +799,10 @@ pub fn readme(assets: &[Asset]) -> String {
          Together they're one landscape along the bottom of the window (#scene, app.css): the middle repeats\n\
          across any width, and the two ends sit at the window's edges. Each end's -shape.png is where its\n\
          trees and shrubs are; the UI takes the middle's colours out from there, so nothing shows through them.\n\
-         The layout (every tree's place and size) is fixed in art.rs; the seeds only change the grain.\n\n",
+         The -night files are the same pictures shaded for the dark theme (they share the day's shapes).\n\
+         The layout (every tree's place and size) is fixed in art.rs; the seeds only change the grain.\n\
+         It's a backdrop: low, sparse, in colours close to the page's (tokens.css: --land-green, --land-blue,\n\
+         --land-accent).\n\n",
     );
     for a in assets {
         let mut files: Vec<String> = a
@@ -525,9 +884,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for build in [
-            land_left as fn(usize, usize, u64) -> Scene,
-            land_right,
-            land_middle,
+            land_left_day as Build,
+            land_right_day,
+            land_middle_day,
+            land_left_night,
+            land_right_night,
+            land_middle_night,
         ] {
             let (a, b) = (build(200, LAND_HEIGHT, 1), build(200, LAND_HEIGHT, 2));
             assert!(
@@ -556,7 +918,7 @@ mod tests {
 
     #[test]
     fn the_middle_repeats_without_a_seam() {
-        let s = land_middle(560, LAND_HEIGHT, 11);
+        let s = land_middle(560, LAND_HEIGHT, 11, Light::Day);
         for ink in [Ink::Blue, Ink::Green] {
             let f = s.field(ink).unwrap();
             for y in 0..LAND_HEIGHT {
@@ -570,8 +932,8 @@ mod tests {
         // Dithered, the columns either side of the seam carry the same density.
         for (_, mask) in s.render_wrapped(dither_options(11)) {
             let (l, r) = (
-                mask.density_in(0, 100, 10, 140),
-                mask.density_in(550, 100, 560, 140),
+                mask.density_in(0, 70, 10, LAND_HEIGHT),
+                mask.density_in(550, 70, 560, LAND_HEIGHT),
             );
             assert!((l - r).abs() < 0.12, "{l} vs {r}");
         }
@@ -580,13 +942,13 @@ mod tests {
     #[test]
     fn the_ends_fade_into_the_middle() {
         // Away from the window's edge, an end has no fog of its own: the middle's takes over.
-        let left = land_left(220, LAND_HEIGHT, 12);
+        let left = land_left(220, LAND_HEIGHT, 12, Light::Day);
         let blue = left.field(Ink::Blue).unwrap();
         let inner: f32 = (0..LAND_HEIGHT)
             .map(|y| (216..220).map(|x| blue.get(x, y)).sum::<f32>())
             .sum();
         assert!(inner < 0.01, "{inner}");
-        let right = land_right(240, LAND_HEIGHT, 13);
+        let right = land_right(240, LAND_HEIGHT, 13, Light::Day);
         let blue = right.field(Ink::Blue).unwrap();
         let inner: f32 = (0..LAND_HEIGHT)
             .map(|y| (0..4).map(|x| blue.get(x, y)).sum::<f32>())
@@ -597,15 +959,82 @@ mod tests {
     #[test]
     fn the_ends_are_taller_than_the_middle() {
         let tallest = |s: &Scene| {
+            let m = s.silhouette();
             (0..LAND_HEIGHT)
-                .find(|&y| (0..s.width()).any(|x| s.silhouette().get(x, y)))
+                .find(|&y| (0..m.width()).any(|x| m.get(x, y)))
                 .unwrap()
         };
-        let mid = land_middle(560, LAND_HEIGHT, 11);
-        let mid_top = (0..LAND_HEIGHT)
-            .find(|&y| (0..560).any(|x| mid.field(Ink::Green).unwrap().get(x, y) > 0.5))
-            .unwrap();
-        assert!(tallest(&land_left(220, LAND_HEIGHT, 12)) + 40 < mid_top);
-        assert!(tallest(&land_right(240, LAND_HEIGHT, 13)) + 40 < mid_top);
+        let mid = tallest(&land_middle(560, LAND_HEIGHT, 11, Light::Day));
+        assert!(tallest(&land_left(220, LAND_HEIGHT, 12, Light::Day)) + 30 < mid);
+        assert!(tallest(&land_right(240, LAND_HEIGHT, 13, Light::Day)) + 30 < mid);
+    }
+
+    #[test]
+    fn it_is_a_backdrop() {
+        // Nowhere more than about half solid, and the ground a light strip.
+        for a in catalogue() {
+            let scene = match a.source {
+                Source::Scene { build, .. } => build(a.width, a.height, a.seed),
+                Source::Field(..) => continue,
+            };
+            for ink in Ink::ALL {
+                if let Some(f) = scene.field(ink) {
+                    let max = f.values().iter().copied().fold(0.0f32, f32::max);
+                    assert!(max <= 0.62, "{} {ink:?}: densest {max}", a.name);
+                }
+            }
+            for (_, _, m) in a.layers() {
+                assert!(
+                    m.density_in(0, 0, a.width, 8) < 0.02,
+                    "{}: the top fades into the page",
+                    a.name
+                );
+            }
+        }
+        let ground =
+            land_middle(560, LAND_HEIGHT, 11, Light::Day).render_wrapped(dither_options(11));
+        let (_, green) = ground.iter().find(|(ink, _)| *ink == Ink::Green).unwrap();
+        let d = green.density_in(0, LAND_HEIGHT - 6, 560, LAND_HEIGHT);
+        assert!((0.15..0.45).contains(&d), "the ground is light: {d}");
+    }
+
+    #[test]
+    fn night_is_lit_from_the_same_side() {
+        // By day the shadow side (right) is the denser, by night the lit side (left): light
+        // pixels on a dark page.
+        let tree = |light| {
+            let mut s = Scene::new(60, LAND_HEIGHT);
+            s.paint(
+                Ink::Green,
+                &plant(
+                    &col(30.0, 90.0, 1.0, 0.0, 1.0),
+                    30.0,
+                    100.0,
+                    true,
+                    1.0,
+                    light,
+                    1,
+                ),
+            );
+            let (_, m) = s.render(Options::default()).remove(0);
+            (m.density_in(20, 50, 27, 100), m.density_in(33, 50, 40, 100))
+        };
+        let (day_left, day_right) = tree(Light::Day);
+        let (night_left, night_right) = tree(Light::Night);
+        assert!(day_right > day_left + 0.2, "{day_left} {day_right}");
+        assert!(night_left > night_right + 0.2, "{night_left} {night_right}");
+    }
+
+    #[test]
+    fn day_and_night_share_their_shapes() {
+        for (day, night) in [
+            (land_left_day as Build, land_left_night as Build),
+            (land_right_day, land_right_night),
+            (land_middle_day, land_middle_night),
+        ] {
+            assert!(
+                day(220, LAND_HEIGHT, 5).silhouette() == night(220, LAND_HEIGHT, 5).silhouette()
+            );
+        }
     }
 }
