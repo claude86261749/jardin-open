@@ -1,13 +1,14 @@
-# jardin-open
+# Jardin
 
 A local chat UI for Google AI Studio and the Gemini app, and coding agents (agy, pi) in
 sandboxes of their own. Everything runs on your computer: a Rust server keeps your chats,
 settings, repositories and code sessions; the sites only ever see Temporary chats, driven by a
 Firefox extension; and **every input a coding agent receives comes from you**.
 
-This is the Rust port of AI Studio Local (as-plugin, branch `pi-sessions`). The extension, the
-web UI and the data folder's layout are the same; the server was rewritten, the holes a review
-found were closed (below), and the UI wears jardin's palette and dithering.
+Jardin began as AI Studio Local, a Python server; this is its Rust port (from as-plugin's
+`pi-sessions` branch), in the `jardin-open` repository. The extension, the web UI and the data
+folder's layout are the same; the server was rewritten, the holes a review found were closed
+(below), and the UI wears jardin.dev's palette and dithering.
 
 ```
 browser UI  http://127.0.0.1:8787   (signed in: the link the server prints)
@@ -34,8 +35,8 @@ temporarily, in a profile of its own (it opens the sign-in link when the server 
 nix run .#plugin
 ```
 
-Data lives in `~/.local/share/jardin/server` (`JARDIN_DATA` moves it; an AI Studio Local data
-folder works as it is: the database and folders have the same layout). `nix develop` gives a
+Data lives in `~/.local/share/jardin/server` (`JARDIN_DATA` moves it; the data folder of the
+Python version, AI Studio Local, works as it is: the database and folders have the same layout). `nix develop` gives a
 shell with Rust and everything the server runs.
 
 The extension installs for good once signed by Mozilla as "unlisted": `nix run .#sign` with
@@ -94,12 +95,12 @@ refused, and only the agy build its rules were checked against runs (by sha256).
 
 ## The rest
 
-The chat side works as AI Studio Local's did: chats on AI Studio or the Gemini app in Temporary
+The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
 chats, hot tabs and replay, retries with backoff, usage limits per account, function calling
 answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
 skills, files, the reader, Colab's compute units. Code mode has projects, repositories and pull
-requests (plain bare git repositories in the data folder), and agy and pi accounts. as-plugin's
-README describes all of it in detail; it applies here as written.
+requests (plain bare git repositories in the data folder), and agy and pi accounts. The Python
+version's README (as-plugin) describes all of it in detail; it applies here as written.
 
 ## The code
 

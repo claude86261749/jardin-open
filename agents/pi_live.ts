@@ -1,4 +1,4 @@
-// A pi extension for AI Studio Local's code sessions: what pi is doing right now, in a file the
+// A pi extension for Jardin's code sessions: what pi is doing right now, in a file the
 // server reads (crates/agents piconv, LIVE). pi writes a message to its session file only once it's complete,
 // so this is how the chat view shows a reply (and its reasoning) as it comes in, and a command's
 // output while it runs. It only writes this one file ($JARDIN_PI_LIVE), never anything else,

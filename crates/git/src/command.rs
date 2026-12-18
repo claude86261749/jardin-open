@@ -21,7 +21,7 @@ use crate::error::{GitError, Result};
 use crate::exec::{self, Output, RunError};
 
 /// Who the server's own commits are by (the first commit, imports, merge commits).
-const AUTHOR_NAME: &str = "jardin";
+const AUTHOR_NAME: &str = "Jardin";
 const AUTHOR_EMAIL: &str = "jardin@localhost";
 
 /// How long the server's own git may take for one command.

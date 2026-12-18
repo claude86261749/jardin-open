@@ -37,7 +37,7 @@ use super::upstream::Upstream;
 use crate::policy::{Body, Decision, GuardState, Kind, Summary, Verdict, normalize_host};
 
 /// Who answers when the guard answers (the texts are the old guard's).
-const GUARD: &str = "AI Studio Local's guard";
+const GUARD: &str = "Jardin's guard";
 
 /// What every connection of a guard shares.
 pub(crate) struct Shared {

@@ -536,7 +536,7 @@ async fn the_answers_texts_are_the_old_guards() {
             .await;
         assert_eq!(
             a.text(),
-            "held by AI Studio Local's guard: waiting for agy's own telemetry check"
+            "held by Jardin's guard: waiting for agy's own telemetry check"
         );
         assert_eq!(a.headers["content-type"], "text/plain");
         let a = c
@@ -544,7 +544,7 @@ async fn the_answers_texts_are_the_old_guards() {
             .await;
         assert_eq!(
             a.text(),
-            "refused by AI Studio Local's guard: recordClientEvent: reporting"
+            "refused by Jardin's guard: recordClientEvent: reporting"
         );
         s.guard.stop().await;
     })

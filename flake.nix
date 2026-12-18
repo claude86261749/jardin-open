@@ -1,5 +1,5 @@
 {
-  description = "jardin-open: a local chat UI for Google AI Studio and the Gemini app, and coding agents (agy, pi) in sandboxes, driven only by you";
+  description = "Jardin: a local chat UI for Google AI Studio and the Gemini app, and coding agents (agy, pi) in sandboxes, driven only by you";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   # agy (Antigravity CLI) for code sessions, pinned: the guard's rules were checked against this

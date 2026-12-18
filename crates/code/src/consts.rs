@@ -39,7 +39,7 @@ PNG, JPEG, GIF, WebP, SVG, AVIF and BMP are shown, only from this folder: an ima
 web (https://...) isn't, so download it here first.
 {notes}"#;
 
-pub const PROJECT_TOP: &str = r#"You are working in an AI Studio Local code session of the project **{name}**{about}.
+pub const PROJECT_TOP: &str = r#"You are working in a Jardin code session of the project **{name}**{about}.
 This folder is the project folder, `{path}`. The repositories are folders in it:
 
 {repos}
@@ -60,7 +60,7 @@ sessions of this project may be using it at the same time. It is not version con
 committed there. Big files (data, downloads) belong here, outside the repositories, not in git.
 "#;
 
-pub const LEGACY_TOP: &str = r#"You are working in an AI Studio Local code session. The repositories are folders here:
+pub const LEGACY_TOP: &str = r#"You are working in a Jardin code session. The repositories are folders here:
 
 {repos}
 "#;
