@@ -4,9 +4,10 @@
 //! scrollback for clients that come later, fed to a screen model for its state, and sent to
 //! every client). One thread writes to it, and nothing else does.
 //!
-//! **Input is only [`HumanInput`].** [`Term::submit`] is the only way to queue bytes for the
-//! writer, and it takes a `HumanInput`, which only the server's UI WebSocket handler can make
-//! (see jardin-provenance). Every write is complete (the old server wrote without waiting and
+//! **Input is only [`HumanInput`], or an alarm's firing.** [`Term::write`] takes a `HumanInput`,
+//! which only the server's UI WebSocket handler can make, and [`Term::write_alarm`] an
+//! [`AlarmInput`], which only an alarm a person set can make (see jardin-provenance): nothing
+//! else reaches the writer. Every write is complete (the old server wrote without waiting and
 //! dropped what didn't fit: a long message reached the agent cut off), and is recorded in the
 //! session's input ledger with the bytes actually written.
 
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jardin_agents::AnyConversation;
-use jardin_provenance::{HumanInput, InputClass, Ledger};
+use jardin_provenance::{AlarmGrant, AlarmInput, HumanInput, InputClass, Ledger};
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
@@ -330,6 +331,53 @@ impl Term {
             .unwrap_or_else(|e| e.into_inner())
             .record(&input, &written)?;
         tracing::debug!(session = %self.sid, seq = entry.seq, class = ?entry.class, len = entry.len, "input written");
+        Ok(())
+    }
+
+    /// Records a person setting an alarm in this session's ledger (nothing is written to the
+    /// terminal) and gives the alarm's grant.
+    pub(crate) fn set_alarm(
+        &self,
+        input: HumanInput,
+        every: f64,
+        recurring: bool,
+    ) -> anyhow::Result<AlarmGrant> {
+        if input.session() != self.sid {
+            anyhow::bail!("that input is for another session");
+        }
+        let (entry, grant) = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_alarm(input, every, recurring)?;
+        tracing::debug!(session = %self.sid, seq = entry.seq, "alarm set");
+        Ok(grant)
+    }
+
+    /// Writes an alarm's firing into the agent's terminal, whole, and records it.
+    pub(crate) async fn write_alarm(&self, input: AlarmInput, how: Written) -> anyhow::Result<()> {
+        if input.session() != self.sid {
+            anyhow::bail!("that alarm is for another session");
+        }
+        if !self.running() {
+            anyhow::bail!("The session isn't running");
+        }
+        let Written::Message(bytes) = how else {
+            anyhow::bail!("an alarm is written as a message");
+        };
+        let (tx, rx) = oneshot::channel();
+        self.writer
+            .send((Job::Message(bytes), tx))
+            .map_err(|_| anyhow::anyhow!("The session isn't running"))?;
+        let written = rx
+            .await
+            .map_err(|_| anyhow::anyhow!("The session isn't running"))??;
+        let entry = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_alarm(&input, &written)?;
+        tracing::debug!(session = %self.sid, seq = entry.seq, of = input.of(), len = entry.len, "alarm written");
         Ok(())
     }
 

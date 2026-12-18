@@ -1,5 +1,5 @@
 //! The code sessions' tables: `code_sessions` and `code_projects`, as the Python server made
-//! them, plus what the human-input check needs.
+//! them, plus what the human-input check needs, and the sessions' alarms (`code_alarms`).
 
 use jardin_store::{Db, Step, ensure_column};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,16 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
                     "integer not null default 0",
                 )
             }),
+            // 3: alarms (alarms.rs): when each fires; what it types is in the session's ledger.
+            Step::Sql(
+                "create table if not exists code_alarms(
+                   id text primary key, session text not null, text text not null,
+                   every real not null, recurring integer not null, created real not null,
+                   next_at real, set_seq integer not null, line_hash text not null,
+                   state text not null default 'on', fired integer not null default 0,
+                   last_at real, note text);
+                 create index if not exists code_alarms_session on code_alarms(session, state);",
+            ),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on

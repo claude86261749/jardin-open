@@ -131,6 +131,7 @@ fn world(trust: bool) -> World {
         agy_launcher: launcher.to_string_lossy().into_owned(),
         pi_launcher: "jardin-pi-sandbox-not-here".into(),
         testing_trust_agy_sha256: trust.then_some(sha),
+        alarm_min_every: 1.0,
     };
     let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
     let config = Arc::new(StaticConfig(

@@ -224,9 +224,17 @@ const CodeChat = (() => {
     return (content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
   }
 
+  // An alarm's firing (alarms.rs) is the agent's user message too: marked as the alarm it is.
+  const ALARM = /^\[Automatic alarm from Jardin[^\]]*\]\s*/;
   function userNode(e) {
     const text = textOf(e.content);
     const imgs = (e.content || []).filter((b) => b.type === "image");
+    const alarm = text.match(ALARM);
+    if (alarm) {
+      return h("div", { class: "turn user cc-alarm", "data-id": e.id, "data-key": e.id },
+        h("div", { class: "bubble" }, h("div", { class: "alarm-tag", title: alarm[0].trim() }, icon("alarm"), "Alarm you set"), text.slice(alarm[0].length), showAll(e)),
+        h("div", { class: "actions" }, copyAction(text, "Copy"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null));
+    }
     return h("div", { class: "turn user", "data-id": e.id, "data-key": e.id }, h("div", { class: "bubble" }, text,
       imgs.length ? h("div", { class: "help" }, imgs.map((b) => `🖼 ${b.mime}, ${fmtBytes(b.bytes)}`).join(" · ")) : null, showAll(e)),
     h("div", { class: "actions" }, copyAction(text, "Copy"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null));

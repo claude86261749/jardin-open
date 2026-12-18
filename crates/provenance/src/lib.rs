@@ -2,8 +2,10 @@
 //!
 //! The promise: **everything a coding agent (agy, pi) receives through its terminal is the
 //! direct result of something a person did in this app's UI**: a key they pressed, text they
-//! pasted, a message they sent, an option they clicked. Nothing in the server types into an
-//! agent on its own: no timer, no retry, no other agent, no tool. This crate makes that a
+//! pasted, a message they sent, an option they clicked, or an **alarm they set**: a message of
+//! theirs the server pastes at the times they chose, always behind a preamble saying it's an
+//! automatic alarm and when they set it. Nothing else in the server types into an agent: no
+//! retry, no other agent, no tool, and no timer but those alarms. This crate makes that a
 //! property of the types and checks it afterwards:
 //!
 //! 1. **[`HumanInput`] is the only thing an agent's terminal accepts.** It can't be built outside
@@ -20,6 +22,14 @@
 //!    (agy's log, pi's session file). [`reconcile`] lists every input an agent received with no
 //!    person's input before it: something else typed into the agent, which the UI shows as a
 //!    warning.
+//! 4. **An alarm is a person's input, then its firings.** Setting one is a [`HumanInput`]
+//!    ([`InputClass::AlarmSet`]) like any other, recorded with its exact text and schedule; it
+//!    gives an [`AlarmGrant`]. A firing ([`AlarmInput`]) can only come from a grant, and a grant
+//!    only from that recorded line ([`Ledger::set_alarm`], or [`Ledger::alarm_grant`] reading it
+//!    back: the line's hash as it was written, and the chain intact past it): the server keeps
+//!    when to fire, never what. Each
+//!    firing is recorded too ([`InputClass::Alarm`], pointing at the line it came from), and
+//!    the reconciler matches it like a message.
 //!
 //! What this can't promise: that the person at the browser isn't a script of their own.
 
@@ -28,7 +38,7 @@ mod reconcile;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use ledger::{Ledger, LedgerEntry, read as ledger_read};
+pub use ledger::{AlarmSpec, Ledger, LedgerEntry, read as ledger_read};
 pub use reconcile::{Received, reconcile};
 
 /// What kind of input a person made.
@@ -47,6 +57,13 @@ pub enum InputClass {
     /// type, the cursor position, focus): xterm.js does this in the person's browser, as
     /// every terminal does. Recorded apart so it's never mistaken for typing.
     Reply,
+    /// An alarm set from the session's panel: its message and when it fires. Nothing is
+    /// written to the terminal then; it makes an [`AlarmGrant`].
+    #[serde(rename = "alarm_set")]
+    AlarmSet,
+    /// An alarm firing: the preamble and the alarm's message, pasted into the agent's prompt,
+    /// then Enter. Only an [`AlarmInput`] is of this kind.
+    Alarm,
 }
 
 /// One input a person made in the UI, for one session. The only thing an agent's terminal
@@ -77,6 +94,100 @@ impl HumanInput {
     }
     pub fn client(&self) -> &str {
         &self.client
+    }
+    pub fn at(&self) -> f64 {
+        self.at
+    }
+}
+
+/// A standing permission a person gave: paste this text into this session, behind the alarm
+/// preamble, at these times. Made only from the ledger line that recorded them setting it (see
+/// [`Ledger::set_alarm`] and [`Ledger::alarm_grant`]), so its text is theirs, as they wrote it.
+#[derive(Debug)]
+pub struct AlarmGrant {
+    session: String,
+    seq: u64,
+    spec: AlarmSpec,
+    set_at: f64,
+    line: String,
+}
+
+impl AlarmGrant {
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+    /// The ledger line that recorded the alarm being set.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+    pub fn spec(&self) -> &AlarmSpec {
+        &self.spec
+    }
+    pub fn set_at(&self) -> f64 {
+        self.set_at
+    }
+    /// SHA-256 of its line in the ledger, hex: kept apart (the session's database), so that a
+    /// change to the line shows even when nothing follows it in the chain.
+    pub fn line_hash(&self) -> &str {
+        &self.line
+    }
+
+    /// One firing, now.
+    pub fn fire(&self) -> AlarmInput {
+        AlarmInput {
+            session: self.session.clone(),
+            of: self.seq,
+            text: format!("{} {}", self.preamble(), self.spec.text),
+            at: jardin_core::time::now(),
+        }
+    }
+
+    /// What every firing starts with: it's automatic, who set it, when, and how often.
+    pub fn preamble(&self) -> String {
+        let when = chrono::DateTime::from_timestamp(self.set_at as i64, 0)
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_default();
+        let how = if self.spec.recurring {
+            format!("repeats every {}", minutes(self.spec.every))
+        } else {
+            format!("once, {} after it was set", minutes(self.spec.every))
+        };
+        format!(
+            "[Automatic alarm from Jardin, set by the user on {when}; {how}; not typed just now]"
+        )
+    }
+}
+
+fn minutes(secs: f64) -> String {
+    let m = secs / 60.0;
+    if (m - m.round()).abs() < 1e-9 {
+        let m = m.round() as i64;
+        format!("{m} minute{}", if m == 1 { "" } else { "s" })
+    } else {
+        format!("{} seconds", secs.round() as i64)
+    }
+}
+
+/// One firing of an alarm: the preamble and the alarm's message. Like [`HumanInput`], not
+/// `Clone`, not `Deserialize`, and without a public constructor: only [`AlarmGrant::fire`].
+#[derive(Debug)]
+pub struct AlarmInput {
+    session: String,
+    of: u64,
+    text: String,
+    at: f64,
+}
+
+impl AlarmInput {
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+    /// The ledger line of the alarm being set.
+    pub fn of(&self) -> u64 {
+        self.of
+    }
+    pub fn text(&self) -> &str {
+        &self.text
     }
     pub fn at(&self) -> f64 {
         self.at

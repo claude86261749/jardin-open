@@ -162,6 +162,7 @@ fn world() -> World {
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
         pi_launcher: launcher.to_string_lossy().into_owned(),
         testing_trust_agy_sha256: None,
+        alarm_min_every: 1.0,
     };
     let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
     let config = Arc::new(StaticConfig(
@@ -507,4 +508,210 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     symlink(w.root.join("other.json"), pi_dir.join("auth.json")).unwrap();
     let acct = code.accounts.account(&aid, false).unwrap();
     assert!(!acct.to_string().contains("leaked-provider"));
+}
+
+/// A pi session, started and idle, with its folder.
+async fn running_pi(w: &World) -> (String, PathBuf) {
+    let code = &w.code;
+    let acct = code
+        .import_account(
+            &pi_folder(&w.root).to_string_lossy(),
+            None,
+            "Mine",
+            Some("pi"),
+        )
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    let s = code
+        .create("", &[], false, Some("proj"), Some(&aid), "pi")
+        .unwrap();
+    let sid = s["id"].as_str().unwrap().to_string();
+    code.start(&sid, 120, 36).await.unwrap();
+    until(15, "pi idle", || {
+        (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // bracketed paste on
+    let folder = w.root.join("data/code/sessions").join(&sid);
+    (sid, folder)
+}
+
+fn alarm_texts(folder: &Path) -> Vec<String> {
+    inputs_seen(folder)
+        .into_iter()
+        .filter_map(|i| i["text"].as_str().map(str::to_string))
+        .filter(|t| t.starts_with("[Automatic alarm from Jardin"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn alarms_type_what_you_set_at_your_times() {
+    let w = world();
+    let code = &w.code;
+    let (sid, folder) = running_pi(&w).await;
+    let set = |text: &str| {
+        minter().mint(
+            &sid,
+            InputClass::AlarmSet,
+            text.as_bytes().to_vec(),
+            "ui-test",
+        )
+    };
+
+    // Refused: no message, too soon or too far, another kind of input, another session.
+    assert!(code.set_alarm(set("  "), 2.0, true).is_err());
+    assert!(code.set_alarm(set("x"), 0.5, true).is_err());
+    assert!(code.set_alarm(set("x"), 8.0 * 86400.0, true).is_err());
+    assert!(
+        code.set_alarm(
+            minter().mint(&sid, InputClass::Message, b"x".to_vec(), "ui-test"),
+            2.0,
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        code.set_alarm(
+            minter().mint("ffffffff", InputClass::AlarmSet, b"x".to_vec(), "ui-test"),
+            2.0,
+            true
+        )
+        .is_err()
+    );
+
+    // A recurring alarm: pi gets the preamble and the message, again and again; each firing is
+    // in the ledger, pointing at the line that set it, and none is taken for input nobody sent.
+    let a = code.set_alarm(set("check the build"), 2.0, true).unwrap();
+    let aid = a["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (a["state"].as_str(), a["recurring"].as_bool()),
+        (Some("on"), Some(true))
+    );
+    let got = until(15, "two firings", || {
+        let t = alarm_texts(&folder);
+        (t.len() >= 2).then_some(t)
+    })
+    .await;
+    assert!(
+        got[0].ends_with("; repeats every 2 seconds; not typed just now] check the build"),
+        "{}",
+        got[0]
+    );
+    let ledger = code.inputs(&sid, 50).unwrap();
+    let entries = ledger["entries"].as_array().unwrap().clone();
+    let set_line = entries.iter().find(|e| e["class"] == "alarm_set").unwrap();
+    let seq = set_line["seq"].as_u64().unwrap();
+    assert_eq!(set_line["len"], 0, "setting it typed nothing");
+    assert_eq!(set_line["alarm"]["text"], "check the build");
+    assert!(
+        entries
+            .iter()
+            .filter(|e| e["class"] == "alarm")
+            .all(|e| e["alarm_of"] == seq),
+        "{ledger}"
+    );
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(
+        code.summary(&sid).unwrap()["unmatched_inputs"],
+        0,
+        "alarms are yours: {}",
+        code.inputs(&sid, 50).unwrap()
+    );
+    assert_eq!(code.inputs(&sid, 50).unwrap()["intact"], true);
+
+    // Turned off: no more (a firing being typed as you turn it off may still land).
+    code.alarm_off(&sid, &aid).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let n = alarm_texts(&folder).len();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(alarm_texts(&folder).len(), n, "off means off");
+    assert!(code.alarm_off(&sid, "nosuchid").is_err());
+
+    // Once: it fires one time, then it's done.
+    let once = code.set_alarm(set("once only"), 1.0, false).unwrap();
+    until(10, "the one-time alarm", || {
+        alarm_texts(&folder)
+            .iter()
+            .any(|t| t.ends_with("] once only"))
+            .then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        alarm_texts(&folder)
+            .iter()
+            .filter(|t| t.ends_with("] once only"))
+            .count(),
+        1
+    );
+    let alarms = code.summary(&sid).unwrap()["alarms"].clone();
+    let o = alarms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == once["id"])
+        .unwrap();
+    assert_eq!(
+        (o["state"].as_str(), o["fired"].as_i64()),
+        (Some("done"), Some(1))
+    );
+
+    // Its line in the ledger changed: the alarm is turned off, and types nothing.
+    let tampered = code.set_alarm(set("original words"), 3.0, true).unwrap();
+    let path = folder.join("inputs.jsonl");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("original words", "other words");
+    std::fs::write(&path, text).unwrap();
+    until(10, "the tampered alarm refused", || {
+        let a = code.summary(&sid).unwrap()["alarms"].clone();
+        a.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == tampered["id"] && x["state"] == "refused")
+            .cloned()
+    })
+    .await;
+    assert!(
+        !alarm_texts(&folder)
+            .iter()
+            .any(|t| t.contains("other words") || t.contains("original words")),
+        "nothing typed from a changed line"
+    );
+
+    // Only while it runs: stopped through its time, the time is skipped, and it goes on after.
+    std::fs::write(&path, "").unwrap(); // a fresh ledger, for the rest
+    code.stop(&sid, "Stopped by you").await;
+    code.start(&sid, 120, 36).await.unwrap();
+    until(15, "pi idle again", || {
+        (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let later = code.set_alarm(set("while stopped"), 2.0, true).unwrap();
+    code.stop(&sid, "Stopped by you").await;
+    assert!(
+        code.set_alarm(set("x"), 2.0, true).is_err(),
+        "set only while it runs"
+    );
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    code.start(&sid, 120, 36).await.unwrap();
+    let skipped = until(10, "the skipped time noted", || {
+        let a = code.summary(&sid).unwrap()["alarms"].clone();
+        a.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| {
+                x["id"] == later["id"]
+                    && x["note"]
+                        .as_str()
+                        .is_some_and(|n| n.contains("wasn't running"))
+            })
+            .cloned()
+    })
+    .await;
+    assert_eq!(skipped["state"], "on", "a recurring alarm goes on");
+    assert_eq!(skipped["fired"], 0);
+    code.stop(&sid, "Stopped by you").await;
 }
