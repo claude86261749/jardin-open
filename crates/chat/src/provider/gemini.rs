@@ -54,6 +54,7 @@ impl Provider for Gemini {
             widgets: true,
             generated_images: true,
             usage_page: true,
+            switches_model: true,
             ..Default::default()
         }
     }

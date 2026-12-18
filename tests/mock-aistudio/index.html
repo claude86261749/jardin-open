@@ -214,6 +214,25 @@ function snack(text) {
 // Like the real page (probe, Nov 2026): the reasoning is a model turn of its own, before
 // the answer turn, holding a collapsed "Thoughts" panel whose text only exists once it is
 // opened; and the page puts "thought" in an ancestor's class (all of which broke reading).
+// A model turn's action strip, like the real page (probe, Dec 2026): a counting timer button
+// while the turn runs; Rerun, feedback and the time as plain text once the run ends; Edit last,
+// once the text is drawn (#nofinish: never).
+const LIVE_TIMER = '<button class="xap-inline-dialog-click turn-action-strip-meta"><span>1:23 PM</span><span class="turn-action-strip-dot">·</span><span>0.4s</span></button>';
+function runEnded(t) {
+  const strip = $(".turn-action-strip", t);
+  if (!strip || !$("button.turn-action-strip-meta", strip)) return;
+  strip.innerHTML = `<button name="rerun-button" class="rerun-button" aria-label="Rerun this turn"><svg></svg></button>
+    <button class="copy-turn-button" aria-label="Copy"><span class="material-symbols-outlined">content_copy</span></button>
+    <span role="separator" class="turn-action-strip-divider"></span><span class="turn-action-strip-feedback">
+    <button class="response-feedback-button" aria-label="Good response"><span class="material-symbols-outlined">thumb_up</span></button>
+    <button class="response-feedback-button" aria-label="Bad response"><span class="material-symbols-outlined">thumb_down</span></button></span>
+    <span class="turn-action-strip-meta"><span>1:23 PM</span><span aria-hidden="true" class="turn-action-strip-dot">·</span><span>1.2s</span></span>`;
+}
+function drawn(t) {
+  const strip = $(".turn-action-strip", t);
+  if (strip && !$(".toggle-edit-button", strip)) strip.insertAdjacentHTML("afterbegin", '<button class="toggle-edit-button" aria-label="Edit"><span class="material-symbols-outlined">edit</span></button>');
+}
+
 function turn(role, html, thoughtTurn = false) {
   const t = document.createElement("ms-chat-turn");
   t.id = "turn-" + Math.random().toString(16).slice(2);
@@ -225,8 +244,10 @@ function turn(role, html, thoughtTurn = false) {
   t.innerHTML = `<div class="chat-turn-container ${role}"><div class="virtual-scroll-container ${role}-prompt-container" data-turn-role="${role === "model" ? "Model" : "User"}"><div class="turn-content">
     <div role="heading" aria-level="3" class="author-label">${role === "model" ? "Model" : "User"}<span class="timestamp">1:23 PM</span></div>
     ${body}</div></div>
-    <div class="turn-footer"><button>thumb_up</button><button>thumb_down</button></div></div>`;
+    ${role === "model" ? `<div role="toolbar" class="turn-action-strip pinned" aria-label="Response actions">${LIVE_TIMER}</div>`
+      : `<div class="turn-footer"></div>`}</div>`;
   if (!thoughtTurn) $("ms-cmark-node", t).innerHTML = html;
+  if (thoughtTurn || role !== "model") { runEnded(t); drawn(t); }
   const header = $(".thought-header", t);
   if (header) header.onclick = () => {
     header.setAttribute("aria-expanded", "true");
@@ -357,6 +378,7 @@ function callTurn(text, files, tag) {
       };
     }
     st.running = false; refreshRun();
+    runEnded(t); drawn(t);
   }, 300);
 }
 
@@ -403,6 +425,7 @@ function generate(text, files, failing) {
     const draw = () => { $("ms-cmark-node", model).innerHTML = isJson ? codeBlock(words.slice(0, shown).join("")) : toHtml(words.slice(0, shown).join("")); };
     const fail = () => {
       finish();
+      runEnded(model);
       const err = document.createElement("div"); err.className = "model-error"; err.textContent = "An internal error has occurred.";
       model.querySelector(".turn-content").append(err);
     };
@@ -421,16 +444,16 @@ function generate(text, files, failing) {
       draw();
       if (failing === "drop" && shown > words.length / 2) { fail(); return; }
       if (!ended && !hang && shown >= words.length - 5 * step) {
-        ended = true; st.running = false; refreshRun();
+        ended = true; st.running = false; refreshRun(); runEnded(model);
         // #pausedraw: the drawing stalls after the Run button says it's over (seen after a sleep).
         const pause = text.match(/#pausedraw(\d*)/);
         if (pause) await new Promise((r) => setTimeout(r, 1000 * Number(pause[1] || 3)));
       }
       await new Promise((r) => setTimeout(r, 100));
     }
-    if (!hang && !ended && st.runId === runId) { st.running = false; refreshRun(); }
-    // Like the real page: a finished turn shows its run time under it. #nopill: it doesn't.
-    if (!hang && !/#nopill/.test(text)) $(".turn-footer", model).insertAdjacentHTML("beforeend", '<span class="model-run-time-pill">1.2s</span>');
+    if (!hang && !ended && st.runId === runId) { st.running = false; refreshRun(); runEnded(model); }
+    // Like the real page: Edit shows once the text is drawn. #nofinish: it never does.
+    if (!hang && !/#nofinish/.test(text)) drawn(model);
   }, 150);
 }
 refreshRun();

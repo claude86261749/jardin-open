@@ -347,7 +347,10 @@ impl Runner {
         } else {
             let d = backoff(tries, &e.kind, cfg, self.random.uniform(0.8, 1.2));
             if failures as i64 >= cfg.reload_after_failures
-                && !matches!(e.kind, Kind::Config | Kind::Unreadable | Kind::Functions)
+                && !matches!(
+                    e.kind,
+                    Kind::Config | Kind::Unreadable | Kind::Functions | Kind::ModelSwitched
+                )
             {
                 // Reload the tab it failed in before its next run; other tabs are fine.
                 if let Some(s) = &slot {
@@ -474,7 +477,8 @@ impl Runner {
 
         self.ensure_temporary(&s, cfg).await?;
         self.set_state("running", "Applying run settings");
-        let mut warnings = self.apply_settings(&s, &chat.settings, !cont, cfg).await?;
+        let applied = self.apply_settings(&s, &chat.settings, !cont, cfg).await?;
+        let mut warnings = applied.warnings;
 
         if cont {
             if let Some(last) = &plan.last_model {
@@ -533,7 +537,7 @@ impl Runner {
         let start_v = self
             .cmd(
                 "startRun",
-                json!({"text": text, "files": files}),
+                json!({"text": text, "files": files, "expect": applied.mode}),
                 timeout,
                 Some(tid),
             )
@@ -556,7 +560,7 @@ impl Runner {
                 err,
             ));
         }
-        let start = Start::from(&start_v);
+        let start = Start::from(&start_v).with_mode(applied.mode.clone());
         let mut answer = self.wait_answer(&s, &msg.id, &start, cfg).await?;
         if p.features().token_count {
             if let Some(after) = self.read_tokens(&s).await {

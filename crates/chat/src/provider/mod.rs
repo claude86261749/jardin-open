@@ -37,6 +37,10 @@ pub struct Features {
     pub generated_images: bool,
     /// The site has a usage page with the plan's limits and their resets.
     pub usage_page: bool,
+    /// The site may switch the model by itself. Its mode is then applied before every turn,
+    /// checked just before the message is sent and on every poll of the answer, and a switch
+    /// fails the answer (`Kind::ModelSwitched`).
+    pub switches_model: bool,
 }
 
 /// A chat's settings as the extension's `apply` takes them, with warnings for the answer.

@@ -48,7 +48,14 @@ const S = {
   turnErrors: "[class*=error], [class*=Error], ms-callout, [role=alert], .warning, .model-error",
   runTime: ".model-run-time-pill",
   loading: "ms-chat-loading-indicator",
-  chrome: "button, mat-icon, .mat-icon, .material-symbols-outlined, .material-icons, svg, style, script, .model-run-time-pill, .turn-footer, .actions, ms-chat-turn-options, .turn-options, .author-label, .timestamp, ms-chat-loading-indicator, .thinking-shimmer",
+  // "Thinking" before anything else shows, in place of ms-chat-loading-indicator (Dec 2026).
+  working: ".initial-working-label",
+  // The strip under a model turn (Dec 2026): a counting timer button while the turn runs; Rerun,
+  // feedback and the time as plain text once the run ends; Edit last, when the text is drawn.
+  actionStrip: ".turn-action-strip",
+  liveTimer: "button.turn-action-strip-meta",
+  drawn: ".toggle-edit-button",
+  chrome: "button, mat-icon, .mat-icon, .material-symbols-outlined, .material-icons, svg, style, script, .model-run-time-pill, .turn-footer, .actions, ms-chat-turn-options, .turn-options, .author-label, .timestamp, ms-chat-loading-indicator, .thinking-shimmer, .turn-action-strip, .initial-working-label",
   tempIndicator: "ms-incognito-mode-indicator, .incognito-container",
   tempToggle: "[data-test-incognito-toggle]",
   tempCheck: "[data-test-incognito-checkmark]",
@@ -62,21 +69,24 @@ const S = {
   thoughtToggles: '.steps-header[aria-expanded="false"], .tool-summary-row[aria-expanded="false"]',
 };
 
-// The run time under a turn (probe, Dec 2026). On the live page it is there, counting, while
-// the turn still runs; data-disabled="true" stays on it afterwards too, so a turn is finished
-// once the loading indicator is gone and the pill shows a time.
+// While a turn waits or works AI Studio shows a "Thinking" shimmer: <ms-chat-loading-indicator>,
+// or (Dec 2026) .initial-working-label. Without any thoughts or text yet, the request is queued
+// at Google, not running (AI Studio shows the same word for both).
+const turnWaiting = (turn) => !!$(S.loading, turn) || !!$(S.working, turn);
 
-// While a turn waits or works AI Studio shows <ms-chat-loading-indicator> with a "Thinking"
-// shimmer. Without any thoughts or text yet, the request is queued at Google, not running
-// (AI Studio shows the same word for both).
-
+// A turn AI Studio is done with, its text drawn (probe, Dec 2026): its action strip has no
+// counting timer and has Edit, which comes last, about when the text stops changing (Rerun and
+// the feedback buttons come a second or two before). The run-time pill now counts while the
+// turn runs, so only a page without the strip goes by it.
 function turnFinished(turn) {
-  if (!turn || $(S.loading, turn)) return false;
+  if (!turn || turnWaiting(turn)) return false;
+  const strip = $(S.actionStrip, turn);
+  if (strip) return !$(S.liveTimer, strip) && !!$(S.drawn, strip);
   return !!norm($(S.runTime, turn)?.innerText);
 }
 
 function turnQueued(turn) {
-  return !!turn && !!$(S.loading, turn) && !thoughtRoots(turn).length && !callsIn(turn).length &&
+  return !!turn && turnWaiting(turn) && !thoughtRoots(turn).length && !callsIn(turn).length &&
     !answerOf(turn).text;
 }
 
@@ -1431,10 +1441,10 @@ const actions = {
       errors: visibleErrors(), hidden: document.hidden, unrendered: list.filter(unrendered).length,
       // The server reads the answer from these (server/pages.py); the fields above are a fallback.
       turns: reads.map((r) => r.html),
-      // AI Studio shows a turn's run time ("1m12.3s") under it once the turn is complete;
-      // the text may still be drawing after the Run button says the run has ended.
+      // Whether the last turn is complete, its text drawn: the text may still be drawing after
+      // the Run button says the run has ended. runTimes: the page marks finished turns at all.
       finished: list.length > 0 && turnFinished(list[list.length - 1]),
-      runTimes: !!$(S.runTime),
+      runTimes: !!$(S.runTime) || !!$(S.actionStrip),
       // Waiting in Google's queue: nothing produced yet, only the "Thinking" shimmer.
       queued: running() && list.length > 0 && turnQueued(list[list.length - 1]),
     };

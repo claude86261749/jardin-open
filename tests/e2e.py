@@ -214,12 +214,12 @@ def t_basic():
     # In a chat (and tab) of its own, before A goes on, so the tab pool test below is unchanged.
     p = new_chat()
     # AI Studio's drawing stalls after the run "ends": the answer is taken only once the turn
-    # shows its run time, not cut off at the stall.
+    # shows it is finished (its Edit button), not cut off at the stall.
     m = send(p, "stall #pausedraw")
     assert m["status"] == "done" and m["text"].rstrip().endswith("```"), m["text"][-120:]
-    # The run time never shows and the stall outlasts the wait for it: the answer is taken cut
-    # off, then completed from the page once AI Studio has drawn the rest.
-    m = send(p, "long stall #pausedraw36 #nopill", timeout=120)
+    # The turn never shows it is finished and the stall outlasts the wait for it: the answer is
+    # taken cut off, then completed from the page once AI Studio has drawn the rest.
+    m = send(p, "long stall #pausedraw36 #nofinish", timeout=120)
     assert not m["text"].rstrip().endswith("```"), "the stall should have cut this answer off"
     full = wait(lambda: (lambda x: x if x["text"].rstrip().endswith("```") else None)(message(p, m["id"])), 60,
                 "the answer to be completed from the page")

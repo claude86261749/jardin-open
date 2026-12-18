@@ -1,0 +1,62 @@
+<!doctype html><html><head>
+<!-- The Gemini app's mode picker as the probe found it in Dec 2026 (probe/gemini-mode-probe.js):
+     the button, gem-mode-menu with its gem-menu-items, and the upload menu whose items stay in
+     the page, in a box of no width, while it is closed. CFG changes how it behaves;
+     selfSwitch(name) switches the mode the way the app does by itself. -->
+<style>
+.upl { display:block; width:0; overflow:hidden; white-space:nowrap }
+.upl button { display:inline-block; width:16px; height:36px }
+gem-menu-item { display:block; height:55px }
+</style></head><body>
+<chat-window><infinite-scroller data-test-id="chat-history-container"></infinite-scroller>
+<input-area-v2><fieldset>
+ <simplified-input-menu><div class="simplified-input-menu-container">
+  <gem-icon-button><button aria-label="Upload &amp; tools" aria-haspopup="menu" aria-expanded="false">+</button></gem-icon-button>
+  <uploader><mat-action-list role="menu" aria-label="Upload file options" class="upl">
+   <button role="menuitem" aria-haspopup="dialog" data-test-id="local-images-files-uploader-button" aria-label="Upload files">u</button>
+   <button role="menuitem" aria-haspopup="dialog" data-test-id="uploader-drive-button" aria-label="Add from Drive">d</button>
+  </mat-action-list></uploader></div></simplified-input-menu>
+ <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea>
+ <bard-mode-switcher><div role="group">
+  <button data-test-id="bard-mode-menu-button" aria-haspopup="true" aria-expanded="false" aria-label="Open mode picker, currently Auto"><div data-test-id="logo-pill-label-container"><span class="picker-primary-text">Auto</span></div></button>
+  <div class="slot"></div></div></bard-mode-switcher>
+ <button aria-label="Send message" class="send-button" aria-disabled="true">send</button>
+</fieldset></input-area-v2></chat-window>
+<script>
+window.CFG = { closeOnPick: true, escWorks: true, labelDelay: 40, openDelay: 30 };
+const MODES = [["8c46", "Auto", "Adapts to your needs"], ["56fd", "Everyday help", "Helium"], ["e6fa", "Deeper analysis", "Neon"], ["upsell_MODE_CATEGORY_ULTRA", "Code & complex work", "Carbon"]];
+let mode = "Auto"; window.sends = 0; window.clicks = [];
+const btn = document.querySelector("[data-test-id=bard-mode-menu-button]");
+const slot = document.querySelector(".slot");
+const setLabel = (m) => { mode = m; btn.setAttribute("aria-label", "Open mode picker, currently " + m); btn.querySelector(".picker-primary-text").textContent = m; };
+window.selfSwitch = setLabel;
+function close() { slot.replaceChildren(); btn.setAttribute("aria-expanded", "false"); }
+function open() {
+  btn.setAttribute("aria-expanded", "true");
+  setTimeout(() => {
+    slot.innerHTML = `<div class="cdk-overlay-pane"><div data-test-id="bard-mode-desktop-gem-menu"><gem-menu role="menu" data-test-id="gem-mode-menu">${MODES.map(([id, l, s]) => {
+      const on = (s === mode || l === mode);
+      return `<gem-menu-item role="menuitemradio" data-mode-id="${id}" data-test-id="bard-mode-option-${id}" aria-haspopup="false" aria-disabled="false" aria-checked="${on}" tabindex="${on ? 0 : -1}"><gem-menu-item-content><div class="leading-container">${id.startsWith("upsell") ? '<mat-icon fonticon="lock" data-mat-icon-name="lock"></mat-icon>' : ""}</div><div class="label-container"><span class="label"> ${l} </span><div class="sublabel">${s}</div></div></gem-menu-item-content></gem-menu-item>`;
+    }).join("")}</gem-menu></div></div>`;
+    slot.querySelectorAll("gem-menu-item").forEach((it) => it.addEventListener("click", () => {
+      window.clicks.push(it.querySelector(".label").textContent.trim());
+      if (it.dataset.modeId.startsWith("upsell")) return;
+      const s = it.querySelector(".sublabel").textContent, l = it.querySelector(".label").textContent.trim();
+      setTimeout(() => setLabel(l === "Auto" ? "Auto" : s), CFG.labelDelay);
+      if (CFG.closeOnPick) setTimeout(close, CFG.labelDelay + 40);
+    }));
+    slot.querySelector("[aria-checked=true]")?.focus();
+  }, CFG.openDelay);
+}
+btn.addEventListener("click", () => (btn.getAttribute("aria-expanded") === "true" ? close() : open()));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && CFG.escWorks) close(); });
+const ed = document.querySelector(".ql-editor"), send = document.querySelector("[aria-label='Send message']");
+ed.addEventListener("input", () => send.setAttribute("aria-disabled", ed.innerText.trim() ? "false" : "true"));
+send.addEventListener("click", () => {
+  if (send.getAttribute("aria-disabled") === "true") return;
+  window.sends++;
+  const sc = document.querySelector("infinite-scroller");
+  sc.insertAdjacentHTML("beforeend", `<user-query><div class="query-text">${ed.innerText}</div></user-query><model-response><message-content><div class="markdown markdown-main-panel" aria-busy="false">Answer ${window.sends}</div></message-content><div class="response-footer complete"></div></model-response>`);
+  ed.innerHTML = ""; send.setAttribute("aria-disabled", "true");
+});
+</script></body></html>

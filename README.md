@@ -126,4 +126,5 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 ```bash
 nix develop -c cargo test --workspace
 tests/run-e2e.sh    # the server, headless Firefox with the extension, and a mock AI Studio page
+node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
 ```
