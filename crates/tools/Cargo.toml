@@ -7,6 +7,41 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+jardin-core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+regex.workspace = true
+base64.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rand.workspace = true
+which.workspace = true
+tempfile.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# Bodies of the browser's guard proxy (hyper's own body chunk type).
+bytes = "1"
+# openat2 beneath the workspace, sandbox CPU pinning and niceness, /proc reading, the CDP pipe.
+rustix = { workspace = true, features = ["thread", "param", "pipe"] }
+# getifaddrs: this computer's own addresses, which the browser guard refuses too.
+nix = { workspace = true, features = ["net"] }
+# Hands Chromium the two ends of its DevTools pipe as fds 3 and 4 (no debugging port).
+command-fds = { version = "0.3.4", features = ["tokio"] }
+# The DevTools protocol's types (from chromiumoxide 0.9); the transport is our own pipe.
+chromiumoxide_cdp = "0.9.1"
+chromiumoxide_types = "0.9.1"
+
+[dev-dependencies]
+tower.workspace = true
 
 [lints]
 workspace = true

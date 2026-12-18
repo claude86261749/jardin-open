@@ -15,6 +15,11 @@ Object.assign(ICONS, {
   pr: "M6 3a3 3 0 0 0-1 5.83v6.34A3 3 0 1 0 7 15.17V8.83A3 3 0 0 0 6 3zm12 12.17V8a3 3 0 0 0-3-3h-2V2L9 6l4 4V7h2a1 1 0 0 1 1 1v7.17A3 3 0 1 0 18 15.17z",
   project: "M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16v10zM8 11h8v2H8z",
   person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z",
+  log: "M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z",
+  setup: "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z",
+  folder: "M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z",
+  net: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.9a15.7 15.7 0 0 0-1.4-3.6A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4H4.3zm.8 2h2.9c.3 1.3.8 2.5 1.4 3.6A8 8 0 0 1 5.1 16zM8 8H5.1a8 8 0 0 1 4.3-3.6C8.8 5.5 8.3 6.7 8 8zm4 12c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.3 5.6c.6-1.1 1.1-2.3 1.4-3.6h2.9a8 8 0 0 1-4.3 3.6zm1.7-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4h-3.4z",
+  warn: "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z",
 });
 
 const Code = (() => {
@@ -204,6 +209,13 @@ const Code = (() => {
       const pi = agentOf(s) === "pi";
       nodes.push(h("span", { class: "chip", title: pi ? "pi: no guard (pi sends no telemetry); it reaches the provider you set up directly" : "agy, behind the guard" }, icon("code"), agentOf(s)));
       if (!pi) nodes.push(guardChip(s));
+      nodes.push(h("button", { class: "chip runs-chip", title: "How this session is set up: what it may do and reach", "aria-haspopup": "dialog",
+        onclick: (e) => runsWith(s, e.currentTarget) }, icon("setup"), h("span", { class: "lbl" }, "Runs with")));
+      const odd = s.unmatched_inputs || 0;
+      nodes.push(h("button", { class: `chip inputs${odd ? " warn" : ""}`, onclick: () => inputLog(s),
+        title: odd ? `${odd} input${odd > 1 ? "s" : ""} reached ${agentOf(s)} that this app didn't send. Click to see them.` : `Everything this app sent to ${agentOf(s)}`,
+        "aria-label": odd ? `Input log: ${odd} input${odd > 1 ? "s" : ""} this app didn't send` : "Input log" },
+        icon("log"), h("span", { class: "lbl" }, "Input log"), odd ? h("span", { class: "warn-badge" }, icon("warn"), String(odd)) : null));
       const acct = accountOf(s.account);
       nodes.push(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
         : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
@@ -229,7 +241,7 @@ const Code = (() => {
     if (v.kind === "code" && v.id) {
       const s = C.sessions.get(v.id);
       if (!s) return;
-      if (agentOf(s) === "agy") nodes.push(iconButton("shield", "What the guard let through", () => guardLog(s)));
+      if (agentOf(s) === "agy") nodes.push(iconButton("shield", "What the guard let through", () => guardLog(s), "guard-btn"));
       nodes.push(s.running ? iconButton("stop", "Stop the session (Resume carries on the conversation)", () => stopSession(s))
         : iconButton("play", "Resume", () => startSession(s)));
       nodes.push(iconButton("trash", "Delete session", () => deleteSession(s)));
@@ -338,6 +350,17 @@ const Code = (() => {
     return panel;
   }
 
+  // "11434, 8000" → [11434, 8000]: whole numbers 1 to 65535, each once, in the order given.
+  function parsePorts(text) {
+    const ports = [];
+    for (const part of text.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const n = /^\d{1,5}$/.test(part) ? Number(part) : NaN;
+      if (!(n >= 1 && n <= 65535)) return { error: `“${part}” isn't a port: use whole numbers from 1 to 65535, separated by commas.` };
+      if (!ports.includes(n)) ports.push(n);
+    }
+    return { ports };
+  }
+
   // pi accounts: each is a pi configuration (its state folder: sign-ins in auth.json, your own
   // endpoints in models.json, settings, MCP servers, extensions), shared by its sessions.
   function piAccounts(act) {
@@ -355,9 +378,24 @@ const Code = (() => {
     };
     const edit = (a) => {
       const inp = h("input", { type: "text", value: a.label || "", placeholder: accountName(a) });
+      const was = (a.local_ports || []).join(", ");
+      const ports = h("input", { type: "text", value: was, placeholder: "11434, 8000", inputmode: "numeric", autocomplete: "off", spellcheck: "false",
+        "aria-describedby": `ports-help-${a.id}` });
+      const err = h("div", { class: "help", style: "color:var(--bad)", role: "alert" });
+      ports.addEventListener("input", () => { err.textContent = ""; });
       modal(`pi account: ${accountName(a)}`, [h("label", { class: "field" }, "Name"), inp,
+        h("label", { class: "field" }, "Ports on this computer its sessions may reach (local model servers)"),
+        h("div", { class: "ports-field" }, ports),
+        h("p", { class: "help", id: `ports-help-${a.id}` }, "Comma-separated, 1 to 65535: Ollama is 11434, for one. Empty: none. Its sessions reach them from their next start."),
+        err,
         h("p", { class: "help mono" }, a.folder)],
-      (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: () => { close(); act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value }, "Saved"); } }, "Save")]);
+      (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+        const parsed = parsePorts(ports.value);
+        if (parsed.error) { err.textContent = parsed.error; ports.focus(); return; }
+        close();
+        if (inp.value !== (a.label || "")) await act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value }, parsed.ports.join(", ") === was ? "Saved" : null);
+        if (parsed.ports.join(", ") !== was) act("PATCH", `/api/code/accounts/${a.id}`, { local_ports: parsed.ports }, "Saved");
+      } }, "Save")]);
     };
     const problem = agentProblem("pi");
     return h("div", {},
@@ -369,6 +407,7 @@ const Code = (() => {
         h("tbody", {}, accts.map((a) => h("tr", {},
           h("td", {}, h("b", {}, accountName(a)), a.default ? h("span", { class: "tag", style: "margin-left:6px" }, "default") : null,
             a.label && a.providers?.length ? h("div", { class: "help" }, a.providers.join(", ")) : null,
+            (a.local_ports || []).length ? h("div", { class: "help" }, "Reaches ports here: ", h("span", { class: "mono" }, a.local_ports.join(", "))) : null,
             !a.present ? h("div", { class: "help", style: "color:var(--warn)" }, a.signing_in ? "Setting up now…" : "No provider yet: open its terminal and /login") : null),
           h("td", { class: "mono" }, a.model || "—"),
           h("td", {}, a.sessions || "—"),
@@ -427,6 +466,8 @@ const Code = (() => {
         "Every request from an agy session goes through a guard: uploads and reporting never leave, and nothing you write leaves until agy's own check says telemetry is off for your account. A session stops if it isn't. ",
         h("b", {}, "pi"), " sends nothing of its own, so it has no guard: its sessions reach the provider you set up directly."),
       accountsCard(),
+      !C.sessions.size ? h("div", { class: "empty-state" },
+        h("p", {}, h("b", {}, "No code sessions yet. "), projects.length ? "Start one in a project: New session." : "Make a project first, then start a session in it.")) : null,
       h("h3", {}, "Projects"),
       projects.length ? h("table", { class: "list" },
         h("thead", {}, h("tr", {}, h("th", {}, "Project"), h("th", {}, "Repositories"), h("th", {}, "Sessions"), h("th", {}, "Updated"))),
@@ -870,6 +911,82 @@ const Code = (() => {
     } }, "Attach")]);
   }
 
+  // ------------------------------------------------------------ how a session runs, and what reached it
+  // "Runs with": what the server set the session up with (session.declared), in plain words.
+  function declaredLines(s) {
+    const d = s.declared;
+    if (!d) return [{ ic: "setup", text: "The server didn't say how this session is set up." }];
+    const agent = d.agent || agentOf(s);
+    const ports = (d.local_ports || []).filter((p) => Number.isInteger(p));
+    return [
+      { ic: "code", text: `Agent: ${agent}` },
+      d.skip_permissions ? { ic: "check", text: "Approves its own actions (no permission prompts)" }
+        : { ic: "check", text: "Asks you before it acts (permission prompts)" },
+      d.trusted_folder ? { ic: "folder", text: ["Trusts this folder without asking: ", h("span", { class: "mono" }, d.trusted_folder)] }
+        : { ic: "folder", text: "Trusts no folder in advance: it asks" },
+      d.own_sandbox_off ? { ic: "shield", text: `${agent}'s own sandbox is off: it runs inside this app's sandbox` }
+        : { ic: "shield", text: `${agent}'s own sandbox is on, inside this app's sandbox` },
+      { ic: "net", text: d.network === "internet" ? "Network: the internet, directly" : "Network: only through the guard" },
+      ports.length ? { ic: "net", text: ["Can reach these ports on this computer: ", h("span", { class: "mono" }, ports.join(", "))] }
+        : { ic: "net", text: "Can't reach any port on this computer" },
+      { ic: "setup", text: d.nix_daemon ? "Can use Nix (the Nix daemon)" : "No Nix daemon" },
+      (d.mcp || []).length ? { ic: "tab", text: ["MCP servers: ", h("span", { class: "mono" }, d.mcp.join(", "))] } : { ic: "tab", text: "No MCP servers" },
+      d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
+    ].filter(Boolean);
+  }
+
+  function runsWith(s, anchor) {
+    if ($(".popover.runs")) return closePopover();
+    closePopover();
+    const odd = s.unmatched_inputs || 0;
+    const body = [
+      h("h3", {}, "Runs with"),
+      h("p", { class: "help", style: "margin:0 0 6px" }, "How the server set up this session: what it may do and reach."),
+      h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
+      odd ? h("div", { class: "notice warn", style: "margin-top:10px;padding:8px 10px" }, h("b", {}, `${odd} input${odd > 1 ? "s" : ""} this app didn't send. `),
+        h("button", { class: "link", onclick: () => { closePopover(); inputLog(s); } }, "See the input log")) : null,
+    ];
+    const r = anchor.getBoundingClientRect(), mr = $("#main").getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left - mr.left, mr.width - Math.min(420, window.innerWidth - 24) - 8));
+    const pop = h("div", { class: "popover runs", role: "dialog", "aria-label": "Runs with", style: `top:${r.bottom - mr.top + 6}px;left:${left}px` }, body);
+    $("#main").append(pop);
+    const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
+    const esc = (e) => { if (e.key === "Escape") closePopover(); };
+    setTimeout(() => { document.addEventListener("mousedown", away); document.addEventListener("keydown", esc); });
+    popoverClose = () => { pop.remove(); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); popoverClose = null; };
+  }
+
+  // The input log: everything the app sent to the agent (newest first), and on top, anything the
+  // agent received that the app didn't send.
+  const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply" };
+  async function inputLog(s) {
+    let d;
+    try { d = await api("GET", `/api/code/sessions/${s.id}/inputs?limit=200`); } catch (e) { return fail(e); }
+    const agent = agentOf(s);
+    const entries = [...(d.entries || [])].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || (b.at ?? 0) - (a.at ?? 0));
+    const unmatched = [...(d.unmatched || [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "");
+    modal("Input log", h("div", { class: "input-log" },
+      h("p", { class: "help", style: "margin-top:0" }, `Everything this app sent to ${agent}, newest first: what you typed or pasted in the terminal, sent from the chat, or chose. Each is kept with its length and a SHA-256 hash.`),
+      unmatched.length || s.unmatched_inputs ? h("div", { class: "unmatched" },
+        unmatched.length ? unmatched.map((u) => h("div", { class: "notice warn" },
+          h("b", {}, `${agent} received this, but it wasn't sent from this app`), h("div", { class: "help" }, when(u.at)),
+          h("pre", {}, u.text ?? "")))
+          : h("div", { class: "notice warn" }, h("b", {}, `${s.unmatched_inputs} input${s.unmatched_inputs > 1 ? "s" : ""} reached ${agent} that this app didn't send.`),
+            " They're no longer in the log.")) : null,
+      entries.length ? h("div", { class: "table-wrap" }, h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "What"), h("th", {}, "Text"), h("th", {}, "Length"), h("th", {}, "From"), h("th", {}, "SHA-256"))),
+        h("tbody", {}, entries.map((e) => h("tr", {},
+          h("td", { class: "mono", title: when(e.at) }, e.at ? new Date(e.at * 1000).toLocaleTimeString() : ""),
+          h("td", {}, h("span", { class: "input-kind" }, INPUT_KIND[e.class] || e.class || "")),
+          h("td", { class: "mono preview" }, e.preview ?? ""),
+          h("td", {}, e.len ?? ""),
+          h("td", { class: "mono" }, e.client ?? ""),
+          h("td", { class: "mono hash", title: e.sha256 || "" }, e.sha256 ? `${String(e.sha256).slice(0, 12)}…` : ""))))))
+        : h("p", { class: "help" }, `Nothing sent to ${agent} yet.`)),
+    (close) => [h("button", { class: "primary", onclick: close }, "Close")], true);
+  }
+
   async function guardLog(s) {
     let d;
     try { d = await api("GET", `/api/code/sessions/${s.id}/guard?limit=400`); } catch (e) { return fail(e); }
@@ -894,11 +1011,23 @@ const Code = (() => {
   }
 
   // ------------------------------------------------------------ the terminal
+  // The terminal's colours, from the theme (tokens.css: --term-*), with every ANSI colour readable
+  // on its background. Applied again when the theme changes.
+  const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
   function termTheme() {
     const cs = getComputedStyle(document.documentElement);
     const v = (n) => cs.getPropertyValue(n).trim();
-    return { background: v("--code-bg") || "#111", foreground: v("--text"), cursor: v("--text"), cursorAccent: v("--code-bg"),
-      selectionBackground: v("--accent-soft") };
+    const t = { background: v("--term-bg") || "#f0f2ee", foreground: v("--term-fg") || "#25302b", cursor: v("--term-cursor"), cursorAccent: v("--term-bg"),
+      selectionBackground: v("--term-selection") };
+    for (const c of ANSI) {
+      t[c] = v(`--term-${c}`);
+      t[`bright${c[0].toUpperCase()}${c.slice(1)}`] = v(`--term-bright-${c}`);
+    }
+    return t;
+  }
+
+  function retheme() {
+    if (C.term) C.term.options.theme = termTheme();
   }
 
   function termSize(box) {
@@ -912,13 +1041,26 @@ const Code = (() => {
     if (!box || !window.Terminal) return;
     closeTerminal(true);
     fill(box);
+    // minimumContrastRatio: whatever colours a program asks for (its own 24-bit ones too), xterm
+    // adjusts the text to at least 4.5:1 on its background (WCAG AA).
     const term = new Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"), fontSize: 13,
-      cursorBlink: true, scrollback: 5000, allowProposedApi: false, theme: termTheme(), macOptionIsMeta: true });
+      cursorBlink: true, scrollback: 5000, allowProposedApi: false, theme: termTheme(), macOptionIsMeta: true, minimumContrastRatio: 4.5 });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(box);
     C.term = term; C.fit = fit; C.sid = sid; C.exit = null;
     try { fit.fit(); } catch { /* hidden */ }
+    // The cells are measured with the font there is now: if IBM Plex Mono hasn't loaded yet,
+    // measure again once it has (a changed fontFamily makes xterm measure again).
+    const face = `13px ${term.options.fontFamily}`;
+    if (document.fonts && !document.fonts.check(face)) {
+      document.fonts.load(face).then(() => {
+        if (C.term !== term) return;
+        term.options.fontFamily = `${term.options.fontFamily}, monospace`;
+        try { fit.fit(); } catch { /* hidden */ }
+        sendSize();
+      }).catch(() => {});
+    }
     if (waitForStart) {
       term.write("\x1b[2mStart agy for the sign-in to see it here.\x1b[0m\r\n");
       return;
@@ -1224,8 +1366,11 @@ const Code = (() => {
     const seg = h("div", { class: "seg usage-seg", role: "radiogroup" }, ["open", "merged", "closed", "all"].map((k) =>
       h("button", { class: f === k ? "on" : "", onclick: () => { C.prFilter = k; store("code:prFilter", k); viewPRs(); } }, k[0].toUpperCase() + k.slice(1))));
     seg.style.gridTemplateColumns = "repeat(4, auto)";
+    const shown = C.prs.filter((p) => f === "all" || p.state === f);
     page(h("div", { class: "page-head" }, h("h1", {}, "Pull requests"), seg),
-      prTable(C.prs.filter((p) => f === "all" || p.state === f)));
+      shown.length ? prTable(shown) : h("div", { class: "empty-state" },
+        h("p", {}, C.prs.length ? `No ${f === "all" ? "" : `${f} `}pull requests.`
+          : "No pull requests yet. A session's agent opens one when its work is ready, and you review and merge it here.")));
     renderSidebar();
   }
 
@@ -1252,14 +1397,48 @@ const Code = (() => {
         h("div", { class: "row" },
           h("button", { class: "small primary", disabled: !m?.ok || null, onclick: () => act("merge") }, icon("merge"), `Merge into ${p.target}`),
           h("button", { class: "small", onclick: () => act("close") }, "Close"))) : null,
+      p.state === "open" && p.merge_request ? mergeAsk(p, m, act, pid) : null,
       p.state === "closed" ? h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "small", onclick: () => act("reopen") }, "Reopen")) : null,
-      p.state === "merged" ? h("p", { class: "help" }, `Merged ${since(p.merged_at)} as ${String(p.merge_commit).slice(0, 10)}`,
-        p.merged_by ? `, by the agent in ${p.merged_by.replace(/:.*/s, "")}, asked: “${p.merged_by.replace(/^[^:]*:\s*/, "")}”` : "", ".") : null,
+      p.state === "merged" ? h("p", { class: "help" }, `Merged ${since(p.merged_at)} as ${String(p.merge_commit).slice(0, 10)}`, mergedBy(p.merged_by), ".") : null,
       p.error ? h("div", { class: "notice warn" }, p.error) : null,
       h("h3", {}, `Commits (${p.commits.length})`),
       h("ul", { class: "commit-list" }, p.commits.map((c) => h("li", {}, h("span", { class: "mono" }, c.sha.slice(0, 8)), " ", c.subject, h("span", { class: "help" }, ` · ${c.author} · ${since(c.when)}`)))),
       h("h3", {}, `Files (${files.length})`),
       diffView(p.patch, files, p.truncated));
+  }
+
+  // Who merged it (pr.merged_by): empty, you; "you, as asked by the agent in session <sid>: <words>",
+  // you, when the agent asked; and in older data "session <sid>: <words>", the agent itself.
+  function mergedBy(by) {
+    const quote = (w) => (w ? `: “${w}”` : "");
+    if (!by) return ", by you";
+    const asked = String(by).match(/^you, as asked by the agent in (session [^:]+?)\s*(?::\s*([\s\S]*))?$/);
+    if (asked) return `, by you, as the agent in ${asked[1]} asked${quote(asked[2])}`;
+    const old = String(by).match(/^([^:]*?)\s*(?::\s*([\s\S]*))?$/);
+    return `, by the agent in ${old[1]}${old[2] ? `, asked${quote(old[2])}` : ""}`;
+  }
+
+  // An agent asked to merge this pull request (pr.merge_request): only you can, here. Merge is the
+  // same merge as the button above; Decline clears the request.
+  function mergeAsk(p, m, act, pid) {
+    const r = p.merge_request;
+    const sid = String(r.by || "").replace(/^session\s+/, "");
+    const sess = C.sessions.get(sid);
+    const at = r.at ? new Date(r.at * 1000) : null;
+    const decline = async (ev) => {
+      ev.target.disabled = true;
+      try { await api("POST", `/api/prs/${pid}/merge-request/decline`); toast("Declined: the pull request stays open"); viewPR(pid); load(); }
+      catch (e) { ev.target.disabled = false; fail(e); }
+    };
+    return h("div", { class: "card merge-ask", role: "region", "aria-label": "Merge request from the agent" },
+      h("h3", {}, h("span", { class: "ask-mark", "aria-hidden": "true" }, icon("merge")),
+        h("span", {}, "The agent in session ", sess ? h("a", { href: `#code/${sid}`, title: sess.title }, sid) : sid, " asks to merge this")),
+      r.asked ? [h("div", { class: "help" }, "The agent quotes you:"), h("blockquote", {}, `“${r.asked}”`)] : null,
+      at ? h("div", { class: "help" }, `Asked ${since(r.at)}, ${at.toLocaleString()}.`) : null,
+      h("p", { class: "help" }, `Only you can merge it. Merge puts it into ${p.target}; Decline clears the request and the pull request stays open.`),
+      h("div", { class: "row" },
+        h("button", { class: "small primary", disabled: !m?.ok || null, title: m?.ok ? null : m?.detail || "Can't be merged", onclick: () => act("merge") }, icon("merge"), "Merge"),
+        h("button", { class: "small", onclick: decline }, "Decline")));
   }
 
   function diffView(patch, files, truncated) {
@@ -1298,6 +1477,12 @@ const Code = (() => {
         const inp = h("input", { type: "text", value: r[key] ?? "", onchange: () => saveRunner(key, inp.value) });
         return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null), inp);
       };
+      // A runner setting that's on or off; `on` when the server hasn't said.
+      const bool = (key, label, help, on = true) => {
+        const inp = h("input", { type: "checkbox", checked: r[key] ?? on, "aria-label": label, onchange: () => saveRunner(key, inp.checked) });
+        return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null),
+          h("label", { class: "toggle" }, inp, h("span")));
+      };
       fill(panel,
         h("p", { class: "help", style: "margin-top:0" }, "Code sessions run agy (the Antigravity CLI) in a sandbox, behind a guard that keeps telemetry off, or pi (any provider pi supports) in the same sandbox, with the network and no guard."),
         h("div", { class: `notice ${a.verified ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : "agy: not usable. "),
@@ -1306,6 +1491,8 @@ const Code = (() => {
           agentProblem("pi") || "", h("div", { class: "help mono" }, C.overview.pi?.path || "not found")),
         accountsCard(),
         num("code_max_running", "Sessions running at once", null),
+        bool("code_nix_daemon", "Sessions may use this computer's Nix",
+          "agy and pi can install tools with nix through this computer's nix-daemon, which downloads them itself, outside agy's guard. Each session shows whether it may."),
         h("div", { class: "pref-row" }, h("div", {}, h("b", {}, "Project folders"),
           h("div", { class: "help" }, "Each project's folder, kept between its sessions and not a git repository, is in the data folder under projects/<name>. Its sessions work in it, with their repositories mounted inside it.")),
           h("button", { class: "small", onclick: () => { location.hash = "#code"; $(".modal.prefs > .row:last-child button.primary")?.click(); } }, "Projects")),
@@ -1320,5 +1507,5 @@ const Code = (() => {
     try { S.runner = await api("PUT", "/api/runner-settings", { ...S.runner, [key]: value }); toast("Saved"); } catch (e) { fail(e); }
   }
 
-  return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, newSession, settingsPanel, accountsPanel, closeTerminal, load };
+  return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, newSession, settingsPanel, accountsPanel, closeTerminal, load, retheme };
 })();

@@ -1,0 +1,443 @@
+//! A session's folders, mounts and the files the server writes for its agent: the instructions
+//! (GEMINI.md for agy, AGENTS.md for pi), agy's settings (the trusted folder, its own terminal
+//! sandbox off, Colab's MCP server and its allow rule), and what the sandbox mounts where.
+//!
+//! The project folder and the agent's own state are writable from inside the sandbox, so every
+//! file here is read and written through [`SafeDir`]: a symlink the agent left where one of these
+//! files goes is refused or replaced, never followed.
+
+use std::path::{Path, PathBuf};
+
+use jardin_core::{ApiError, ApiResult};
+use serde_json::{Map, Value, json};
+
+use crate::consts::{
+    COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PR_AT, PROJECT_NOTES, PROJECT_TOP,
+};
+use crate::db::SessionRow;
+use crate::fsx::SafeDir;
+
+fn bad(e: impl std::fmt::Display) -> ApiError {
+    ApiError::bad_request(e.to_string())
+}
+
+pub fn instructions_file(agent: &str) -> &'static str {
+    if agent == "pi" {
+        "AGENTS.md"
+    } else {
+        "GEMINI.md"
+    }
+}
+
+/// The text of a session's instructions file.
+pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> String {
+    let lines = if row.repos.is_empty() {
+        "- (none yet)".to_string()
+    } else {
+        row.repos
+            .iter()
+            .map(|r| format!("- `{}/`: on `{}`, from `{}`", r.name, r.branch, r.base))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut notes = String::new();
+    let top = match project {
+        Some((name, about, path)) => {
+            let own = SafeDir::open(path)
+                .ok()
+                .and_then(|d| {
+                    d.read_string(instructions_file(&row.agent), 1 << 20)
+                        .ok()
+                        .flatten()
+                })
+                .map(|t| t.trim().to_string())
+                .unwrap_or_default();
+            if !own.is_empty() {
+                let text: String = own.chars().take(20000).collect();
+                notes = PROJECT_NOTES
+                    .replace("{file}", instructions_file(&row.agent))
+                    .replace("{text}", &text);
+            }
+            PROJECT_TOP
+                .replace("{name}", name)
+                .replace(
+                    "{about}",
+                    &if about.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({about})")
+                    },
+                )
+                .replace("{path}", &path.to_string_lossy())
+                .replace("{repos}", &lines)
+        }
+        None => LEGACY_TOP.replace("{repos}", &lines),
+    };
+    INSTRUCTIONS
+        .replace("{top}", &top)
+        .replace("{notes}", &notes)
+}
+
+/// What a project session's sandbox mounts, in order (mode, folder, where): the project folder,
+/// writable, as its working folder; in it each repository's folder is the session's own clone,
+/// and the instructions file is the session's (read only); its pr requests go to its own .pr/,
+/// outside the project folder. A folder of the project's own where a repository goes is never
+/// hidden: the session doesn't start, and says which folder to move.
+pub fn mounts(
+    row: &SessionRow,
+    project_dir: &Path,
+    workspace: &Path,
+) -> ApiResult<Vec<(String, String, String)>> {
+    if !project_dir.is_dir() {
+        tracing::warn!(project = %project_dir.display(), "the project's folder was gone; made again, empty");
+        std::fs::create_dir_all(project_dir)?;
+    }
+    let p = SafeDir::open(project_dir).map_err(bad)?;
+    let mut out = vec![(
+        "rw".to_string(),
+        path_str(project_dir),
+        path_str(project_dir),
+    )];
+    for r in &row.repos {
+        let dest = project_dir.join(&r.name);
+        match p.kind(&r.name).map_err(bad)? {
+            None => {
+                p.subdir(&r.name, true).map_err(bad)?;
+            }
+            Some(rustix::fs::FileType::Directory) => {
+                if !p
+                    .subdir(&r.name, false)
+                    .map_err(bad)?
+                    .list()
+                    .map_err(bad)?
+                    .is_empty()
+                {
+                    return Err(ApiError::bad_request(format!(
+                        "The project folder has a folder {0} of its own, where the repository {0} goes, and it isn't empty: move or rename it ({1})",
+                        r.name,
+                        dest.display()
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(ApiError::bad_request(format!(
+                    "The project folder has a file named {0}, where the repository {0} goes: move or rename it ({1})",
+                    r.name,
+                    dest.display()
+                )));
+            }
+        }
+        out.push((
+            "rw".into(),
+            path_str(&workspace.join(&r.name)),
+            path_str(&dest),
+        ));
+    }
+    let name = instructions_file(&row.agent);
+    match p.kind(name).map_err(bad)? {
+        None => {
+            p.create_empty(name).map_err(bad)?;
+        }
+        Some(rustix::fs::FileType::RegularFile) => {}
+        Some(_) => {
+            return Err(ApiError::bad_request(format!(
+                "The project folder's {name} isn't a file: move it ({})",
+                project_dir.join(name).display()
+            )));
+        }
+    }
+    out.push((
+        "ro".into(),
+        path_str(&workspace.join(name)),
+        path_str(&project_dir.join(name)),
+    ));
+    SafeDir::open(workspace)
+        .and_then(|w| w.subdir(".pr", true))
+        .map_err(bad)?;
+    out.push(("rw".into(), path_str(&workspace.join(".pr")), PR_AT.into()));
+    for (_, a, b) in &out {
+        if a.contains(['\t', '\n']) || b.contains(['\t', '\n']) {
+            return Err(ApiError::bad_request(format!(
+                "A path the sandbox would mount has a tab or a line break in it: {a:?}"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// After a project session: the mount points it needed, if empty and no other running session
+/// of the project uses them; the empty instructions files too when no other session runs there.
+pub fn tidy_project(row: &SessionRow, project_dir: &Path, used: &[String], others: bool) {
+    let Ok(p) = SafeDir::open(project_dir) else {
+        return;
+    };
+    for r in &row.repos {
+        if !used.contains(&r.name) {
+            p.remove_empty_dir(&r.name);
+        }
+    }
+    if !others {
+        for name in ["GEMINI.md", "AGENTS.md"] {
+            if p.read(name, 1).ok().flatten().is_some_and(|b| b.is_empty()) {
+                let _ = p.remove_file(name);
+            }
+        }
+    }
+}
+
+fn path_str(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+// ------------------------------------------------------------ agy's own settings
+
+const AGY_SETTINGS: &str = "gemini/antigravity-cli/settings.json";
+const AGY_MCP: &str = "gemini/config/mcp_config.json";
+
+fn read_json(dir: &SafeDir, rel: &str) -> Map<String, Value> {
+    dir.read(rel, 4 << 20)
+        .ok()
+        .flatten()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn write_json(dir: &SafeDir, rel: &str, v: &Map<String, Value>, newline: bool) -> ApiResult<()> {
+    if let Some(parent) = Path::new(rel)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        dir.subdir(&parent.to_string_lossy(), true).map_err(bad)?;
+    }
+    let mut text = serde_json::to_string_pretty(v)?;
+    if newline {
+        text.push('\n');
+    }
+    dir.write_atomic(rel, text.as_bytes()).map_err(bad)
+}
+
+/// agy asks whether to trust a folder the first time: the session's own working folder is. And
+/// agy's own terminal sandbox is off: agy as a whole already runs in ours (bubblewrap, the
+/// guard), and agy's can't start in it ("connecting to sandbox server"), so commands failed.
+pub fn trust(state: &SafeDir, cwd: &Path) -> ApiResult<()> {
+    let mut s = read_json(state, AGY_SETTINGS);
+    let mut trusted: Vec<String> = s
+        .get("trustedWorkspaces")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    trusted.push(path_str(cwd));
+    trusted.sort();
+    trusted.dedup();
+    s.insert("trustedWorkspaces".into(), json!(trusted));
+    s.insert("enableTerminalSandbox".into(), false.into());
+    write_json(state, AGY_SETTINGS, &s, false)
+}
+
+/// Google's Colab MCP while the session has Colab access (in agy's own MCP config), and its
+/// allow rule; both taken out again without it. Other servers and rules are left alone.
+pub fn mcp_config(state: &SafeDir, workspace: &SafeDir, colab: bool) -> ApiResult<()> {
+    mcp_entry(state, AGY_MCP, colab)?;
+    // Where an earlier version put it, which agy doesn't read: taken out again.
+    if workspace
+        .kind(".agents/mcp_config.json")
+        .map_err(bad)?
+        .is_some()
+    {
+        mcp_entry(workspace, ".agents/mcp_config.json", false)?;
+    }
+    mcp_allow(state, colab)
+}
+
+fn mcp_entry(dir: &SafeDir, rel: &str, on: bool) -> ApiResult<()> {
+    let cfg = match dir.read(rel, 4 << 20) {
+        Ok(None) => Map::new(),
+        Ok(Some(b)) if b.iter().all(u8::is_ascii_whitespace) => Map::new(),
+        Ok(Some(b)) => match serde_json::from_slice::<Value>(&b) {
+            Ok(Value::Object(o)) if o.get("mcpServers").is_none_or(Value::is_object) => o,
+            _ => {
+                tracing::warn!(file = rel, "isn't an mcp_config; Colab's MCP left as it is");
+                return Ok(());
+            }
+        },
+        Err(e) => {
+            tracing::warn!(file = rel, error = %e, "isn't readable; Colab's MCP left as it is");
+            return Ok(());
+        }
+    };
+    let mut cfg = cfg;
+    let colab: Value = serde_json::from_str(COLAB_MCP).expect("COLAB_MCP is JSON");
+    let servers = cfg
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .expect("checked above");
+    if on {
+        if servers.get("colab") == Some(&colab) {
+            return Ok(());
+        }
+        servers.insert("colab".into(), colab);
+    } else if servers.remove("colab").is_none() {
+        return Ok(());
+    }
+    write_json(dir, rel, &cfg, true)
+}
+
+fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
+    let mut s = read_json(state, AGY_SETTINGS);
+    let mut perms = s
+        .get("permissions")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut allow: Vec<Value> = perms
+        .get("allow")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r != COLAB_ALLOW)
+        .collect();
+    if colab {
+        allow.push(COLAB_ALLOW.into());
+    }
+    if allow.is_empty() {
+        perms.remove("allow");
+    } else {
+        perms.insert("allow".into(), Value::Array(allow));
+    }
+    if perms.is_empty() {
+        s.remove("permissions");
+    } else {
+        s.insert("permissions".into(), Value::Object(perms));
+    }
+    write_json(state, AGY_SETTINGS, &s, false)
+}
+
+// ------------------------------------------------------------ images in the chat view
+
+/// An image the agent put in its reply (Markdown `![...](path)`): a file in the session's
+/// working folder (relative to it, absolute, or file://), where a repository's folder is the
+/// session's own clone. Read beneath that folder without following symlinks. Returns the
+/// bytes and the type they're sent as.
+pub fn image(
+    row: &SessionRow,
+    cwd: &Path,
+    workspace: &Path,
+    path: &str,
+) -> ApiResult<(Vec<u8>, &'static str)> {
+    let mut p = path.trim().to_string();
+    if let Some(rest) = p.strip_prefix("file://") {
+        let rest = rest.split(['?', '#']).next().unwrap_or("");
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        p = percent_encoding::percent_decode_str(rest)
+            .decode_utf8_lossy()
+            .into_owned();
+    }
+    if p.is_empty() || p.contains('\0') {
+        return Err(ApiError::bad_request("No image path"));
+    }
+    let seen = normalise(&if p.starts_with('/') {
+        PathBuf::from(&p)
+    } else {
+        cwd.join(&p)
+    });
+    let what = if row.project.is_some() {
+        "project folder"
+    } else {
+        "workspace"
+    };
+    let refuse = || ApiError::bad_request(format!("Only images in the session's {what} are shown"));
+    let rel = seen.strip_prefix(cwd).map_err(|_| refuse())?.to_path_buf();
+    let first = rel
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (base, rel) = if row.project.is_some() && row.repos.iter().any(|r| r.name == first) {
+        (
+            workspace.join(&first),
+            rel.strip_prefix(&first)
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        )
+    } else {
+        (cwd.to_path_buf(), rel)
+    };
+    if rel.as_os_str().is_empty() {
+        return Err(refuse());
+    }
+    let ext = rel
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
+    let name = rel
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let kind = crate::consts::IMAGE_TYPES
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, k)| *k)
+        .ok_or_else(|| ApiError::bad_request(format!("{name} isn't an image this view shows")))?;
+    let dir = SafeDir::open(&base).map_err(|_| ApiError::not_found(path.to_string()))?;
+    let rel_s = rel.to_string_lossy();
+    match dir.kind(&rel_s) {
+        Ok(Some(rustix::fs::FileType::RegularFile)) => {}
+        Ok(None) => return Err(ApiError::not_found(path.to_string())),
+        Ok(Some(_)) | Err(_) => return Err(refuse()),
+    }
+    match dir.read(&rel_s, crate::consts::IMAGE_MAX) {
+        Ok(Some(b)) => Ok((b, kind)),
+        Ok(None) => Err(ApiError::not_found(path.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            Err(ApiError::bad_request(format!(
+                "{name} is over {} MB",
+                crate::consts::IMAGE_MAX / 1024 / 1024
+            )))
+        }
+        Err(_) => Err(refuse()),
+    }
+}
+
+/// `a/./b/../c` as `a/c`, without touching the disk (os.path.normpath).
+fn normalise(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------ what a session runs with
+
+/// What a session runs with, shown in its top bar ("Runs with"): the choices made for it in
+/// advance, so none of them is a hidden one.
+#[allow(clippy::too_many_arguments)]
+pub fn declared(row: &SessionRow, cwd: &Path, nix_daemon: bool, local_ports: &[u16]) -> Value {
+    let agy = row.agent == "agy";
+    json!({
+        "agent": row.agent,
+        // agy always approves its own actions here (--dangerously-skip-permissions); pi doesn't
+        // ask for permissions at all.
+        "skip_permissions": true,
+        "trusted_folder": if agy { Some(path_str(cwd)) } else { None },
+        "own_sandbox_off": agy,
+        "nix_daemon": nix_daemon,
+        "network": if agy { "guard" } else { "internet" },
+        "local_ports": if agy { Vec::new() } else { local_ports.to_vec() },
+        "mcp": if agy && row.colab { vec!["colab"] } else { Vec::<&str>::new() },
+        "instructions_file": instructions_file(&row.agent),
+    })
+}

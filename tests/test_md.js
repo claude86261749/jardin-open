@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 global.window = {};
-const MD = new Function(fs.readFileSync(path.join(__dirname, "../server/static/md.js"), "utf8") + "\nreturn MD;")();
+const MD = new Function(fs.readFileSync(path.join(__dirname, "../ui/md.js"), "utf8") + "\nreturn MD;")();
 
 let failed = 0;
 function check(input, want, not) {

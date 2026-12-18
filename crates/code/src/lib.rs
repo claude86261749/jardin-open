@@ -1,1 +1,1855 @@
-//! Code sessions: agy and pi in sandboxes, projects, accounts, human-only input.
+//! Code sessions: an agent (agy, Google's Antigravity CLI, or pi) in a sandbox of its own, in a
+//! terminal you type into.
+//!
+//! Sessions belong to projects (a kept folder, the session's working folder) and run as an
+//! account (an agy sign-in or a pi configuration). Each session has a folder
+//! `<data>/code/sessions/<id>/`: `workspace/` (one clone per attached repository, its
+//! instructions file, `.pr/`), `state/` (the agent's own), `guard/` (agy's guard), `mounts.tsv`,
+//! and `inputs.jsonl`, the ledger of every input written to its terminal.
+//!
+//! **Everything the agent receives through its terminal comes from you.** The only ways in are
+//! [`Code::submit`] (keys and pastes from the terminal view), [`Code::send_message`] (the chat
+//! view's Send) and [`Code::choose`] (a click on one of the agent's options), and each takes a
+//! [`HumanInput`], which this crate can't make: only the server's UI WebSocket handler can.
+//! Nothing here starts, resumes or prompts an agent on its own: no timer types into it, a
+//! session runs until the agent exits, you stop it, or agy's guard stops it, and sessions that
+//! were running when the server stopped stay stopped. What each session runs with (agy approving
+//! its own actions, the trusted folder, its network) is declared in its summary, and what the
+//! agent recorded receiving is checked against the ledger ([`jardin_provenance::reconcile`]).
+
+pub mod accounts;
+mod adapters;
+pub mod consts;
+pub mod db;
+pub mod fsx;
+pub mod guard;
+pub mod pr;
+pub mod projects;
+pub mod repos;
+pub mod routes;
+pub mod setup;
+pub mod term;
+
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::Duration;
+
+use jardin_agents::{AnyConversation, ConversationReader, agylog, termstate};
+use jardin_core::config::ConfigSource;
+use jardin_core::events::UiHub;
+use jardin_core::{ApiError, ApiResult};
+use jardin_provenance::{HumanInput, InputClass, Received};
+use jardin_store::Db;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+use crate::accounts::{ACCOUNT_ID, Accounts, Kind};
+use crate::db::{SessionRepo, SessionRow};
+use crate::fsx::SafeDir;
+use crate::projects::Projects;
+use crate::repos::Repos;
+use crate::term::{Spawn, Term, Written};
+
+pub use crate::term::arrow;
+
+static CONV_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap()
+});
+/// What's never pasted: control characters (an ESC could end the paste early and send keys).
+static CONTROL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\x00-\x08\x0b-\x1f\x7f]").unwrap());
+static SID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{8}$").unwrap());
+
+const AGY_LOGS: &str = "gemini/antigravity-cli/log";
+const AGY_CONVS: &str = "gemini/antigravity-cli/conversations";
+
+/// Where things are and what runs.
+#[derive(Debug, Clone)]
+pub struct CodeOptions {
+    pub data: PathBuf,
+    /// pi's extension that writes what pi is doing to a live file (agents/pi_live.ts).
+    pub pi_live_ext: PathBuf,
+    /// The agy binary whose sha256 is checked against the guard's verified builds; the sandbox is
+    /// told to run exactly it (JARDIN_AGY_BIN).
+    pub agy_bin: Option<PathBuf>,
+    pub pi_bin: Option<PathBuf>,
+    /// The sandbox launchers (built by the Nix flake from sandbox/*.sh).
+    pub agy_launcher: String,
+    pub pi_launcher: String,
+    /// TESTS ONLY: an agy binary taken as verified by its sha256 (a fake agy has no policy of
+    /// its own; the guard then uses the newest). Always None outside tests.
+    pub testing_trust_agy_sha256: Option<String>,
+}
+
+impl CodeOptions {
+    pub fn from_env(data: &Path) -> Self {
+        let var = |k: &str, old: &str| {
+            std::env::var_os(k)
+                .or_else(|| std::env::var_os(old))
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+        };
+        Self {
+            data: data.to_path_buf(),
+            pi_live_ext: var("JARDIN_PI_LIVE_EXT", "JARDIN_PI_LIVE_EXT")
+                .unwrap_or_else(|| PathBuf::from("agents/pi_live.ts")),
+            agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
+            pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
+            agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
+                .unwrap_or_else(|_| "jardin-agy-sandbox".into()),
+            pi_launcher: std::env::var("JARDIN_PI_SANDBOX")
+                .unwrap_or_else(|_| "jardin-pi-sandbox".into()),
+            testing_trust_agy_sha256: None,
+        }
+    }
+}
+
+/// Following agy's log: where we are in which file, and what it said so far.
+#[derive(Debug, Default)]
+pub struct LogFollow {
+    path: Option<PathBuf>,
+    pos: u64,
+    pub log: Option<agylog::AgyLog>,
+}
+
+/// What a terminal client gets when it comes: the state, the scrollback, and the streams.
+pub struct ClientFeed {
+    pub state: Value,
+    pub guard: Option<Value>,
+    pub scrollback: Vec<u8>,
+    pub output: tokio::sync::broadcast::Receiver<Arc<Vec<u8>>>,
+    pub events: tokio::sync::broadcast::Receiver<Arc<Value>>,
+    pub steps: Option<Value>,
+}
+
+#[derive(Default)]
+struct Signin {
+    aid: Option<String>,
+    new: bool,
+}
+
+pub struct Code {
+    db: Db,
+    ui: UiHub,
+    config: Arc<dyn ConfigSource>,
+    git: Arc<dyn Repos>,
+    opts: CodeOptions,
+    root: PathBuf,
+    sessions_dir: PathBuf,
+    ca_dir: PathBuf,
+    pub accounts: Accounts,
+    pub projects: Projects,
+    terms: Mutex<HashMap<String, Arc<Term>>>,
+    signin: Mutex<Signin>,
+    agy_check: Mutex<Option<Value>>,
+    me: Weak<Code>,
+}
+
+fn bad(e: impl std::fmt::Display) -> ApiError {
+    ApiError::bad_request(e.to_string())
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Code {
+    pub fn new(
+        db: Db,
+        ui: UiHub,
+        config: Arc<dyn ConfigSource>,
+        git: Arc<dyn Repos>,
+        opts: CodeOptions,
+    ) -> anyhow::Result<Arc<Code>> {
+        let root = opts.data.join("code");
+        let sessions_dir = root.join("sessions");
+        let accounts_dir = root.join("accounts");
+        let ca_dir = root.join("guard-ca");
+        let projects_dir = opts.data.join("projects");
+        for d in [&sessions_dir, &accounts_dir, &ca_dir, &projects_dir] {
+            std::fs::create_dir_all(d)?;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        db::migrate(&db)?;
+        let code = Arc::new_cyclic(|me| Code {
+            accounts: Accounts::new(accounts_dir, db.clone(), config.clone()),
+            projects: Projects::new(projects_dir, db.clone()),
+            db,
+            ui,
+            config,
+            git,
+            opts,
+            root,
+            sessions_dir,
+            ca_dir,
+            terms: Mutex::new(HashMap::new()),
+            signin: Mutex::new(Signin::default()),
+            agy_check: Mutex::new(None),
+            me: me.clone(),
+        });
+        code.migrate_old_signin()?;
+        Ok(code)
+    }
+
+    /// The one sign-in from before accounts (code/account) becomes the first account.
+    fn migrate_old_signin(&self) -> anyhow::Result<()> {
+        let old = self.root.join("account");
+        if !old.is_dir() {
+            return Ok(());
+        }
+        if old
+            .join("state/local/share/keyrings/login.keyring")
+            .is_file()
+            && self.accounts.ids().is_empty()
+        {
+            let aid = self.accounts.new_id();
+            std::fs::rename(&old, self.accounts.dir.join(&aid))?;
+            let mut meta = self.accounts.meta(&aid);
+            meta.entry("created")
+                .or_insert_with(|| jardin_core::time::now().into());
+            self.accounts
+                .save_meta(&aid, &meta)
+                .map_err(|e| anyhow::anyhow!(e.detail))?;
+            self.db.kv_set("code_default_account", &aid)?;
+            self.db.exec(
+                "update code_sessions set account=? where account is null",
+                [&aid],
+            )?;
+            tracing::info!(account = %aid, "the agy sign-in is an account now");
+        }
+        Ok(())
+    }
+
+    fn arc(&self) -> Arc<Code> {
+        self.me.upgrade().expect("Code lives in an Arc")
+    }
+
+    // ------------------------------------------------------------ what is there
+
+    /// The agy this server would run, and whether the guard was checked against it.
+    pub fn agy(&self) -> Value {
+        let mut c = lock(&self.agy_check);
+        if let Some(v) = c.as_ref() {
+            return v.clone();
+        }
+        let path = self.opts.agy_bin.clone().filter(|p| p.is_file());
+        let sha = path.as_ref().and_then(|p| {
+            use sha2::Digest;
+            let mut f = std::fs::File::open(p).ok()?;
+            let mut h = sha2::Sha256::new();
+            let mut buf = vec![0u8; 1 << 20];
+            loop {
+                let n = f.read(&mut buf).ok()?;
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+            }
+            Some(hex::encode(h.finalize()))
+        });
+        let trusted = sha.is_some() && sha == self.opts.testing_trust_agy_sha256;
+        let version = sha
+            .as_deref()
+            .and_then(guard::verified_version)
+            .or_else(|| trusted.then(|| "trusted for a test".to_string()));
+        let v = json!({
+            "path": path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            "version": version, "verified": version.is_some(), "sha256": sha,
+            "sandbox": which::which(&self.opts.agy_launcher).ok().map(|p| p.to_string_lossy().into_owned()),
+            // The guard is built in now; kept for the UI, which checks it's there.
+            "mitmdump": "built in",
+        });
+        *c = Some(v.clone());
+        v
+    }
+
+    pub fn pi(&self) -> Value {
+        json!({
+            "path": self.opts.pi_bin.as_ref().filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            "sandbox": which::which(&self.opts.pi_launcher).ok().map(|p| p.to_string_lossy().into_owned()),
+            "extension": self.opts.pi_live_ext.to_string_lossy(),
+        })
+    }
+
+    fn signin_aid(&self) -> Option<String> {
+        lock(&self.signin).aid.clone()
+    }
+
+    fn term(&self, sid: &str) -> Option<Arc<Term>> {
+        lock(&self.terms).get(sid).cloned()
+    }
+
+    fn is_running(&self, sid: &str) -> bool {
+        self.term(sid).is_some_and(|t| t.running())
+    }
+
+    fn running_sessions(&self) -> usize {
+        lock(&self.terms)
+            .values()
+            .filter(|t| t.sid != "account" && t.running())
+            .count()
+    }
+
+    pub fn max_running(&self) -> usize {
+        self.config
+            .config()
+            .get("code_max_running")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .unwrap_or(2) as usize
+    }
+
+    fn nix_daemon(&self) -> bool {
+        self.config
+            .config()
+            .get("code_nix_daemon")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    pub fn overview(&self) -> Value {
+        json!({
+            "sessions": self.list(), "projects": self.projects(), "accounts": self.accounts_list(),
+            "default_account": self.accounts.default_account(Kind::Agy),
+            "default_account_pi": self.accounts.default_account(Kind::Pi),
+            "agy": self.agy(), "pi": self.pi(),
+            "colab_available": self.accounts.colab_file(None).is_file(),
+            "running": self.running_sessions(), "max_running": self.max_running(),
+        })
+    }
+
+    fn row(&self, sid: &str) -> ApiResult<SessionRow> {
+        if !SID.is_match(sid) {
+            return Err(ApiError::not_found("No such session"));
+        }
+        db::session(&self.db, sid)?.ok_or_else(|| ApiError::not_found("No such session"))
+    }
+
+    pub fn folder(&self, sid: &str) -> ApiResult<PathBuf> {
+        if sid == "account" {
+            return self
+                .signin_aid()
+                .map(|a| self.accounts.dir.join(a))
+                .ok_or_else(|| ApiError::not_found("No such session"));
+        }
+        if !SID.is_match(sid) {
+            return Err(ApiError::not_found("No such session"));
+        }
+        Ok(self.sessions_dir.join(sid))
+    }
+
+    fn cwd(&self, row: &SessionRow) -> PathBuf {
+        match &row.project {
+            Some(p) => self.projects.path(p),
+            None => self.sessions_dir.join(&row.id).join("workspace"),
+        }
+    }
+
+    pub fn summary(&self, sid: &str) -> ApiResult<Value> {
+        let row = self.row(sid)?;
+        let mut d = row.to_json();
+        let t = self.term(sid).filter(|t| t.running());
+        d.insert("running".into(), t.is_some().into());
+        if let Some(t) = &t {
+            d.insert("screen".into(), lock(&t.state).clone());
+            d.insert(
+                "unmatched_inputs".into(),
+                (t.unmatched.load(Ordering::Relaxed) as i64)
+                    .max(row.unmatched_inputs)
+                    .into(),
+            );
+        }
+        d.insert(
+            "guard".into(),
+            if row.agent == "agy" {
+                self.guard_state(sid)
+            } else {
+                Value::Null
+            },
+        );
+        d.insert(
+            "colab_available".into(),
+            self.accounts
+                .colab_file(row.account.as_deref())
+                .is_file()
+                .into(),
+        );
+        let cwd = self.cwd(&row);
+        d.insert("cwd".into(), cwd.to_string_lossy().into());
+        let ports = row
+            .account
+            .as_deref()
+            .map(|a| self.accounts.local_ports(a))
+            .unwrap_or_default();
+        d.insert(
+            "declared".into(),
+            setup::declared(&row, &cwd, self.nix_daemon(), &ports),
+        );
+        Ok(Value::Object(d))
+    }
+
+    pub fn list(&self) -> Vec<Value> {
+        db::session_ids(&self.db)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| self.summary(s).ok())
+            .collect()
+    }
+
+    pub fn guard_state(&self, sid: &str) -> Value {
+        if let Some(t) = self.term(sid) {
+            if let Ok(g) = t.guard.try_lock() {
+                if let Some(g) = g.as_ref() {
+                    return g.summary();
+                }
+            }
+        }
+        self.folder(sid)
+            .ok()
+            .and_then(|f| std::fs::read_to_string(f.join("guard/guard-state.json")).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    pub fn guard_log(&self, sid: &str, limit: usize) -> Vec<Value> {
+        let Ok(folder) = self.folder(sid) else {
+            return Vec::new();
+        };
+        let Ok(mut f) = std::fs::File::open(folder.join("guard/guard.jsonl")) else {
+            return Vec::new();
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(400_000)));
+        let mut text = String::new();
+        let _ = f.take(400_000).read_to_string(&mut text);
+        let lines: Vec<&str> = text.lines().skip(usize::from(len > 400_000)).collect();
+        lines[lines.len().saturating_sub(limit)..]
+            .iter()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+
+    pub fn notify(&self, sid: &str) {
+        match self.summary(sid) {
+            Ok(s) => self.ui.send(json!({"type": "code", "session": s})),
+            Err(_) => self.ui.send(json!({"type": "code_deleted", "id": sid})),
+        }
+    }
+
+    pub fn notify_accounts(&self) {
+        self.ui.send(
+            json!({"type": "code_accounts", "accounts": self.accounts_list(),
+                             "default_account": self.accounts.default_account(Kind::Agy),
+                             "default_account_pi": self.accounts.default_account(Kind::Pi)}),
+        );
+    }
+
+    pub fn notify_projects(&self) {
+        self.ui
+            .send(json!({"type": "code_projects", "projects": self.projects()}));
+    }
+
+    // ------------------------------------------------------------ accounts
+
+    pub fn accounts_list(&self) -> Vec<Value> {
+        self.accounts.list(self.signing_in().as_deref())
+    }
+
+    fn signing_in(&self) -> Option<String> {
+        self.signin_aid().filter(|_| self.term("account").is_some())
+    }
+
+    pub fn import_account(
+        &self,
+        folder: &str,
+        aid: Option<&str>,
+        label: &str,
+        kind: Option<&str>,
+    ) -> ApiResult<Value> {
+        let s = self.signing_in();
+        if kind == Some("pi") {
+            self.accounts.import_pi(folder, aid, label, s.as_deref())
+        } else {
+            self.accounts
+                .import_signin(folder, aid, label, s.as_deref())
+        }
+    }
+
+    pub fn update_account(&self, aid: &str, body: &Value) -> ApiResult<Value> {
+        self.accounts.update(aid, body)
+    }
+
+    pub fn forget_account(&self, aid: &str) -> ApiResult<()> {
+        self.accounts.forget(aid, self.signing_in().as_deref())
+    }
+
+    // ------------------------------------------------------------ projects
+
+    pub fn projects(&self) -> Vec<Value> {
+        self.projects.list(&|s| self.is_running(s))
+    }
+
+    pub fn project(&self, name: &str) -> ApiResult<Value> {
+        let mut p = self.projects.get(name, &|s| self.is_running(s))?;
+        p["files"] = json!(self.projects.files(name, 300)?);
+        Ok(p)
+    }
+
+    pub fn create_project(
+        &self,
+        name: &str,
+        description: &str,
+        repos: &[Value],
+    ) -> ApiResult<Value> {
+        self.projects
+            .create(name, description, repos, self.git.as_ref())?;
+        self.projects.get(name.trim(), &|s| self.is_running(s))
+    }
+
+    pub fn update_project(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        repos: Option<&[Value]>,
+    ) -> ApiResult<Value> {
+        self.projects
+            .update(name, description, repos, self.git.as_ref())?;
+        self.projects.get(name, &|s| self.is_running(s))
+    }
+
+    pub fn delete_project(&self, name: &str, files: bool) -> ApiResult<()> {
+        self.projects.delete(name, files, &|s| self.is_running(s))
+    }
+
+    // ------------------------------------------------------------ sessions
+
+    pub fn create(
+        &self,
+        title: &str,
+        repos: &[Value],
+        colab: bool,
+        project: Option<&str>,
+        account: Option<&str>,
+        agent: &str,
+    ) -> ApiResult<Value> {
+        let kind = Kind::parse(agent)?;
+        let aid = account
+            .map(str::to_string)
+            .or_else(|| self.accounts.default_account(kind));
+        let aid = match aid {
+            Some(a) if self.accounts.account_dir(&a).is_ok() && self.accounts.present(&a) => a,
+            _ => {
+                return Err(ApiError::bad_request(if kind == Kind::Agy {
+                    "Sign in to agy first (Settings › Accounts)"
+                } else {
+                    "Set up pi first: a pi account with a provider (Settings › Accounts)"
+                }));
+            }
+        };
+        if self.accounts.kind(Some(&aid)) != kind {
+            return Err(ApiError::bad_request(format!(
+                "That account is {}'s, not {agent}'s",
+                self.accounts.kind(Some(&aid)).as_str()
+            )));
+        }
+        let colab = colab && kind == Kind::Agy; // Colab's MCP is agy's (Google's credential)
+        let project = project
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| ApiError::bad_request("Choose the session's project"))?;
+        if !self.projects.exists(project) {
+            return Err(ApiError::bad_request(format!("No project {project:?}")));
+        }
+        let sid = loop {
+            let s = jardin_core::ids::token_hex(4);
+            if !self.sessions_dir.join(&s).exists() {
+                break s;
+            }
+        };
+        let folder = self.sessions_dir.join(&sid);
+        std::fs::create_dir_all(folder.join("workspace"))?;
+        std::fs::create_dir_all(folder.join("guard"))?;
+        let sess = SafeDir::open(&folder).map_err(bad)?;
+        let state = sess.subdir("state", true).map_err(bad)?;
+        if kind == Kind::Agy {
+            self.accounts
+                .copy_identity(&aid, &state, Accounts::signin_files())?;
+        } else {
+            state.subdir("pi-sessions", true).map_err(bad)?;
+            state.subdir("pi-live", true).map_err(bad)?;
+        }
+        let now = jardin_core::time::now();
+        let t = title.trim();
+        self.db.exec(
+            "insert into code_sessions(id, title, title_auto, created, updated, repos, colab, state, project, account, agent) \
+             values(?,?,?,?,?,?,?, 'stopped', ?, ?, ?)",
+            jardin_store::params![sid, if t.is_empty() { "New session" } else { t }, i64::from(t.is_empty()), now, now, "[]", i64::from(colab), project, aid, agent],
+        )?;
+        let made = (|| -> ApiResult<()> {
+            for r in repos {
+                let s = |k| r.get(k).and_then(Value::as_str).unwrap_or("");
+                self.attach_repo(&sid, s("name"), s("base"), s("branch"))?;
+            }
+            self.write_instructions(&sid)?;
+            if kind == Kind::Agy {
+                let row = self.row(&sid)?;
+                setup::trust(&state, &self.cwd(&row))?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = made {
+            let _ = std::fs::remove_dir_all(&folder);
+            let _ = self.db.exec("delete from code_sessions where id=?", [&sid]);
+            return Err(e);
+        }
+        self.summary(&sid)
+    }
+
+    fn attach_repo(
+        &self,
+        sid: &str,
+        name: &str,
+        base: &str,
+        branch: &str,
+    ) -> ApiResult<SessionRepo> {
+        let row = self.row(sid)?;
+        if row.repos.iter().any(|r| r.name == name) {
+            return Err(ApiError::bad_request(format!(
+                "{name} is already in this session"
+            )));
+        }
+        if row.project.is_some() && projects::is_reserved(name) {
+            return Err(ApiError::bad_request(format!(
+                "A repository named {name} can't go in a project folder (the session's GEMINI.md or AGENTS.md is there)"
+            )));
+        }
+        self.git.path(name)?;
+        let base = if base.is_empty() {
+            self.git.default_branch(name)?
+        } else {
+            base.to_string()
+        };
+        static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9._-]+").unwrap());
+        let short = UNSAFE
+            .replace_all(branch, "-")
+            .trim_matches(|c| c == '-' || c == '.')
+            .to_string();
+        let branch = format!(
+            "session/{sid}/{}",
+            if short.is_empty() { "work" } else { &short }
+        );
+        let dest = self.sessions_dir.join(sid).join("workspace").join(name);
+        let sha = self.git.clone_repo(
+            name,
+            &dest,
+            &base,
+            &branch,
+            &format!("{} (session {sid})", row.agent),
+            &format!("{}-{sid}@local", row.agent),
+        )?;
+        let entry = SessionRepo {
+            name: name.to_string(),
+            base,
+            base_sha: sha,
+            branch,
+        };
+        let mut repos = row.repos.clone();
+        repos.push(entry.clone());
+        db::set(
+            &self.db,
+            sid,
+            &[("repos", serde_json::to_string(&repos)?.into())],
+        )?;
+        let row = self.row(sid)?;
+        let pr = SafeDir::open(&self.sessions_dir.join(sid).join("workspace"))
+            .and_then(|w| w.subdir(".pr", true))
+            .map_err(bad)?;
+        pr::write_repos(&row, &pr)?;
+        Ok(entry)
+    }
+
+    /// Another repository for the session. A running project session sees it in the project
+    /// folder from its next start (its mounts are made when it starts).
+    pub fn attach(&self, sid: &str, name: &str, base: &str, branch: &str) -> ApiResult<Value> {
+        let e = self.attach_repo(sid, name, base, branch)?;
+        self.write_instructions(sid)?;
+        Ok(serde_json::to_value(e)?)
+    }
+
+    fn write_instructions(&self, sid: &str) -> ApiResult<()> {
+        let row = self.row(sid)?;
+        let text = match &row.project {
+            Some(p) => {
+                let proj = self
+                    .projects
+                    .get(p, &|_| false)
+                    .unwrap_or_else(|_| json!({"name": p, "description": ""}));
+                let name = proj["name"].as_str().unwrap_or(p).to_string();
+                let about = proj["description"].as_str().unwrap_or("").to_string();
+                setup::instructions(&row, Some((&name, &about, &self.projects.path(p))))
+            }
+            None => setup::instructions(&row, None),
+        };
+        let ws = SafeDir::open(&self.sessions_dir.join(sid).join("workspace")).map_err(bad)?;
+        ws.write_atomic(setup::instructions_file(&row.agent), text.as_bytes())
+            .map_err(bad)
+    }
+
+    pub fn image(&self, sid: &str, path: &str) -> ApiResult<(Vec<u8>, &'static str)> {
+        let row = self.row(sid)?;
+        let ws = self.sessions_dir.join(sid).join("workspace");
+        if !ws.is_dir() {
+            return Err(ApiError::not_found("No such session"));
+        }
+        setup::image(&row, &self.cwd(&row), &ws, path)
+    }
+
+    pub fn update(&self, sid: &str, title: Option<&str>, colab: Option<bool>) -> ApiResult<Value> {
+        self.row(sid)?;
+        if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            let t: String = t.chars().take(120).collect();
+            db::set(
+                &self.db,
+                sid,
+                &[("title", t.into()), ("title_auto", 0.into())],
+            )?;
+        }
+        if let Some(c) = colab {
+            db::set(&self.db, sid, &[("colab", i64::from(c).into())])?;
+        }
+        self.summary(sid)
+    }
+
+    /// A stopped session signs in as another account from its next start: an agy session's
+    /// sign-in is replaced by a copy of that account's (its conversation, MCP servers and files
+    /// stay); a pi session uses the other account's configuration.
+    pub fn set_account(&self, sid: &str, aid: &str) -> ApiResult<Value> {
+        let row = self.row(sid)?;
+        if self.term(sid).is_some() {
+            return Err(ApiError::bad_request(
+                "Stop the session first: it changes accounts when it starts again",
+            ));
+        }
+        if self.accounts.account_dir(aid).is_err() || !self.accounts.present(aid) {
+            return Err(ApiError::bad_request(
+                "That account isn't signed in (Settings › Accounts)",
+            ));
+        }
+        let kind = self.accounts.kind(Some(aid));
+        if kind.as_str() != row.agent {
+            return Err(ApiError::bad_request(format!(
+                "That account is {}'s; this session runs {}",
+                kind.as_str(),
+                row.agent
+            )));
+        }
+        if row.account.as_deref() == Some(aid) {
+            return self.summary(sid);
+        }
+        if kind == Kind::Agy {
+            let state = SafeDir::open(&self.sessions_dir.join(sid))
+                .and_then(|d| d.subdir("state", true))
+                .map_err(bad)?;
+            self.accounts
+                .copy_identity(aid, &state, Accounts::identity_files())?;
+        }
+        db::set(&self.db, sid, &[("account", aid.into())])?;
+        tracing::info!(
+            session = sid,
+            account = aid,
+            "the session signs in as another account now"
+        );
+        self.summary(sid)
+    }
+
+    pub async fn delete(&self, sid: &str, files: bool) -> ApiResult<()> {
+        self.row(sid)?;
+        self.stop(sid, "deleted").await;
+        self.db
+            .exec("delete from code_sessions where id=?", [sid])?;
+        if files {
+            if let Ok(root) = SafeDir::open(&self.sessions_dir) {
+                let _ = root.remove_tree(sid);
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ running
+
+    /// Starts a session's agent (or the sign-in terminal, `sid == "account"`). Only ever because
+    /// you asked: a session never starts or resumes on its own.
+    pub async fn start(&self, sid: &str, cols: u16, rows: u16) -> ApiResult<Value> {
+        if self.term(sid).is_some() {
+            return Ok(json!({"ok": true, "already": true}));
+        }
+        let (agent, row) = if sid == "account" {
+            (
+                self.accounts
+                    .kind(self.signin_aid().as_deref())
+                    .as_str()
+                    .to_string(),
+                None,
+            )
+        } else {
+            let r = self.row(sid)?;
+            (r.agent.clone(), Some(r))
+        };
+        if sid != "account" && self.running_sessions() >= self.max_running() {
+            return Err(ApiError::bad_request(format!(
+                "{} sessions are running (Settings › Code allows {}); stop one first",
+                self.running_sessions(),
+                self.max_running()
+            )));
+        }
+        let folder = self.folder(sid)?;
+        std::fs::create_dir_all(folder.join("workspace"))?;
+        let cols = cols.clamp(40, 400);
+        let rows = rows.clamp(10, 200);
+        let mut env: Vec<(String, String)> = ["PATH", "LANG", "LC_ALL", "TZ"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+            .collect();
+        env.push(("TERM".into(), "xterm-256color".into()));
+        env.push(("AGY_SESSION".into(), folder.to_string_lossy().into()));
+        env.push(("AGY_SESSION_ID".into(), sid.into()));
+        env.push((
+            "JARDIN_NIX_DAEMON".into(),
+            if self.nix_daemon() { "1" } else { "0" }.into(),
+        ));
+        let mut args: Vec<String> = Vec::new();
+        let account = if sid == "account" {
+            self.signin_aid()
+        } else {
+            row.as_ref().and_then(|r| r.account.clone())
+        };
+
+        let mut guard = None;
+        let program;
+        if agent == "pi" {
+            let p = self.pi();
+            if p["path"].as_str().unwrap_or("").is_empty() || p["sandbox"].is_null() {
+                return Err(ApiError::bad_request(
+                    "pi or its sandbox (jardin-pi-sandbox) isn't installed here (run the server with nix run .#server)",
+                ));
+            }
+            program = p["sandbox"].as_str().unwrap_or_default().to_string();
+            let aid = account.clone().filter(|a| ACCOUNT_ID.is_match(a) && self.accounts.kind(Some(a)) == Kind::Pi).ok_or_else(|| {
+                ApiError::bad_request("The session has no pi account any more: choose one for it (Settings › Accounts has them)")
+            })?;
+            if let Some(row) = &row {
+                if let Some(c) = &row.conversation {
+                    if self.conv_path(row, Some(c)).is_some() {
+                        args = vec!["--session".into(), c.clone()];
+                    }
+                }
+                self.write_instructions(sid)?;
+                env.extend(self.write_mounts(row)?);
+            } else {
+                args = vec!["--no-session".into()];
+            }
+            let sess = SafeDir::open(&folder).map_err(bad)?;
+            let st = sess.subdir("state", true).map_err(bad)?;
+            st.subdir("pi-sessions", true).map_err(bad)?;
+            st.subdir("pi-live", true)
+                .map_err(bad)?
+                .remove_file(jardin_agents::piconv::LIVE)
+                .map_err(bad)?;
+            let ports = self.accounts.local_ports(&aid);
+            env.push(("PI_SESSION".into(), folder.to_string_lossy().into()));
+            env.push((
+                "PI_AGENT_DIR".into(),
+                self.accounts.pi_dir(&aid)?.to_string_lossy().into(),
+            ));
+            env.push((
+                "PI_LIVE_EXT".into(),
+                self.opts.pi_live_ext.to_string_lossy().into(),
+            ));
+            env.push((
+                "JARDIN_PI_PORTS".into(),
+                ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ));
+            if let Some(pi) = &self.opts.pi_bin {
+                env.push(("JARDIN_PI_BIN".into(), pi.to_string_lossy().into()));
+            }
+        } else {
+            let a = self.agy();
+            let path = a["path"].as_str().unwrap_or("");
+            if path.is_empty() {
+                return Err(ApiError::bad_request(
+                    "agy isn't installed here (run the server with nix run .#server)",
+                ));
+            }
+            if a["verified"] != true {
+                let sha = a["sha256"]
+                    .as_str()
+                    .map(|s| s[..12.min(s.len())].to_string())
+                    .unwrap_or_default();
+                return Err(ApiError::bad_request(format!(
+                    "This agy ({path}) isn't the build the telemetry guard was checked against (sha256 {sha}…): refusing to run it"
+                )));
+            }
+            program = a["sandbox"]
+                .as_str()
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "The code sandbox (jardin-agy-sandbox) isn't installed (nix run .#server)",
+                    )
+                })?
+                .to_string();
+            env.push(("JARDIN_AGY_BIN".into(), path.into()));
+            let sess = SafeDir::open(&folder).map_err(bad)?;
+            let state = sess.subdir("state", true).map_err(bad)?;
+            let mut colab = false;
+            if let Some(row) = &row {
+                if state
+                    .kind("local/share/keyrings/login.keyring")
+                    .map_err(bad)?
+                    .is_none()
+                {
+                    // No sign-in of its own (it was forgotten in the folder): its account's.
+                    match &row.account {
+                        Some(a)
+                            if self.accounts.account_dir(a).is_ok() && self.accounts.present(a) =>
+                        {
+                            self.accounts
+                                .copy_identity(a, &state, Accounts::identity_files())?;
+                        }
+                        _ => {
+                            return Err(ApiError::bad_request(
+                                "The session isn't signed in to agy: choose an account for it (Settings › Accounts has them)",
+                            ));
+                        }
+                    }
+                }
+                colab = row.colab;
+                // agy never stops to ask for a permission: the session's sandbox and guard are
+                // the boundary, not agy's prompts (declared in the session's summary).
+                args.push(consts::SKIP_PERMISSIONS.into());
+                if let Some(c) = &row.conversation {
+                    args.push("--conversation".into());
+                    args.push(c.clone());
+                }
+                self.write_instructions(sid)?;
+                env.extend(self.write_mounts(row)?);
+                setup::trust(&state, &self.cwd(row))?;
+                let ws = sess.subdir("workspace", true).map_err(bad)?;
+                setup::mcp_config(&state, &ws, colab)?;
+                if colab && self.accounts.colab_file(row.account.as_deref()).is_file() {
+                    env.push((
+                        "AGY_COLAB_CREDS".into(),
+                        self.accounts
+                            .colab_file(row.account.as_deref())
+                            .to_string_lossy()
+                            .into(),
+                    ));
+                }
+            }
+            let g = guard::GuardSession::start(
+                &folder,
+                &self.ca_dir,
+                colab,
+                sid == "account",
+                a["sha256"].as_str(),
+            )
+            .await
+            .map_err(|e| ApiError::bad_request(format!("The guard didn't start: {e:#}")))?;
+            env.push((
+                "AGY_GUARD_SOCK".into(),
+                folder.join("guard/guard.sock").to_string_lossy().into(),
+            ));
+            env.push(("AGY_GUARD_CA".into(), g.ca_cert().to_string_lossy().into()));
+            guard = Some(g);
+        }
+        let how = Spawn {
+            program,
+            args,
+            env,
+            cwd: folder.clone(),
+            cols,
+            rows,
+        };
+        let t = match Term::spawn(sid, &folder, &agent, account, how) {
+            Ok(t) => t,
+            Err(e) => {
+                if let Some(g) = guard {
+                    g.stop().await;
+                }
+                return Err(ApiError::bad_request(format!(
+                    "The session didn't start: {e:#}"
+                )));
+            }
+        };
+        *t.guard.lock().await = guard;
+        lock(&self.terms).insert(sid.to_string(), t.clone());
+        if let Some(row) = &row {
+            if row.ledger_since.is_none() {
+                db::set(&self.db, sid, &[("ledger_since", t.started.into())])?;
+            }
+            db::set(
+                &self.db,
+                sid,
+                &[
+                    ("state", "running".into()),
+                    ("detail", Value::Null),
+                    ("exit_code", Value::Null),
+                    ("last_active", t.started.into()),
+                ],
+            )?;
+            self.notify(sid);
+        }
+        let task = tokio::spawn(self.arc().watch(t.clone()));
+        *lock(&t.watch) = Some(task);
+        Ok(json!({"ok": true}))
+    }
+
+    fn write_mounts(&self, row: &SessionRow) -> ApiResult<Vec<(String, String)>> {
+        let folder = self.sessions_dir.join(&row.id);
+        let _ = std::fs::remove_file(folder.join("shared.tsv")); // shared folders, before projects
+        let Some(project) = &row.project else {
+            let _ = std::fs::remove_file(folder.join("mounts.tsv"));
+            return Ok(Vec::new());
+        };
+        let p = self.projects.path(project);
+        let mounts = setup::mounts(row, &p, &folder.join("workspace"))?;
+        let text: String = mounts
+            .iter()
+            .map(|(m, a, b)| format!("{m}\t{a}\t{b}\n"))
+            .collect();
+        std::fs::write(folder.join("mounts.tsv"), text)?;
+        Ok(vec![
+            ("AGY_CWD".into(), p.to_string_lossy().into()),
+            ("AGY_PR_DIR".into(), consts::PR_AT.into()),
+        ])
+    }
+
+    /// agy in a terminal, in its sandbox, to sign in an account (agy), or set one up (pi: /login,
+    /// /model): a new one, or one again.
+    pub async fn start_signin(
+        &self,
+        aid: Option<&str>,
+        cols: u16,
+        rows: u16,
+        kind: &str,
+    ) -> ApiResult<String> {
+        if self.term("account").is_some() {
+            if self.signin_aid().as_deref() == aid && aid.is_some() {
+                return Ok(aid.unwrap_or_default().to_string());
+            }
+            return Err(ApiError::bad_request(
+                "A sign-in terminal is already open: finish it (Done) first",
+            ));
+        }
+        let new = aid.is_none();
+        let aid = match aid {
+            Some(a) => a.to_string(),
+            None => self.accounts.new_account("", Kind::parse(kind)?)?,
+        };
+        self.accounts.account_dir(&aid)?;
+        *lock(&self.signin) = Signin {
+            aid: Some(aid.clone()),
+            new,
+        };
+        if let Err(e) = self.start("account", cols, rows).await {
+            if new && !self.accounts.present(&aid) {
+                let _ = SafeDir::open(&self.accounts.dir).and_then(|d| d.remove_tree(&aid));
+            }
+            *lock(&self.signin) = Signin::default();
+            return Err(e);
+        }
+        Ok(aid)
+    }
+
+    pub fn signin_account(&self) -> Option<String> {
+        self.signin_aid()
+    }
+
+    /// Stops a session's agent: SIGTERM to its process group, SIGKILL after 5 s.
+    pub async fn stop(&self, sid: &str, reason: &str) {
+        let Some(t) = self.term(sid) else { return };
+        t.stopping.store(true, Ordering::SeqCst);
+        {
+            let mut r = lock(&t.reason);
+            if r.is_none() {
+                *r = Some(reason.to_string());
+            }
+        }
+        if t.running() {
+            t.signal(rustix::process::Signal::TERM);
+            if !t.wait_exit(Duration::from_secs(5)).await {
+                t.signal(rustix::process::Signal::KILL);
+                t.wait_exit(Duration::from_secs(5)).await;
+            }
+        }
+        self.ended(&t).await;
+    }
+
+    pub async fn shutdown(&self) {
+        let sids: Vec<String> = lock(&self.terms).keys().cloned().collect();
+        for s in sids {
+            self.stop(&s, "The server stopped").await;
+        }
+    }
+
+    async fn ended(&self, t: &Arc<Term>) {
+        {
+            let mut terms = lock(&self.terms);
+            if !terms.get(&t.sid).is_some_and(|x| Arc::ptr_eq(x, t)) {
+                return;
+            }
+            terms.remove(&t.sid);
+        }
+        let code = t.exited().flatten();
+        if t.sid != "account" {
+            if t.agent == "agy" {
+                guarded(&t.sid, "log", || self.read_log(t));
+            }
+            guarded(&t.sid, "pr", || self.take_prs(t));
+            guarded(&t.sid, "inputs", || self.reconcile(t));
+        }
+        if let Some(g) = t.guard.lock().await.take() {
+            // Keep its last state for the session's shield.
+            let _ = std::fs::write(
+                t.folder.join("guard/guard-state.json"),
+                g.summary().to_string(),
+            );
+            g.stop().await;
+        }
+        if let Some(w) = lock(&t.watch).take() {
+            if tokio::task::try_id() != Some(w.id()) {
+                w.abort();
+            }
+        }
+        let reason = lock(&t.reason).clone().unwrap_or_else(|| match code {
+            Some(0) => format!("{} ended", t.agent),
+            c => format!(
+                "{} ended (exit code {})",
+                t.agent,
+                c.map(|c| c.to_string()).unwrap_or_else(|| "none".into())
+            ),
+        });
+        t.tell(json!({"type": "exit", "code": code, "reason": reason}));
+        if t.sid != "account" {
+            if let Ok(row) = self.row(&t.sid) {
+                if let Some(p) = &row.project {
+                    let mut used = Vec::new();
+                    let mut others = false;
+                    for o in lock(&self.terms).values() {
+                        if let Ok(or) = self.row(&o.sid) {
+                            if or.project == row.project {
+                                others = true;
+                                used.extend(or.repos.iter().map(|r| r.name.clone()));
+                            }
+                        }
+                    }
+                    setup::tidy_project(&row, &self.projects.path(p), &used, others);
+                }
+            }
+            let _ = db::set(
+                &self.db,
+                &t.sid,
+                &[
+                    ("state", "stopped".into()),
+                    ("detail", reason.into()),
+                    ("exit_code", code.into()),
+                ],
+            );
+            self.notify(&t.sid);
+        } else {
+            let s = std::mem::take(&mut *lock(&self.signin));
+            if let Some(aid) = s.aid {
+                if s.new && self.accounts.account_dir(&aid).is_ok() && !self.accounts.present(&aid)
+                {
+                    let _ = SafeDir::open(&self.accounts.dir).and_then(|d| d.remove_tree(&aid));
+                }
+            }
+            self.notify_accounts();
+        }
+    }
+
+    /// Watches a running session: its exit, agy's guard, its screen or pi's live file, its log,
+    /// its pr requests, its conversation, and whether everything it received was sent by you.
+    /// It never writes to the agent.
+    async fn watch(self: Arc<Self>, t: Arc<Term>) {
+        let mut tick: u64 = 0;
+        let mut last_state = Value::Null;
+        let mut last_guard = Value::Null;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            tick += 1;
+            if !t.running() {
+                self.ended(&t).await;
+                return;
+            }
+            let st = guarded(&t.sid, "screen", || {
+                if t.agent == "pi" {
+                    self.pi_state(&t)
+                } else {
+                    serde_json::to_value(termstate::read(&t.lines())).unwrap_or(Value::Null)
+                }
+            });
+            *lock(&t.state) = st.clone();
+            let mut g = Value::Null;
+            if t.agent == "agy" {
+                if let Some(gs) = t.guard.lock().await.as_ref() {
+                    g = gs.summary();
+                }
+                let aid = if t.sid == "account" {
+                    self.signin_aid()
+                } else {
+                    t.account.clone()
+                };
+                if self.accounts.note_telemetry(
+                    aid.as_deref(),
+                    g["telemetry_ok"] == true,
+                    g["telemetry_on"] == true,
+                    g["violation"].as_str(),
+                ) {
+                    self.notify_accounts();
+                }
+                if let Some(v) = g["violation"].as_str() {
+                    *lock(&t.reason) = Some(format!("Stopped by the guard: {v}"));
+                    let me = self.clone();
+                    let sid = t.sid.clone();
+                    tokio::spawn(async move { me.stop(&sid, "Stopped by the guard").await });
+                    return;
+                }
+            }
+            if t.sid == "account" {
+                if st != last_state {
+                    last_state = st.clone();
+                    t.tell(json!({"type": "state", "state": st}));
+                }
+                let now = json!([g["telemetry_ok"], g["telemetry_on"], g["checked_at"]]);
+                if t.agent == "agy" && now != last_guard {
+                    last_guard = now;
+                    t.tell(json!({"type": "guard", "guard": g}));
+                }
+                continue;
+            }
+            if t.agent == "agy" && tick % 3 == 0 {
+                guarded(&t.sid, "log", || self.read_log(&t));
+            }
+            if t.agent == "pi" {
+                guarded(&t.sid, "pi", || self.follow_pi(&t, &st));
+            }
+            if t.agent == "pi" || tick % 2 == 0 {
+                guarded(&t.sid, "pr", || self.take_prs(&t));
+            }
+            if t.clients.load(Ordering::Relaxed) > 0 {
+                guarded(&t.sid, "chat", || self.push_steps(&t, false));
+            } else if t.agent == "pi" {
+                guarded(&t.sid, "chat", || self.poll_steps(&t)); // read on, for the title
+            }
+            if t.agent == "pi" {
+                guarded(&t.sid, "title", || self.pi_title(&t));
+            }
+            if tick % 5 == 0 {
+                guarded(&t.sid, "inputs", || self.reconcile(&t));
+            }
+            let guard_now = json!([g["telemetry_ok"], g["violation"]]);
+            if st != last_state || guard_now != last_guard {
+                last_state = st.clone();
+                last_guard = guard_now;
+                let _ = db::set(
+                    &self.db,
+                    &t.sid,
+                    &[("last_active", jardin_core::time::now().into())],
+                );
+                self.notify(&t.sid);
+                t.tell(json!({"type": "state", "state": st}));
+            }
+        }
+    }
+
+    /// What pi is doing, from its extension's live file (pi doesn't ask on its screen).
+    fn pi_state(&self, t: &Term) -> Value {
+        let live = SafeDir::open(&t.folder)
+            .and_then(|d| d.subdir("state/pi-live", false))
+            .ok()
+            .and_then(|d| d.read(jardin_agents::piconv::LIVE, 8 << 20).ok().flatten())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .filter(Value::is_object);
+        let Some(live) = live else {
+            return json!({"state": "starting", "detail": null});
+        };
+        let mut st = json!({"state": if live["state"] == "working" { "working" } else { "idle" }, "detail": null});
+        if let Some(m) = live["model"].as_str() {
+            st["model"] = m.into();
+        }
+        if let Some(c) = live["sessionId"].as_str() {
+            st["conversation"] = c.into();
+        }
+        st
+    }
+
+    fn follow_pi(&self, t: &Term, st: &Value) {
+        let Ok(row) = self.row(&t.sid) else { return };
+        let mut conv = st["conversation"].as_str().map(str::to_string);
+        if conv.is_none() {
+            let dir = t.folder.join("state/pi-sessions");
+            conv = jardin_agents::piconv::newest(&dir).and_then(|p| {
+                CONV_ID
+                    .find(&p.file_stem().unwrap_or_default().to_string_lossy())
+                    .map(|m| m.as_str().to_string())
+            });
+        }
+        if let Some(c) =
+            conv.filter(|c| CONV_ID.is_match(c) && Some(c) != row.conversation.as_ref())
+        {
+            if self.conv_path(&row, Some(&c)).is_some() {
+                let _ = db::set(&self.db, &t.sid, &[("conversation", c.into())]);
+            }
+        }
+    }
+
+    fn pi_title(&self, t: &Term) {
+        let Ok(row) = self.row(&t.sid) else { return };
+        if !row.title_auto {
+            return;
+        }
+        let title = lock(&t.conv).as_ref().and_then(|c| c.title());
+        if let Some(title) = agylog::title_from(title.as_deref()).filter(|x| *x != row.title) {
+            let _ = db::set(&self.db, &t.sid, &[("title", title.into())]);
+            self.notify(&t.sid);
+        }
+    }
+
+    /// Reads on in agy's newest log: the conversation (to resume), a title, every input agy got.
+    fn read_log(&self, t: &Term) {
+        let Ok(state) = SafeDir::open(&t.folder).and_then(|d| d.subdir("state", false)) else {
+            return;
+        };
+        let Ok(logs) = state.subdir(AGY_LOGS, false) else {
+            return;
+        };
+        let mut newest: Option<(f64, String)> = None;
+        for (name, kind) in logs.list().unwrap_or_default() {
+            if kind != rustix::fs::FileType::RegularFile
+                || !name.starts_with("cli-")
+                || !name.ends_with(".log")
+            {
+                continue;
+            }
+            let Ok(f) = logs.open_file(&name) else {
+                continue;
+            };
+            let m = f
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            if m >= t.started - 5.0 && newest.as_ref().is_none_or(|(n, _)| m >= *n) {
+                newest = Some((m, name));
+            }
+        }
+        let Some((_, name)) = newest else { return };
+        let mut follow = lock(&t.log);
+        let path = logs.display(&name);
+        if follow.path.as_ref() != Some(&path) {
+            *follow = LogFollow {
+                path: Some(path),
+                pos: 0,
+                log: follow.log.take(),
+            };
+        }
+        let Ok(mut f) = logs.open_file(&name) else {
+            return;
+        };
+        if f.seek(SeekFrom::Start(follow.pos)).is_err() {
+            return;
+        }
+        let mut chunk = Vec::new();
+        let _ = (&mut f).take(16 << 20).read_to_end(&mut chunk);
+        let Some(cut) = chunk.iter().rposition(|b| *b == b'\n').map(|i| i + 1) else {
+            return;
+        };
+        follow.pos += cut as u64;
+        let text = String::from_utf8_lossy(&chunk[..cut]).into_owned();
+        let log = agylog::parse(text.lines(), None, follow.log.take());
+        let conversation = log.conversation.clone();
+        let first = log.first_input.clone();
+        follow.log = Some(log);
+        drop(follow);
+        let Ok(row) = self.row(&t.sid) else { return };
+        let mut cols: Vec<(&'static str, Value)> = Vec::new();
+        if let Some(c) = conversation.filter(|c| Some(c) != row.conversation.as_ref()) {
+            cols.push(("conversation", c.into()));
+        }
+        if row.title_auto {
+            if let Some(title) = agylog::title_from(first.as_deref()).filter(|x| *x != row.title) {
+                cols.push(("title", title.into()));
+            }
+        }
+        let _ = db::set(&self.db, &t.sid, &cols);
+    }
+
+    fn take_prs(&self, t: &Term) {
+        let Ok(row) = self.row(&t.sid) else { return };
+        let Ok(pr) = SafeDir::open(&t.folder.join("workspace")).and_then(|w| w.subdir(".pr", true))
+        else {
+            return;
+        };
+        let outcomes = pr::take(&row, &pr, &t.folder.join("pr-private"), self.git.as_ref());
+        if outcomes.is_empty() {
+            return;
+        }
+        let mut error = None;
+        for o in outcomes {
+            match o {
+                pr::Outcome::Pr(v) => self.ui.send(json!({"type": "prs", "pr": v})),
+                pr::Outcome::Refused { repo, error: e } => error = Some((repo, e)),
+            }
+        }
+        pr::write_status(
+            &row,
+            &pr,
+            self.git.as_ref(),
+            error.as_ref().map(|(r, e)| (r.as_str(), e.as_str())),
+        );
+    }
+
+    /// Inputs the agent recorded receiving that no person sent from this app, kept in the
+    /// session's folder (outside the sandbox) and counted in its summary.
+    fn reconcile(&self, t: &Term) {
+        let received: Vec<Received> = if t.agent == "agy" {
+            lock(&t.log)
+                .log
+                .as_ref()
+                .map(|l| {
+                    l.inputs_seen
+                        .iter()
+                        .map(|i| Received {
+                            at: i.at,
+                            text: i.text.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            let mut conv = lock(&t.conv);
+            conv.as_mut()
+                .map(|c| {
+                    c.user_inputs()
+                        .into_iter()
+                        .filter_map(|u| u.at.map(|at| Received { at, text: u.text }))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let ledger = t.ledger_tail(20_000);
+        let unmatched = jardin_provenance::reconcile(&ledger, &received, t.started);
+        let n = unmatched.len();
+        // The list first, then the count: whoever sees the count can read the list.
+        if let Ok(text) = serde_json::to_string(&unmatched) {
+            let tmp = t.folder.join("unmatched.json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, t.folder.join("unmatched.json"));
+            }
+        }
+        let before = t.unmatched.swap(n, Ordering::Relaxed);
+        if n != before {
+            if n > before {
+                tracing::warn!(session = %t.sid, unmatched = n, "the agent received input that wasn't sent from this app");
+            }
+            let _ = db::set(&self.db, &t.sid, &[("unmatched_inputs", (n as i64).into())]);
+            self.notify(&t.sid);
+        }
+    }
+
+    /// The session's input ledger (newest `limit`) and the inputs nobody sent.
+    pub fn inputs(&self, sid: &str, limit: usize) -> ApiResult<Value> {
+        self.row(sid)?;
+        let folder = self.folder(sid)?;
+        let entries = jardin_provenance::ledger_read(&folder.join("inputs.jsonl"), limit)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let entries: Vec<Value> = entries
+            .into_iter()
+            .rev()
+            .map(|e| json!({"seq": e.seq, "at": e.at, "class": e.class, "len": e.len, "sha256": e.sha256, "client": e.client, "preview": e.preview}))
+            .collect();
+        let unmatched: Value = std::fs::read_to_string(folder.join("unmatched.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(json!([]));
+        let intact = jardin_provenance::Ledger::verify(&folder.join("inputs.jsonl"))
+            .ok()
+            .flatten()
+            .is_none();
+        Ok(json!({"entries": entries, "unmatched": unmatched, "intact": intact}))
+    }
+
+    // ------------------------------------------------------------ the chat view
+
+    /// The session's conversation file: agy's `conversations/<id>.db`, pi's `<time>_<id>.jsonl`
+    /// (in its own folder of conversations). None while there is none. Checked to be a regular
+    /// file reached without symlinks: the agent's state is the agent's to write.
+    fn conv_path(&self, row: &SessionRow, conv: Option<&str>) -> Option<PathBuf> {
+        let conv = conv
+            .or(row.conversation.as_deref())
+            .filter(|c| CONV_ID.is_match(c) && c.len() == 36)?;
+        let state = SafeDir::open(&self.sessions_dir.join(&row.id))
+            .and_then(|d| d.subdir("state", false))
+            .ok()?;
+        if row.agent == "pi" {
+            let dir = state.subdir("pi-sessions", false).ok()?;
+            let mut found = Vec::new();
+            find_named(&dir, "", &format!("_{conv}.jsonl"), 3, &mut found);
+            found.sort();
+            return found.pop().map(|rel| dir.display(&rel));
+        }
+        let rel = format!("{AGY_CONVS}/{conv}.db");
+        matches!(
+            state.kind(&rel),
+            Ok(Some(rustix::fs::FileType::RegularFile))
+        )
+        .then(|| state.display(&rel))
+    }
+
+    fn open_conversation(&self, sid: &str, path: PathBuf) -> AnyConversation {
+        let live = (path.extension().is_some_and(|e| e == "jsonl")).then(|| {
+            self.sessions_dir
+                .join(sid)
+                .join("state/pi-live")
+                .join(jardin_agents::piconv::LIVE)
+        });
+        AnyConversation::open(path, live)
+    }
+
+    pub fn chat(&self, sid: &str) -> ApiResult<Value> {
+        let row = self.row(sid)?;
+        let Some(p) = self.conv_path(&row, None) else {
+            return Ok(json!({"conversation": null, "agent": row.agent, "steps": []}));
+        };
+        let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let mut c = self.open_conversation(sid, p);
+        let steps: Vec<Value> = c
+            .changes()
+            .into_iter()
+            .filter(|ch| !ch.is_gone())
+            .map(|ch| serde_json::to_value(ch).unwrap_or(Value::Null))
+            .collect();
+        Ok(json!({"conversation": stem, "agent": row.agent, "steps": steps}))
+    }
+
+    pub fn chat_step(&self, sid: &str, eid: &str) -> ApiResult<Value> {
+        let row = self.row(sid)?;
+        let p = self
+            .conv_path(&row, None)
+            .ok_or_else(|| ApiError::not_found("No such step in the conversation"))?;
+        let mut c = self.open_conversation(sid, p);
+        c.full(eid)
+            .map(|e| e.to_json())
+            .ok_or_else(|| ApiError::not_found("No such step in the conversation"))
+    }
+
+    /// Reads what changed in the session's conversation into its steps: whether it is another
+    /// conversation now, and the changes.
+    fn poll_steps(&self, t: &Term) -> (bool, Vec<Value>) {
+        let Ok(row) = self.row(&t.sid) else {
+            return (false, Vec::new());
+        };
+        let conv = if t.agent == "agy" {
+            lock(&t.log)
+                .log
+                .as_ref()
+                .and_then(|l| l.conversation.clone())
+        } else {
+            lock(&t.state)["conversation"].as_str().map(str::to_string)
+        };
+        let Some(p) = self.conv_path(&row, conv.as_deref()) else {
+            return (false, Vec::new());
+        };
+        let mut c = lock(&t.conv);
+        let mut reset = false;
+        if c.as_ref().is_none_or(|x| x.path() != p) {
+            reset = c.is_some();
+            *c = Some(self.open_conversation(&t.sid, p));
+            lock(&t.steps).clear();
+        }
+        let changes = c.as_mut().map(|x| x.changes()).unwrap_or_default();
+        let mut steps = lock(&t.steps);
+        let mut out = Vec::new();
+        for ch in changes {
+            let v = serde_json::to_value(&ch).unwrap_or(Value::Null);
+            if ch.is_gone() {
+                steps.remove(ch.id());
+            } else {
+                steps.insert(ch.id().to_string(), v.clone());
+            }
+            out.push(v);
+        }
+        (reset, out)
+    }
+
+    fn sorted_steps(t: &Term) -> Vec<Value> {
+        let mut v: Vec<Value> = lock(&t.steps).values().cloned().collect();
+        v.sort_by_key(|s| s["seq"].as_i64().unwrap_or(0));
+        v
+    }
+
+    fn push_steps(&self, t: &Term, force_reset: bool) {
+        let (reset, changes) = self.poll_steps(t);
+        if !(reset || force_reset || !changes.is_empty()) {
+            return;
+        }
+        if reset || force_reset {
+            t.tell(json!({"type": "steps", "reset": true, "steps": Self::sorted_steps(t)}));
+        } else {
+            t.tell(json!({"type": "steps", "steps": changes}));
+        }
+    }
+
+    // ------------------------------------------------------------ terminal clients
+
+    /// A terminal client that just came: what it needs first, and the streams to follow.
+    pub fn attach_client(&self, sid: &str) -> Option<ClientFeed> {
+        let t = self.term(sid)?;
+        t.clients.fetch_add(1, Ordering::Relaxed);
+        let output = t.subscribe_output();
+        let events = t.subscribe_events();
+        let steps = if sid == "account" {
+            None
+        } else {
+            self.poll_steps(&t);
+            let conv = lock(&t.conv).as_ref().map(|c| {
+                c.path()
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            Some(
+                json!({"type": "steps", "reset": true, "conversation": conv, "agent": t.agent, "steps": Self::sorted_steps(&t)}),
+            )
+        };
+        Some(ClientFeed {
+            state: lock(&t.state).clone(),
+            guard: (sid == "account").then(|| self.guard_state(sid)),
+            scrollback: t.scrollback(),
+            output,
+            events,
+            steps,
+        })
+    }
+
+    pub fn detach_client(&self, sid: &str) {
+        if let Some(t) = self.term(sid) {
+            t.clients.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn exists(&self, sid: &str) -> bool {
+        self.folder(sid).is_ok() && (sid == "account" || self.row(sid).is_ok())
+    }
+
+    fn running_term(&self, sid: &str) -> ApiResult<Arc<Term>> {
+        self.term(sid)
+            .filter(|t| t.running())
+            .ok_or_else(|| ApiError::bad_request("The session isn't running"))
+    }
+
+    /// Keys, a paste, or the terminal's own reply, from the terminal view: written as they are.
+    pub async fn submit(&self, input: HumanInput) -> ApiResult<()> {
+        if !term::is_terminal_class(input.class()) {
+            return Err(ApiError::bad_request("not terminal input"));
+        }
+        let t = self.running_term(input.session())?;
+        t.write(input, Written::AsIs).await.map_err(bad)
+    }
+
+    /// Your message from the chat view, into the agent's prompt: pasted (as a terminal pastes,
+    /// when the agent has bracketed paste on), then Enter. A /command is typed, so the agent's
+    /// menu takes it.
+    pub async fn send_message(&self, input: HumanInput) -> ApiResult<()> {
+        if input.class() != InputClass::Message {
+            return Err(ApiError::bad_request("not a message"));
+        }
+        let t = self.running_term(input.session())?;
+        let raw = input.text().replace("\r\n", "\n").replace('\r', "\n");
+        let text = CONTROL.replace_all(&raw, "").trim_matches('\n').to_string();
+        if text.trim().is_empty() {
+            return Err(ApiError::bad_request("Nothing to send"));
+        }
+        if text.len() > 200_000 {
+            return Err(ApiError::bad_request(format!(
+                "That's too long to paste into {}",
+                t.agent
+            )));
+        }
+        if t.agent == "agy" {
+            let st = termstate::read(&t.lines());
+            if matches!(
+                st.state,
+                termstate::State::Choice | termstate::State::Trust | termstate::State::Signin
+            ) {
+                return Err(ApiError::bad_request(
+                    "agy is asking you something first: answer it, or press Esc",
+                ));
+            }
+        }
+        let (paste, _) = t.modes();
+        let command = text.starts_with('/') && !text.contains('\n');
+        if text.contains('\n') && !paste {
+            return Err(ApiError::bad_request(format!(
+                "{} hasn't switched on bracketed paste, so a line break would send your message early: send it as one line, or use the terminal",
+                t.agent
+            )));
+        }
+        let bytes = if command || !paste {
+            text.into_bytes()
+        } else {
+            [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
+        };
+        t.write(input, Written::Message(bytes)).await.map_err(bad)
+    }
+
+    /// A click on one of the options agy shows: the arrow keys from the highlighted one to it,
+    /// then Enter. Only if the screen still shows that question with that option.
+    pub async fn choose(
+        &self,
+        input: HumanInput,
+        index: usize,
+        question: Option<&str>,
+    ) -> ApiResult<()> {
+        if input.class() != InputClass::Choice {
+            return Err(ApiError::bad_request("not a choice"));
+        }
+        let t = self.running_term(input.session())?;
+        if t.agent != "agy" {
+            return Err(ApiError::bad_request("Answer it in the terminal"));
+        }
+        let st = termstate::read(&t.lines());
+        let label = input.text();
+        let ok = st.choice.as_ref().is_some_and(|c| {
+            c.question.as_deref() == question
+                && index < c.options.len()
+                && c.options[index] == label
+        });
+        let Some(choice) = st.choice.filter(|_| ok) else {
+            return Err(ApiError::bad_request(
+                "agy's screen has changed since: look again",
+            ));
+        };
+        let (_, app) = t.modes();
+        let moves = index as i64 - choice.selected as i64;
+        let mut keys: Vec<Vec<u8>> = (0..moves.unsigned_abs())
+            .map(|_| arrow(moves < 0, app))
+            .collect();
+        keys.push(b"\r".to_vec());
+        t.write(input, Written::Keys(keys)).await.map_err(bad)
+    }
+
+    pub fn resize(&self, sid: &str, cols: u16, rows: u16) {
+        if let Some(t) = self.term(sid) {
+            t.resize(cols, rows);
+        }
+    }
+
+    pub fn ui(&self) -> &UiHub {
+        &self.ui
+    }
+}
+
+/// What the repositories ask code sessions (jardin-git's `SessionLink`): which running sessions
+/// use a repository (it isn't deleted then), and telling a session's agent, through `pr status`,
+/// that one of its pull requests changed here (you merged it, declined its merge request).
+struct Link(Weak<Code>);
+
+impl jardin_git::SessionLink for Link {
+    fn running_sessions_using(&self, repo: &str) -> Vec<String> {
+        let Some(code) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        let sids: Vec<String> = lock(&code.terms)
+            .values()
+            .filter(|t| t.sid != "account" && t.running())
+            .map(|t| t.sid.clone())
+            .collect();
+        sids.into_iter()
+            .filter(|s| {
+                code.row(s)
+                    .is_ok_and(|r| r.repos.iter().any(|x| x.name == repo))
+            })
+            .collect()
+    }
+
+    fn pull_request_changed(&self, session: &str) {
+        let Some(code) = self.0.upgrade() else { return };
+        let Ok(row) = code.row(session) else { return };
+        if let Ok(pr) = SafeDir::open(&code.sessions_dir.join(session).join("workspace"))
+            .and_then(|w| w.subdir(".pr", true))
+        {
+            pr::write_status(&row, &pr, code.git.as_ref(), None);
+        }
+    }
+}
+
+impl Code {
+    /// For [`jardin_git::GitStore::link_sessions`].
+    pub fn session_link(&self) -> Arc<dyn jardin_git::SessionLink> {
+        Arc::new(Link(self.me.clone()))
+    }
+}
+
+/// Runs one step of a session's watch, so a reader that fails (a file in a shape nobody
+/// expected) is logged, not the end of watching the session (and of noticing it exit).
+fn guarded<T: Default>(sid: &str, what: &str, f: impl FnOnce() -> T) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = e
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| e.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            tracing::error!(session = sid, step = what, error = %msg, "a session watch step failed");
+            T::default()
+        }
+    }
+}
+
+/// Files beneath `dir` whose name ends with `suffix`, at most `depth` folders down, without
+/// following symlinks (pi keeps sessions in a folder per working folder).
+fn find_named(dir: &SafeDir, prefix: &str, suffix: &str, depth: usize, out: &mut Vec<String>) {
+    let here = if prefix.is_empty() {
+        None
+    } else {
+        dir.subdir(prefix, false).ok()
+    };
+    let list = match &here {
+        Some(d) => d.list(),
+        None => dir.list(),
+    };
+    for (name, kind) in list.unwrap_or_default() {
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if kind == rustix::fs::FileType::RegularFile && name.ends_with(suffix) {
+            out.push(rel);
+        } else if kind == rustix::fs::FileType::Directory && depth > 0 {
+            find_named(dir, &rel, suffix, depth - 1, out);
+        }
+    }
+}
+
+/// The JSON of a step change, for code outside this crate.
+pub fn change_json(c: &jardin_agents::Change) -> Value {
+    serde_json::to_value(c).unwrap_or(Value::Null)
+}
+
+#[allow(dead_code)]
+fn _assert_send(c: Map<String, Value>) -> Map<String, Value> {
+    c
+}

@@ -1,12 +1,20 @@
 [package]
 name = "jardin-dither"
-description = "1-bit error-diffusion dithering for the UI's art, in jardin's palette"
+description = "1-bit error-diffusion dithering for Jardin's art, in jardin's palette"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "jardin-dither"
+path = "src/main.rs"
+
 [dependencies]
+png = "0.18"
 
 [lints]
 workspace = true

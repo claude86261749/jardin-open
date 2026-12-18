@@ -1,6 +1,6 @@
 {
  "agy": "1.5.21",
- "note": "Requests agy 1.5.21 made (Dec 2026), recorded by the test proxy: method, host and path in order; the bodies of fetchUserInfo and setUserSettings (settings and region only). No tokens, no prompts.",
+ "note": "Requests agy 1.5.21 made (Dec 2026), recorded by the test proxy: method, host and path in order; the bodies of fetchUserInfo and setUserSettings (settings and region only). No tokens, no prompts. Copied from AI Studio Local's tests with the account picture's path and the region code replaced (the guard decides on neither).",
  "runs": {
   "requests": {
    "what": "start, held, signed in, no input (stage 1)",
@@ -252,7 +252,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -350,7 +350,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -385,7 +385,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -427,7 +427,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -476,7 +476,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -635,7 +635,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -671,7 +671,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {},\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {
@@ -720,7 +720,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -735,7 +735,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {},\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {
@@ -978,7 +978,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -1014,7 +1014,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {},\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {
@@ -1063,7 +1063,7 @@
      "req": [
       "GET",
       "lh3.googleusercontent.com",
-      "/a/REDACTED=s96-c"
+      "/a/account-picture=s96-c"
      ]
     },
     {
@@ -1078,7 +1078,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {},\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {
@@ -1214,7 +1214,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {\n    \"telemetryEnabled\": true\n  },\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {\n    \"telemetryEnabled\": true\n  },\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {
@@ -1259,7 +1259,7 @@
       "daily-cloudcode-pa.googleapis.com",
       "/v1internal:fetchUserInfo",
       200,
-      "{\n  \"userSettings\": {},\n  \"regionCode\": \"SE\"\n}\n"
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
      ]
     },
     {

@@ -1,0 +1,1873 @@
+{
+ "note": "What AI Studio Local's guard_policy.py (the Python guard) decided for every request in agy-traffic-1.5.21.json, replayed run by run, in both kinds of session; the Rust guard must decide the same.",
+ "runs": {
+  "requests": {
+   "decisions": [
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": false,
+    "telemetry_on": false,
+    "checked_at": null,
+    "violation": null,
+    "counts": {
+     "block": 16,
+     "forward": 16
+    },
+    "colab": false,
+    "signin": false
+   }
+  },
+  "stage2": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "writeTrajectoryAcls: reporting"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": false,
+    "telemetry_on": false,
+    "checked_at": null,
+    "violation": null,
+    "counts": {
+     "forward": 42,
+     "block": 12
+    },
+    "colab": false,
+    "signin": false
+   }
+  },
+  "s4b": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "writeTrajectoryAcls: reporting"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": true,
+    "telemetry_on": false,
+    "checked_at": 0.0,
+    "violation": null,
+    "counts": {
+     "forward": 27,
+     "block": 19
+    },
+    "colab": false,
+    "signin": false
+   }
+  },
+  "s4c": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "settings",
+     "setUserSettings: would switch telemetry on"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ],
+    [
+     "block",
+     "telemetry",
+     "session stopped: telemetry is on for this account (Enable Telemetry in /config)"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": true,
+    "telemetry_on": false,
+    "checked_at": 0.0,
+    "violation": "telemetry is on for this account (Enable Telemetry in /config)",
+    "counts": {
+     "forward": 21,
+     "block": 21
+    },
+    "colab": false,
+    "signin": false
+   }
+  },
+  "signin:requests": {
+   "decisions": [
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": false,
+    "telemetry_on": false,
+    "checked_at": null,
+    "violation": null,
+    "counts": {
+     "block": 16,
+     "forward": 16
+    },
+    "colab": false,
+    "signin": true
+   }
+  },
+  "signin:stage2": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "writeTrajectoryAcls: reporting"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": false,
+    "telemetry_on": false,
+    "checked_at": null,
+    "violation": null,
+    "counts": {
+     "forward": 42,
+     "block": 12
+    },
+    "colab": false,
+    "signin": true
+   }
+  },
+  "signin:s4b": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "writeTrajectoryAcls: reporting"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "content",
+     "streamGenerateContent: telemetry is off"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": true,
+    "telemetry_on": false,
+    "checked_at": 0.0,
+    "violation": null,
+    "counts": {
+     "forward": 27,
+     "block": 19
+    },
+    "colab": false,
+    "signin": true
+   }
+  },
+  "signin:s4c": {
+   "decisions": [
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAdminControls: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchAvailableModels: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "cascadeNuxes: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "sign-in"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "loadCodeAssist: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "retrieveUserQuotaSummary: setup"
+    ],
+    [
+     "forward",
+     "setup",
+     "listExperiments: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "settings",
+     "setUserSettings: would switch telemetry on"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "forward",
+     "settings",
+     "setUserSettings: telemetry stays off"
+    ],
+    [
+     "forward",
+     "setup",
+     "fetchUserInfo: setup"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "writeTrajectoryAcls: reporting"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ],
+    [
+     "block",
+     "telemetry",
+     "telemetry upload"
+    ]
+   ],
+   "summary": {
+    "telemetry_ok": true,
+    "telemetry_on": false,
+    "checked_at": 0.0,
+    "violation": null,
+    "counts": {
+     "forward": 23,
+     "block": 19
+    },
+    "colab": false,
+    "signin": true
+   }
+  }
+ }
+}

@@ -1,0 +1,1310 @@
+{
+ "agy": "1.5.21",
+ "note": "Requests agy 1.5.21 made (Dec 2026), recorded by the test proxy: method, host and path in order; the bodies of fetchUserInfo and setUserSettings (settings and region only). No tokens, no prompts. Copied from AI Studio Local's tests with the account picture's path and the region code replaced (the guard decides on neither).",
+ "runs": {
+  "requests": {
+   "what": "start, held, signed in, no input (stage 1)",
+   "events": [
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal/cascadeNuxes"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    }
+   ]
+  },
+  "stage2": {
+   "what": "start, trust, /config (stage 2)",
+   "events": [
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAdminControls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal/cascadeNuxes"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:writeTrajectoryAcls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    }
+   ]
+  },
+  "s4b": {
+   "what": "start, 'hello' typed (all content held) (stage 4b)",
+   "events": [
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAdminControls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal/cascadeNuxes"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:writeTrajectoryAcls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:streamGenerateContent"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    }
+   ]
+  },
+  "s4c": {
+   "what": "/config: telemetry switched on then off (stage 4c)",
+   "events": [
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAdminControls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchAvailableModels"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal/cascadeNuxes"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "www.googleapis.com",
+      "/oauth2/v2/userinfo"
+     ]
+    },
+    {
+     "req": [
+      "GET",
+      "lh3.googleusercontent.com",
+      "/a/account-picture=s96-c"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:loadCodeAssist"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:retrieveUserQuotaSummary"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:listExperiments"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:setUserSettings"
+     ],
+     "body": "{\"userSettings\":{\"telemetryEnabled\":true}}"
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:setUserSettings",
+      200,
+      "{\n  \"userSettings\": {\n    \"telemetryEnabled\": true\n  }\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {\n    \"telemetryEnabled\": true\n  },\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:setUserSettings"
+     ],
+     "body": "{\"userSettings\":{}}"
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:setUserSettings",
+      200,
+      "{\n  \"userSettings\": {}\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo"
+     ]
+    },
+    {
+     "resp": [
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:fetchUserInfo",
+      200,
+      "{\n  \"userSettings\": {},\n  \"regionCode\": \"ZZ\"\n}\n"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "daily-cloudcode-pa.googleapis.com",
+      "/v1internal:writeTrajectoryAcls"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    },
+    {
+     "req": [
+      "POST",
+      "play.googleapis.com",
+      "/log"
+     ]
+    }
+   ]
+  }
+ }
+}

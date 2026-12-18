@@ -1,0 +1,167 @@
+{
+ "files": [
+  {
+   "text": "File: `__init__.py`\n\n```python\nx = 1\n```",
+   "expected": [
+    {
+     "name": "__init__.py",
+     "lang": "python",
+     "content": "x = 1\n"
+    }
+   ]
+  },
+  {
+   "text": "1. **File:** `src/a.rs`\n```rust\nfn a() {}\n```\n- __filename__: b.txt\n\n```\nb\n```",
+   "expected": [
+    {
+     "name": "b.txt",
+     "lang": "",
+     "content": "b\n"
+    }
+   ]
+  },
+  {
+   "text": "> File: q.md\n~~~markdown\n```\ninner\n```\n~~~   \nFILE : `C:\\dir\\x.py`\n```py\np\n```",
+   "expected": [
+    {
+     "name": "q.md",
+     "lang": "markdown",
+     "content": "```\ninner\n```\n"
+    },
+    {
+     "name": "C:/dir/x.py",
+     "lang": "py",
+     "content": "p\n"
+    }
+   ]
+  },
+  {
+   "text": "File: bad<name>.txt\n```\nx\n```\nFile: \"quoted.txt\"\n```\nq\n```\nfile: ./a/../b.txt\n```text extra\nb\n```",
+   "expected": [
+    {
+     "name": "quoted.txt",
+     "lang": "",
+     "content": "q\n"
+    },
+    {
+     "name": "a/b.txt",
+     "lang": "text",
+     "content": "b\n"
+    }
+   ]
+  },
+  {
+   "text": "File: a.txt\n```\nunclosed\n",
+   "expected": []
+  },
+  {
+   "text": "File: a.txt\n````\n```\n````\nFile: a.txt\n```\nsecond\n```",
+   "expected": [
+    {
+     "name": "a.txt",
+     "lang": "",
+     "content": "second\n"
+    }
+   ]
+  },
+  {
+   "text": "Filename:x.y\n\n\n```\nnot this one: two blank lines\n```",
+   "expected": [
+    {
+     "name": "x.y",
+     "lang": "",
+     "content": "not this one: two blank lines\n"
+    }
+   ]
+  },
+  {
+   "text": "File: `n.txt`\n```\n```",
+   "expected": []
+  },
+  {
+   "text": "File: e.txt\n```\n\n```",
+   "expected": [
+    {
+     "name": "e.txt",
+     "lang": "",
+     "content": "\n"
+    }
+   ]
+  }
+ ],
+ "plain": [
+  {
+   "text": "```json\n{\"a\": 1}\n```",
+   "expected": "{\"a\": 1}"
+  },
+  {
+   "text": "```\n```",
+   "expected": "```\n```"
+  },
+  {
+   "text": "````\n```x```\n````",
+   "expected": "```x```"
+  },
+  {
+   "text": "x",
+   "expected": "x"
+  },
+  {
+   "text": "```py\nx\n``` ",
+   "expected": "```py\nx\n``` "
+  },
+  {
+   "text": "```é\nx\n```",
+   "expected": "x"
+  }
+ ],
+ "tokens": [
+  {
+   "texts": [
+    "Token Usage: 186 / 1048576",
+    "Input tokens: 117",
+    "Output tokens: 69",
+    "Total tokens: 186"
+   ],
+   "expected": {
+    "input": 117,
+    "output": 69,
+    "total": 186,
+    "window": 1048576
+   }
+  },
+  {
+   "texts": [
+    "Input tokens: 1,234 Output tokens: 5 678"
+   ],
+   "expected": {
+    "input": 1234,
+    "output": 5678,
+    "total": 6912,
+    "window": null
+   }
+  },
+  {
+   "texts": [
+    "input tokens 3",
+    "nothing else"
+   ],
+   "expected": null
+  },
+  {
+   "texts": [],
+   "expected": null
+  },
+  {
+   "texts": [
+    "Token usage 1 / 2 000 000 Input tokens: 7 Output tokens: 8"
+   ],
+   "expected": {
+    "input": 7,
+    "output": 8,
+    "total": 15,
+    "window": 2000000
+   }
+  }
+ ]
+}

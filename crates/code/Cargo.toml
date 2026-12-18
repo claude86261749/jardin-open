@@ -7,6 +7,33 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+jardin-core.workspace = true
+jardin-store.workspace = true
+jardin-provenance.workspace = true
+jardin-agents.workspace = true
+jardin-guard.workspace = true
+jardin-git.workspace = true
+axum.workspace = true
+tokio.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rustix.workspace = true
+vt100.workspace = true
+portable-pty = "0.9"
+percent-encoding = "2"
+which.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

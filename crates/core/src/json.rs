@@ -21,5 +21,7 @@ pub fn truthy(v: Option<&Value>) -> bool {
 
 /// Parses stored JSON text, falling back to `default` (as the old server's `json.loads(x or "[]")`).
 pub fn parse_or(text: Option<&str>, default: Value) -> Value {
-    text.filter(|t| !t.trim().is_empty()).and_then(|t| serde_json::from_str(t).ok()).unwrap_or(default)
+    text.filter(|t| !t.trim().is_empty())
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(default)
 }

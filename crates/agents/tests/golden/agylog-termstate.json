@@ -1,0 +1,350 @@
+{
+ "fixture_screens": [
+  {
+   "state": "trust",
+   "detail": "agy asks whether to trust the folder",
+   "question": "Do you trust the contents of this project?",
+   "options": [
+    "Yes, I trust this folder",
+    "No, exit"
+   ],
+   "selected": 0
+  },
+  {
+   "state": "trust",
+   "detail": "agy asks whether to trust the folder",
+   "question": "Do you trust the contents of this project?",
+   "options": [
+    "Yes, I trust this folder",
+    "No, exit"
+   ],
+   "selected": 0
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "trust",
+   "detail": "agy asks whether to trust the folder",
+   "question": "Do you trust the contents of this project?",
+   "options": [
+    "Yes, I trust this folder",
+    "No, exit"
+   ],
+   "selected": 0
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": "failed to construct executor: plan model not specified; you must specify a valid model"
+  },
+  {
+   "state": "idle",
+   "detail": "failed to construct executor: plan model not specified; you must specify a valid model"
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "working",
+   "detail": "the model is unavailable; try 4 of 9",
+   "model": "Gemini 4 Neon · high"
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "choice",
+   "detail": "agy's settings (/config) are open"
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "idle",
+   "detail": null
+  },
+  {
+   "state": "signin",
+   "detail": "agy needs a Google sign-in"
+  },
+  {
+   "state": "signin",
+   "detail": "agy needs a Google sign-in"
+  },
+  {
+   "state": "signin",
+   "detail": "agy needs a Google sign-in"
+  },
+  {
+   "state": "signin",
+   "detail": "agy needs a Google sign-in"
+  },
+  {
+   "state": "signin",
+   "detail": "agy needs a Google sign-in"
+  }
+ ],
+ "more_screens": [
+  {
+   "screen": "  Run this command?\n\n  ls -la\n\n  1. Allow once\n> 2. Allow for this conversation\n  3. Deny\n\n  ↑/↓ Navigate · enter Select",
+   "expected": {
+    "state": "choice",
+    "detail": "Run this command?",
+    "question": "Run this command?",
+    "options": [
+     "1. Allow once",
+     "2. Allow for this conversation",
+     "3. Deny"
+    ],
+    "selected": 1
+   }
+  },
+  {
+   "screen": "  ⚠ something odd  \n  ? for shortcuts",
+   "expected": {
+    "state": "idle",
+    "detail": "something odd"
+   }
+  },
+  {
+   "screen": "────────────────────────\n> \n────────────────────────",
+   "expected": {
+    "state": "idle",
+    "detail": null
+   }
+  },
+  {
+   "screen": "  / commands\n  tab Complete\n  esc to cancel",
+   "expected": {
+    "state": "idle",
+    "detail": null
+   }
+  },
+  {
+   "screen": "Model unavailable (attempt 2/5)\n  esc to interrupt    gemini-3-pro  ",
+   "expected": {
+    "state": "working",
+    "detail": "the model is unavailable; try 2 of 5",
+    "model": "gemini-3-pro"
+   }
+  },
+  {
+   "screen": "  Question one?\n  Pick:\n  ❯ a\n    b\n  ←/→ Change",
+   "expected": {
+    "state": "choice",
+    "detail": "Question one?",
+    "question": "Question one?",
+    "options": [
+     "a",
+     "b"
+    ],
+    "selected": 0
+   }
+  },
+  {
+   "screen": "\u001f\n  esc to cancel",
+   "expected": {
+    "state": "working",
+    "detail": null,
+    "model": null
+   }
+  },
+  {
+   "screen": "",
+   "expected": {
+    "state": "starting",
+    "detail": null
+   }
+  }
+ ],
+ "log": {
+  "version": "1.5.21",
+  "conversation": "ee5e5919-0742-4014-ae12-31ba13fdaad7",
+  "conversations": [
+   "ee5e5919-0742-4014-ae12-31ba13fdaad7"
+  ],
+  "inputs": 4,
+  "first_input": "message 1: fix the \"build\"\nsecond line å",
+  "last_input": "message 4: fix the \"build\"\nsecond line å",
+  "signed_in": true,
+  "email": "user@example.com",
+  "errors": [
+   "error getting token source: You are not logged into Antigravity.",
+   "Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.",
+   "error getting token source: You are not logged into Antigravity.",
+   "error getting token source: You are not logged into Antigravity.",
+   "Failed to resolve GeminiDir \".gemini\": .gemini must be an absolute path: path is not absolute, falling back to default",
+   "Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.",
+   "Failed to read conversations directory /home/user/.gemini/antigravity/conversations: open /home/user/.gemini/antigravity/conversations: no such file or directory",
+   "Failed to read conversations directory /home/user/.gemini/antigravity/conversations: open /home/user/.gemini/antigravity/conversations: no such file or directory"
+  ]
+ },
+ "unquote": [
+  {
+   "go": "\"a\\x41\\u00e5\\U0001F600\"",
+   "expected": "aAå😀"
+  },
+  {
+   "go": "\"tab\\there\"",
+   "expected": "tab\there"
+  },
+  {
+   "go": "\"bad \\q escape\"",
+   "expected": "bad \\q escape"
+  },
+  {
+   "go": "not quoted",
+   "expected": "not quoted"
+  },
+  {
+   "go": "\"\\\\x41\"",
+   "expected": "\\u0041"
+  },
+  {
+   "go": "\"\\a\\v\"",
+   "expected": "\\a\\v"
+  },
+  {
+   "go": "\"\\ud83d\\ude00\"",
+   "expected": "😀"
+  }
+ ],
+ "titles": [
+  {
+   "text": null,
+   "expected": null
+  },
+  {
+   "text": "",
+   "expected": null
+  },
+  {
+   "text": "  \n  hi  \nthere",
+   "expected": "hi"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "text": "  first ",
+   "expected": "first"
+  }
+ ]
+}

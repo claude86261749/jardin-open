@@ -1,4 +1,4 @@
-// AI Studio Local: the UI. All data comes from and goes to the local server; drafts are
+// Jardin: the UI. All data comes from and goes to the local server; drafts are
 // also kept in this browser (localStorage) so nothing you type is lost.
 "use strict";
 
@@ -416,7 +416,10 @@ function renderSidebar() {
     if (g !== group) { group = g; nodes.push(h("div", { class: "group-title" }, g)); }
     nodes.push(chatItem(c));
   }
-  if (!own.length) nodes.push(h("div", { class: "list-empty" }, q ? "No chats match" : "Your chats appear here"));
+  if (!own.length) {
+    nodes.push(q || S.chats.size ? h("div", { class: "list-empty" }, q ? "No chats match" : "Your chats appear here")
+      : h("div", { class: "list-empty" }, "No chats yet. Your chats appear here."));
+  }
 
   const batches = [...S.batches.values()].sort((a, b) => b.created - a.created);
   if (batches.length) nodes.push(h("div", { class: "group-title" }, "Batches"));
@@ -2540,6 +2543,8 @@ function applyTheme() {
   const pref = UI.get("theme");
   const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const m of $$('meta[name="theme-color"]')) m.content = dark ? "#171e1b" : "#e3e7e1";
+  if (typeof Code !== "undefined") Code.retheme();
   const b = document.getElementById("theme-toggle");
   if (b) {
     const label = { system: `Theme: as the system (${dark ? "dark" : "light"})`, light: "Theme: light", dark: "Theme: dark" }[pref];

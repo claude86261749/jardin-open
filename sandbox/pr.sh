@@ -1,4 +1,4 @@
-# pr: hand your work back as a pull request (AI Studio Local code session).
+# pr: hand your work back as a pull request (Jardin code session).
 #
 #   pr open [--repo NAME] [--title TITLE] [--into BRANCH]   (description on standard input)
 #   pr status
@@ -91,4 +91,4 @@ jq -n --arg repo "$repo" --arg branch "$branch" --arg title "$title" --arg body 
   --arg bundle "$(basename "$bundle")" '{repo:$repo, branch:$branch, title:$title, body:$body, into:$into, bundle:$bundle}' \
   > "$out/requests/$n.json.tmp"
 mv "$out/requests/$n.json.tmp" "$out/requests/$n.json"
-echo "pr: handed $branch of $repo back; the pull request appears in AI Studio Local in a moment (pr status)."
+echo "pr: handed $branch of $repo back; the pull request appears in Jardin in a moment (pr status)."
