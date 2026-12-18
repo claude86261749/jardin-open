@@ -1,0 +1,427 @@
+{
+  "title": "Browser (Chromium)",
+  "description": "A Chromium browser the model can drive: open pages, read them, click, type, scroll, use tabs and take screenshots (shown to you). It runs headless or in a virtual display, never on your screen.",
+  "settings": [
+    {
+      "key": "display",
+      "label": "Display",
+      "type": "select",
+      "default": "headless",
+      "options": [
+        [
+          "headless",
+          "Headless (no display)"
+        ],
+        [
+          "virtual",
+          "Virtual display (Xvfb), never your screen"
+        ]
+      ]
+    },
+    {
+      "key": "viewport_width",
+      "label": "Window width",
+      "type": "number",
+      "default": 1280,
+      "min": 320,
+      "max": 3840
+    },
+    {
+      "key": "viewport_height",
+      "label": "Window height",
+      "type": "number",
+      "default": 800,
+      "min": 240,
+      "max": 2160
+    },
+    {
+      "key": "block_private",
+      "label": "Block this computer and the local network",
+      "type": "bool",
+      "default": true,
+      "help": "Keeps pages away from localhost (this server too) and private addresses."
+    },
+    {
+      "key": "step_screenshots",
+      "label": "Screenshot every step (for you)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "text_chars",
+      "label": "Page text per step (characters)",
+      "type": "number",
+      "default": 6000,
+      "min": 500,
+      "max": 100000
+    },
+    {
+      "key": "max_elements",
+      "label": "Elements listed per step",
+      "type": "number",
+      "default": 150,
+      "min": 10,
+      "max": 2000
+    },
+    {
+      "key": "idle_minutes",
+      "label": "Close a chat's browser after idle (minutes)",
+      "type": "number",
+      "default": 15,
+      "min": 1,
+      "max": 1440
+    },
+    {
+      "key": "chromium_sandbox",
+      "label": "Chromium's own sandbox",
+      "type": "bool",
+      "default": true,
+      "help": "Falls back to running without it (noted in the status) where it can't start, e.g. as root."
+    },
+    {
+      "key": "proxy",
+      "label": "Proxy (e.g. http://host:3128)",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "user_agent",
+      "label": "User agent (empty: Chrome's usual one)",
+      "type": "text",
+      "default": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "browser_navigate",
+      "description": "Opens a web address in the current browser tab and returns the page: its numbered interactive\nelements and its visible text. Use the numbers with browser_click, browser_type and the like.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address, e.g. \"https://en.wikipedia.org/wiki/Bubblewrap\" or \"example.com\"."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "name": "browser_snapshot",
+      "description": "Reads the current page again: its address, numbered interactive elements and visible text.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "browser_click",
+      "description": "Clicks an element of the page by its number.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The element's number from the latest page result, e.g. 12 for [12]."
+          },
+          "double": {
+            "type": "boolean",
+            "description": "Double-click instead."
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "description": "The mouse button."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      }
+    },
+    {
+      "name": "browser_type",
+      "description": "Types text into a text box of the page.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The text box's number from the latest page result."
+          },
+          "text": {
+            "type": "string",
+            "description": "What to type."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "Replace what's in the box (otherwise add to it)."
+          },
+          "submit": {
+            "type": "boolean",
+            "description": "Press Enter afterwards, e.g. to search."
+          }
+        },
+        "required": [
+          "ref",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "browser_press",
+      "description": "Presses a key or key combination, in an element or the page.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "For example \"Enter\", \"Escape\", \"Tab\", \"PageDown\", \"ArrowDown\" or \"Control+a\"."
+          },
+          "ref": {
+            "type": "integer",
+            "description": "The element to press it in (0: wherever the focus is)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "browser_select",
+      "description": "Chooses an option in a drop-down (select) element.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The drop-down's number from the latest page result."
+          },
+          "option": {
+            "type": "string",
+            "description": "The option's visible text (or its value)."
+          }
+        },
+        "required": [
+          "ref",
+          "option"
+        ]
+      }
+    },
+    {
+      "name": "browser_check",
+      "description": "Ticks or unticks a checkbox or radio button.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "Its number from the latest page result."
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "Ticked or not."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      }
+    },
+    {
+      "name": "browser_hover",
+      "description": "Moves the mouse over an element, e.g. to open a menu.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The element's number from the latest page result."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      }
+    },
+    {
+      "name": "browser_scroll",
+      "description": "Scrolls the page (or brings an element into view).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "description": "down, up, left, right, top or bottom."
+          },
+          "screens": {
+            "type": "number",
+            "description": "How far, in screen heights (or widths)."
+          },
+          "ref": {
+            "type": "integer",
+            "description": "Instead of scrolling, bring this element into view (0: scroll)."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_find",
+      "description": "Finds a text on the current page and scrolls to its first occurrence.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text to look for (not case-sensitive)."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "browser_read",
+      "description": "Reads all the text of the page (or of one element), not just the visible part, in parts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "An element to read (0: the whole page)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "The character to start at, for the next part."
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "How many characters to return (at most 100000)."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_history",
+      "description": "Goes back, forward, or reloads the current tab.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "back",
+              "forward",
+              "reload"
+            ],
+            "description": "back, forward or reload."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "browser_tabs",
+      "description": "Lists, opens, switches between or closes browser tabs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "new",
+              "switch",
+              "close"
+            ],
+            "description": "list, new (opens url in a new tab), switch (to tab number index) or close (tab index, 0: current)."
+          },
+          "index": {
+            "type": "integer",
+            "description": "The tab's number from the list, starting at 1."
+          },
+          "url": {
+            "type": "string",
+            "description": "For \"new\": the address to open."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_wait",
+      "description": "Waits a while, or until a text shows up on the page (at most 60 seconds).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "description": "How long to wait (or, with text, the longest to wait)."
+          },
+          "text": {
+            "type": "string",
+            "description": "Wait until this text is on the page."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_screenshot",
+      "description": "Takes a screenshot of the current tab and shows it to the user in the chat. You can't see the\nimage yourself; read the page with browser_snapshot or browser_read.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "full_page": {
+            "type": "boolean",
+            "description": "The whole page, not just the visible part."
+          },
+          "ref": {
+            "type": "integer",
+            "description": "Only this element (0: the page)."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_evaluate",
+      "description": "Runs JavaScript in the current page and returns its result (as JSON).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "javascript": {
+            "type": "string",
+            "description": "An expression or a function body, e.g. \"document.querySelectorAll('a').length\" or \"() => [...document.images].map(i => i.src)\"."
+          }
+        },
+        "required": [
+          "javascript"
+        ]
+      }
+    },
+    {
+      "name": "browser_close",
+      "description": "Closes this chat's browser: every tab, cookie and login in it.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

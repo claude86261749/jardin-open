@@ -1,0 +1,194 @@
+{
+  "title": "Shell sandbox",
+  "description": "Runs any command or program in an isolated Linux sandbox with CPU, memory, process and file-size limits. Each chat gets its own temporary folder; nothing else on this computer is visible.",
+  "settings": [
+    {
+      "key": "cpu_seconds",
+      "label": "CPU time per command (s)",
+      "type": "number",
+      "default": 60,
+      "min": 1,
+      "max": 3600
+    },
+    {
+      "key": "cpu_cores",
+      "label": "CPU cores",
+      "type": "number",
+      "default": 1,
+      "min": 0.1,
+      "max": 256,
+      "help": "The sandbox is pinned to this many CPUs (rounded up); with systemd user scopes, fractions work too."
+    },
+    {
+      "key": "memory_mb",
+      "label": "Memory (MB)",
+      "type": "number",
+      "default": 8192,
+      "min": 32,
+      "max": 1048576
+    },
+    {
+      "key": "timeout",
+      "label": "Wall-clock time per command (s)",
+      "type": "number",
+      "default": 120,
+      "min": 1,
+      "max": 3600
+    },
+    {
+      "key": "max_processes",
+      "label": "Processes and threads",
+      "type": "number",
+      "default": 256,
+      "min": 4,
+      "max": 10000
+    },
+    {
+      "key": "max_file_mb",
+      "label": "Largest file (MB)",
+      "type": "number",
+      "default": 512,
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "key": "tmp_mb",
+      "label": "/tmp size (MB)",
+      "type": "number",
+      "default": 256,
+      "min": 1,
+      "max": 65536
+    },
+    {
+      "key": "output_kb",
+      "label": "Output returned per stream (KB)",
+      "type": "number",
+      "default": 32,
+      "min": 1,
+      "max": 1024
+    },
+    {
+      "key": "network",
+      "label": "Network",
+      "type": "select",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "internet",
+          "Internet, not this computer (pasta)"
+        ],
+        [
+          "full",
+          "Full: can reach this computer's services"
+        ]
+      ]
+    },
+    {
+      "key": "keep_days",
+      "label": "Delete workspaces unused for (days)",
+      "type": "number",
+      "default": 7,
+      "min": 0,
+      "max": 365
+    }
+  ],
+  "functions": [
+    {
+      "name": "shell_run",
+      "description": "Runs a bash command in your own Linux sandbox and returns its exit code and output.\n\nThe working directory is /work, which keeps its files between commands in this chat. Available:\nbash and coreutils, python3 (with numpy, requests, pillow), node, gcc/g++, make, git, curl, jq,\nsqlite3 and more. There are limits on CPU time, memory, processes and file size, and usually no\nnetwork. Long output is cut; redirect it to a file and read parts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The bash command or script, e.g. \"python3 main.py\" or \"ls -la\"."
+          },
+          "stdin": {
+            "type": "string",
+            "description": "Text passed to the command's standard input."
+          },
+          "timeout": {
+            "type": "number",
+            "description": "Seconds before the command is stopped (0: the sandbox's own limit)."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "shell_write_file",
+      "description": "Writes a text file in the sandbox workspace, replacing it if it exists. Folders are created.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file's path, relative to /work (or starting with /work/)."
+          },
+          "content": {
+            "type": "string",
+            "description": "The complete text of the file."
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "shell_read_file",
+      "description": "Reads a text file from the sandbox workspace.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file's path, relative to /work (or starting with /work/)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "The character to start at, for reading a long file in parts."
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "How many characters to return (at most 100000)."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "shell_show_file",
+      "description": "Shows a file from the workspace to the user in the chat: images (a plot, say) are displayed,\nother files can be downloaded. You won't see the file yourself.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file's path, relative to /work (or starting with /work/)."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "shell_reset",
+      "description": "Deletes every file in this chat's sandbox workspace, for a fresh start.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}
