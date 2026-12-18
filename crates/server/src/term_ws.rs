@@ -100,7 +100,9 @@ impl TermWs {
                 Message::Close(_) => break,
                 _ => continue,
             };
-            let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             let id = msg.get("id").cloned().unwrap_or(Value::Null);
             match msg.get("type").and_then(Value::as_str) {
                 Some("input") => {
@@ -114,11 +116,20 @@ impl TermWs {
                     }
                 }
                 Some("resize") => {
-                    let n = |k| msg.get(k).and_then(Value::as_u64).unwrap_or(0).min(u16::MAX as u64) as u16;
+                    let n = |k| {
+                        msg.get(k)
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0)
+                            .min(u16::MAX as u64) as u16
+                    };
                     self.code.resize(&sid, n("cols"), n("rows"));
                 }
                 Some("message") => {
-                    let text = msg.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                    let text = msg
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let input = self.mint(&sid, InputClass::Message, text.into_bytes(), &client);
                     match self.code.send_message(input).await {
                         Ok(()) => send(json!({"type": "done", "id": id})),
@@ -126,12 +137,22 @@ impl TermWs {
                     }
                 }
                 Some("choose") => {
-                    let label = msg.get("label").and_then(Value::as_str).unwrap_or("").to_string();
-                    let question = msg.get("question").and_then(Value::as_str).map(str::to_string);
+                    let label = msg
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let question = msg
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     let r = match msg.get("index").and_then(Value::as_u64) {
                         Some(index) => {
-                            let input = self.mint(&sid, InputClass::Choice, label.into_bytes(), &client);
-                            self.code.choose(input, index as usize, question.as_deref()).await
+                            let input =
+                                self.mint(&sid, InputClass::Choice, label.into_bytes(), &client);
+                            self.code
+                                .choose(input, index as usize, question.as_deref())
+                                .await
                         }
                         None => Err(jardin_core::ApiError::bad_request("which option?")),
                     };
@@ -146,7 +167,6 @@ impl TermWs {
         if let Some(f) = forward {
             f.abort();
         }
-        drop(send);
         drop(out);
         let _ = writer.await;
         self.code.detach_client(&sid);
@@ -171,16 +191,26 @@ mod tests {
                     }
                 } else if p.extension().is_some_and(|x| x == "rs") {
                     let text = std::fs::read_to_string(&p).unwrap();
-                    let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                    let rel = p
+                        .strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     // Tests (in a crate's tests/ folder) make inputs as a person would; the code that runs
                     // in the server may not.
-                    let allowed = rel.starts_with("crates/provenance/") || rel.contains("/tests/") || rel == "crates/server/src/term_ws.rs" || rel == "crates/server/src/main.rs";
+                    let allowed = rel.starts_with("crates/provenance/")
+                        || rel.contains("/tests/")
+                        || rel == "crates/server/src/term_ws.rs"
+                        || rel == "crates/server/src/main.rs";
                     if !allowed && (text.contains("IntentMinter") || text.contains(".mint(")) {
                         offenders.push(rel);
                     }
                 }
             }
         }
-        assert!(offenders.is_empty(), "only the terminal WebSocket may make inputs, but these files mention the minter: {offenders:?}");
+        assert!(
+            offenders.is_empty(),
+            "only the terminal WebSocket may make inputs, but these files mention the minter: {offenders:?}"
+        );
     }
 }

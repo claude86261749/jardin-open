@@ -93,7 +93,9 @@ impl Accounts {
     pub fn account_dir(&self, aid: &str) -> ApiResult<PathBuf> {
         let d = self.dir.join(aid);
         if !ACCOUNT_ID.is_match(aid) || !d.is_dir() {
-            return Err(ApiError::bad_request(format!("No account {aid:?} (Settings › Accounts)")));
+            return Err(ApiError::bad_request(format!(
+                "No account {aid:?} (Settings › Accounts)"
+            )));
         }
         Ok(d)
     }
@@ -101,7 +103,9 @@ impl Accounts {
     /// The account's state folder, opened safely (made if missing).
     pub fn state(&self, aid: &str) -> ApiResult<SafeDir> {
         let d = self.account_dir(aid)?;
-        SafeDir::open(&d).and_then(|d| d.subdir("state", true)).map_err(bad)
+        SafeDir::open(&d)
+            .and_then(|d| d.subdir("state", true))
+            .map_err(bad)
     }
 
     pub fn meta(&self, aid: &str) -> Map<String, Value> {
@@ -118,7 +122,8 @@ impl Accounts {
     pub fn save_meta(&self, aid: &str, meta: &Map<String, Value>) -> ApiResult<()> {
         let d = self.account_dir(aid)?;
         let dir = SafeDir::open(&d).map_err(bad)?;
-        dir.write_atomic("signin.json", serde_json::to_string(meta)?.as_bytes()).map_err(bad)
+        dir.write_atomic("signin.json", serde_json::to_string(meta)?.as_bytes())
+            .map_err(bad)
     }
 
     pub fn kind(&self, aid: Option<&str>) -> Kind {
@@ -135,7 +140,10 @@ impl Accounts {
 
     fn sessions_of(&self, aid: &str) -> i64 {
         self.db
-            .q1("select count(*) as n from code_sessions where account=?", [aid])
+            .q1(
+                "select count(*) as n from code_sessions where account=?",
+                [aid],
+            )
             .ok()
             .flatten()
             .and_then(|r| r.get("n").and_then(Value::as_i64))
@@ -150,7 +158,13 @@ impl Accounts {
             .meta(aid)
             .get("local_ports")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_u64).filter(|p| (1..=65535).contains(p)).map(|p| p as u16).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_u64)
+                    .filter(|p| (1..=65535).contains(p))
+                    .map(|p| p as u16)
+                    .collect()
+            })
             .unwrap_or_default();
         ports.sort_unstable();
         ports.dedup();
@@ -169,7 +183,11 @@ impl Accounts {
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_default()
         };
-        let (auth, models, settings) = (read("auth.json"), read("models.json"), read("settings.json"));
+        let (auth, models, settings) = (
+            read("auth.json"),
+            read("models.json"),
+            read("settings.json"),
+        );
         let mut providers: BTreeSet<String> = auth.keys().cloned().collect();
         if let Some(p) = models.get("providers").and_then(Value::as_object) {
             providers.extend(p.keys().cloned());
@@ -178,14 +196,21 @@ impl Accounts {
             .iter()
             .filter_map(|k| settings.get(*k))
             .filter(|v| !v.is_null() && v.as_str() != Some(""))
-            .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string())
+            })
             .collect();
         let mut at: Option<f64> = None;
         if let Some(d) = &dir {
             for f in PI_CONFIG_FILES {
                 if let Ok(file) = d.open_file(f) {
                     if let Ok(m) = file.metadata().and_then(|m| m.modified()) {
-                        let t = m.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                        let t = m
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs_f64())
+                            .unwrap_or(0.0);
                         at = Some(at.map_or(t, |a: f64| a.max(t)));
                     }
                 }
@@ -204,8 +229,13 @@ impl Accounts {
     fn email_from_logs(&self, aid: &str) -> Option<String> {
         let state = self.state(aid).ok()?;
         let logs = state.subdir("gemini/antigravity-cli/log", false).ok()?;
-        let mut names: Vec<String> =
-            logs.list().ok()?.into_iter().map(|(n, _)| n).filter(|n| n.starts_with("cli-") && n.ends_with(".log")).collect();
+        let mut names: Vec<String> = logs
+            .list()
+            .ok()?
+            .into_iter()
+            .map(|(n, _)| n)
+            .filter(|n| n.starts_with("cli-") && n.ends_with(".log"))
+            .collect();
         names.sort();
         for n in names.iter().rev().take(3) {
             if let Ok(Some(text)) = logs.read_string(n, 64 << 20) {
@@ -219,18 +249,31 @@ impl Accounts {
 
     pub fn colab_file(&self, aid: Option<&str>) -> PathBuf {
         let own = aid.filter(|a| ACCOUNT_ID.is_match(a)).and_then(|a| {
-            self.meta(a).get("colab_credentials").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+            self.meta(a)
+                .get("colab_credentials")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
         });
         let cfg = self.config.config();
         let path = own
-            .or_else(|| cfg.get("code_colab_credentials").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+            .or_else(|| {
+                cfg.get("code_colab_credentials")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| "~/.config/agy-sandboxed/colab-credentials.json".into());
         expand_home(&path)
     }
 
     pub fn present(&self, aid: &str) -> bool {
         match self.kind(Some(aid)) {
-            Kind::Pi => self.pi_info(aid).get("present").and_then(Value::as_bool).unwrap_or(false),
+            Kind::Pi => self
+                .pi_info(aid)
+                .get("present")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             Kind::Agy => self.dir.join(aid).join("state").join(KEYRING).is_file(),
         }
     }
@@ -245,7 +288,10 @@ impl Accounts {
                                  "label": meta.get("label").and_then(Value::as_str).unwrap_or("")});
             if let (Value::Object(o), Value::Object(info)) = (&mut out, self.pi_info(aid)) {
                 o.extend(info);
-                o.insert("created".into(), meta.get("created").cloned().unwrap_or(Value::Null));
+                o.insert(
+                    "created".into(),
+                    meta.get("created").cloned().unwrap_or(Value::Null),
+                );
                 o.insert("default".into(), default_for(Kind::Pi).into());
                 o.insert("sessions".into(), self.sessions_of(aid).into());
                 o.insert("colab_credentials".into(), "".into());
@@ -258,7 +304,10 @@ impl Accounts {
             return Ok(out);
         }
         let keyring = self.dir.join(aid).join("state").join(KEYRING);
-        let mut email = meta.get("email").and_then(Value::as_str).map(str::to_string);
+        let mut email = meta
+            .get("email")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if let Some(e) = self.email_from_logs(aid) {
             email = Some(e);
         }
@@ -286,10 +335,20 @@ impl Accounts {
     }
 
     pub fn list(&self, signing_in: Option<&str>) -> Vec<Value> {
-        let mut out: Vec<Value> = self.ids().iter().filter_map(|a| self.account(a, signing_in == Some(a.as_str())).ok()).collect();
+        let mut out: Vec<Value> = self
+            .ids()
+            .iter()
+            .filter_map(|a| self.account(a, signing_in == Some(a.as_str())).ok())
+            .collect();
         out.sort_by(|a, b| {
-            let ka = (a["created"].as_f64().unwrap_or(0.0), a["id"].as_str().unwrap_or("").to_string());
-            let kb = (b["created"].as_f64().unwrap_or(0.0), b["id"].as_str().unwrap_or("").to_string());
+            let ka = (
+                a["created"].as_f64().unwrap_or(0.0),
+                a["id"].as_str().unwrap_or("").to_string(),
+            );
+            let kb = (
+                b["created"].as_f64().unwrap_or(0.0),
+                b["id"].as_str().unwrap_or("").to_string(),
+            );
             ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
         });
         out
@@ -305,7 +364,11 @@ impl Accounts {
     /// The account new sessions of an agent start from: the one you chose, else the first
     /// signed in (agy) or set up (pi).
     pub fn default_account(&self, kind: Kind) -> Option<String> {
-        let ids: Vec<String> = self.ids().into_iter().filter(|a| self.kind(Some(a)) == kind).collect();
+        let ids: Vec<String> = self
+            .ids()
+            .into_iter()
+            .filter(|a| self.kind(Some(a)) == kind)
+            .collect();
         if let Some(aid) = self.db.kv_get::<String>(Self::default_key(kind)) {
             if ids.contains(&aid) {
                 return Some(aid);
@@ -313,9 +376,19 @@ impl Accounts {
         }
         let mut signed: Vec<String> = ids.into_iter().filter(|a| self.present(a)).collect();
         signed.sort_by(|a, b| {
-            let ka = self.meta(a).get("created").and_then(Value::as_f64).unwrap_or(0.0);
-            let kb = self.meta(b).get("created").and_then(Value::as_f64).unwrap_or(0.0);
-            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b))
+            let ka = self
+                .meta(a)
+                .get("created")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let kb = self
+                .meta(b)
+                .get("created")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            ka.partial_cmp(&kb)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(b))
         });
         signed.into_iter().next()
     }
@@ -329,7 +402,10 @@ impl Accounts {
             std::fs::create_dir_all(self.dir.join(&aid).join("state").join("pi"))?;
         }
         let mut meta = Map::new();
-        meta.insert("label".into(), label.trim().chars().take(80).collect::<String>().into());
+        meta.insert(
+            "label".into(),
+            label.trim().chars().take(80).collect::<String>().into(),
+        );
         meta.insert("created".into(), jardin_core::time::now().into());
         if kind != Kind::Agy {
             meta.insert("kind".into(), kind.as_str().into());
@@ -340,7 +416,13 @@ impl Accounts {
 
     /// What agy's own check last said about an account's telemetry ("on" or "off"), from its
     /// sign-in terminal or one of its sessions. True when it changed.
-    pub fn note_telemetry(&self, aid: Option<&str>, telemetry_ok: bool, telemetry_on: bool, violation: Option<&str>) -> bool {
+    pub fn note_telemetry(
+        &self,
+        aid: Option<&str>,
+        telemetry_ok: bool,
+        telemetry_on: bool,
+        violation: Option<&str>,
+    ) -> bool {
         let Some(aid) = aid.filter(|a| ACCOUNT_ID.is_match(a) && self.dir.join(a).is_dir()) else {
             return false;
         };
@@ -365,14 +447,24 @@ impl Accounts {
     /// A pi configuration in a folder: a project you ran pi-sandboxed in (its .pi/agent), pi's own
     /// folder (~/.pi/agent, or ~/.pi), or a folder laid out like it.
     fn pi_source(src: &Path) -> Option<PathBuf> {
-        [src.join(".pi").join("agent"), src.join("agent"), src.to_path_buf()]
-            .into_iter()
-            .find(|d| d.is_dir() && PI_CONFIG_FILES.iter().any(|f| d.join(f).is_file()))
+        [
+            src.join(".pi").join("agent"),
+            src.join("agent"),
+            src.to_path_buf(),
+        ]
+        .into_iter()
+        .find(|d| d.is_dir() && PI_CONFIG_FILES.iter().any(|f| d.join(f).is_file()))
     }
 
     /// Copies a pi configuration (sign-ins, models, settings, MCP servers, extensions, skills;
     /// not its conversations) into the pi account given, or a new one.
-    pub fn import_pi(&self, folder: &str, aid: Option<&str>, label: &str, signing_in: Option<&str>) -> ApiResult<Value> {
+    pub fn import_pi(
+        &self,
+        folder: &str,
+        aid: Option<&str>,
+        label: &str,
+        signing_in: Option<&str>,
+    ) -> ApiResult<Value> {
         let src = Self::pi_source(&expand_home(folder)).ok_or_else(|| {
             ApiError::bad_request(format!("No pi configuration in {folder}: expected .pi/agent with auth.json, models.json or settings.json"))
         })?;
@@ -387,7 +479,9 @@ impl Accounts {
             None => self.new_account(label, Kind::Pi)?,
         };
         if signing_in == Some(aid.as_str()) {
-            return Err(ApiError::bad_request("The terminal is open for this account; close it first"));
+            return Err(ApiError::bad_request(
+                "The terminal is open for this account; close it first",
+            ));
         }
         let state = self.state(&aid)?;
         state.remove_tree("pi").map_err(bad)?;
@@ -395,7 +489,9 @@ impl Accounts {
         let srcdir = SafeDir::open(&src).map_err(bad)?;
         for (name, _) in srcdir.list().map_err(bad)? {
             if !PI_SKIP.contains(&name.as_str()) {
-                srcdir.copy_tree(&name, &dst, &name, FILE_CAP).map_err(bad)?;
+                srcdir
+                    .copy_tree(&name, &dst, &name, FILE_CAP)
+                    .map_err(bad)?;
             }
         }
         if let Ok(f) = dst.open_file("auth.json") {
@@ -406,7 +502,10 @@ impl Accounts {
         meta.insert("at".into(), jardin_core::time::now().into());
         meta.insert("from".into(), src.to_string_lossy().into());
         if !label.trim().is_empty() {
-            meta.insert("label".into(), label.trim().chars().take(80).collect::<String>().into());
+            meta.insert(
+                "label".into(),
+                label.trim().chars().take(80).collect::<String>().into(),
+            );
         }
         self.save_meta(&aid, &meta)?;
         tracing::info!(account = %aid, from = %src.display(), "pi account configuration {}", if new { "copied" } else { "replaced" });
@@ -416,10 +515,18 @@ impl Accounts {
     /// Copies agy's sign-in from an agy-sandboxed project (its .agy-sandbox), or a folder laid out
     /// like one, into the account given, or the one signed in as the same email, or a new one. A
     /// folder with a pi configuration and no agy sign-in, or a pi account, is pi's.
-    pub fn import_signin(&self, folder: &str, aid: Option<&str>, label: &str, signing_in: Option<&str>) -> ApiResult<Value> {
+    pub fn import_signin(
+        &self,
+        folder: &str,
+        aid: Option<&str>,
+        label: &str,
+        signing_in: Option<&str>,
+    ) -> ApiResult<Value> {
         let mut src = expand_home(folder);
         let has_agy = src.join(".agy-sandbox").is_dir() || src.join(KEYRING).is_file();
-        if aid.is_some_and(|a| self.kind(Some(a)) == Kind::Pi) || (aid.is_none() && !has_agy && Self::pi_source(&src).is_some()) {
+        if aid.is_some_and(|a| self.kind(Some(a)) == Kind::Pi)
+            || (aid.is_none() && !has_agy && Self::pi_source(&src).is_some())
+        {
             return self.import_pi(folder, aid, label, signing_in);
         }
         if src.join(".agy-sandbox").is_dir() {
@@ -433,7 +540,13 @@ impl Accounts {
         let srcdir = SafeDir::open(&src).map_err(bad)?;
         let mut email: Option<String> = None;
         if let Ok(logs) = srcdir.subdir("gemini/antigravity-cli/log", false) {
-            let mut names: Vec<String> = logs.list().map_err(bad)?.into_iter().map(|(n, _)| n).filter(|n| n.starts_with("cli-")).collect();
+            let mut names: Vec<String> = logs
+                .list()
+                .map_err(bad)?
+                .into_iter()
+                .map(|(n, _)| n)
+                .filter(|n| n.starts_with("cli-"))
+                .collect();
             names.sort();
             for n in names.iter().rev().take(3).rev() {
                 if let Ok(Some(t)) = logs.read_string(n, 64 << 20) {
@@ -447,7 +560,14 @@ impl Accounts {
                 Some(a.to_string())
             }
             None => email.as_ref().and_then(|e| {
-                self.list(None).into_iter().find(|a| a["email"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(e))).and_then(|a| a["id"].as_str().map(str::to_string))
+                self.list(None)
+                    .into_iter()
+                    .find(|a| {
+                        a["email"]
+                            .as_str()
+                            .is_some_and(|x| x.eq_ignore_ascii_case(e))
+                    })
+                    .and_then(|a| a["id"].as_str().map(str::to_string))
             }),
         };
         let new = aid.is_none();
@@ -456,7 +576,9 @@ impl Accounts {
             None => self.new_account(label, Kind::Agy)?,
         };
         if signing_in == Some(aid.as_str()) {
-            return Err(ApiError::bad_request("The sign-in terminal is open for this account; close it first"));
+            return Err(ApiError::bad_request(
+                "The sign-in terminal is open for this account; close it first",
+            ));
         }
         let acct = SafeDir::open(&self.account_dir(&aid)?).map_err(bad)?;
         acct.remove_tree("state").map_err(bad)?;
@@ -469,9 +591,13 @@ impl Accounts {
         meta.insert("at".into(), jardin_core::time::now().into());
         meta.insert("from".into(), src.to_string_lossy().into());
         if !label.trim().is_empty() {
-            meta.insert("label".into(), label.trim().chars().take(80).collect::<String>().into());
+            meta.insert(
+                "label".into(),
+                label.trim().chars().take(80).collect::<String>().into(),
+            );
         }
-        meta.entry("created").or_insert_with(|| jardin_core::time::now().into());
+        meta.entry("created")
+            .or_insert_with(|| jardin_core::time::now().into());
         self.save_meta(&aid, &meta)?;
         tracing::info!(account = %aid, from = %src.display(), "agy sign-in {}", if new { "copied" } else { "replaced" });
         self.account(&aid, false)
@@ -481,18 +607,27 @@ impl Accounts {
         self.account_dir(aid)?;
         let mut meta = self.meta(aid);
         if let Some(l) = body.get("label").and_then(Value::as_str) {
-            meta.insert("label".into(), l.trim().chars().take(80).collect::<String>().into());
+            meta.insert(
+                "label".into(),
+                l.trim().chars().take(80).collect::<String>().into(),
+            );
         }
         if let Some(c) = body.get("colab_credentials").and_then(Value::as_str) {
             meta.insert("colab_credentials".into(), c.trim().into());
         }
         if let Some(p) = body.get("local_ports") {
-            let ports = p.as_array().ok_or_else(|| ApiError::bad_request("local_ports is a list of port numbers"))?;
+            let ports = p
+                .as_array()
+                .ok_or_else(|| ApiError::bad_request("local_ports is a list of port numbers"))?;
             let mut out = Vec::new();
             for v in ports {
                 match v.as_u64() {
                     Some(n) if (1..=65535).contains(&n) => out.push(n),
-                    _ => return Err(ApiError::bad_request(format!("{v} isn't a port (1 to 65535)"))),
+                    _ => {
+                        return Err(ApiError::bad_request(format!(
+                            "{v} isn't a port (1 to 65535)"
+                        )));
+                    }
                 }
             }
             out.sort_unstable();
@@ -504,7 +639,8 @@ impl Accounts {
             if !self.present(aid) {
                 return Err(ApiError::bad_request("That account isn't signed in yet"));
             }
-            self.db.kv_set(Self::default_key(self.kind(Some(aid))), &aid)?;
+            self.db
+                .kv_set(Self::default_key(self.kind(Some(aid))), &aid)?;
         }
         self.account(aid, false)
     }
@@ -514,10 +650,14 @@ impl Accounts {
     pub fn forget(&self, aid: &str, signing_in: Option<&str>) -> ApiResult<()> {
         let d = self.account_dir(aid)?;
         if signing_in == Some(aid) {
-            return Err(ApiError::bad_request("The sign-in terminal is open for this account; close it first"));
+            return Err(ApiError::bad_request(
+                "The sign-in terminal is open for this account; close it first",
+            ));
         }
         let key = Self::default_key(self.kind(Some(aid)));
-        SafeDir::open(&self.dir).and_then(|root| root.remove_tree(aid)).map_err(bad)?;
+        SafeDir::open(&self.dir)
+            .and_then(|root| root.remove_tree(aid))
+            .map_err(bad)?;
         let _ = d;
         if self.db.kv_get::<String>(key).as_deref() == Some(aid) {
             self.db.kv_set(key, &Value::Null)?;
@@ -527,11 +667,17 @@ impl Accounts {
 
     /// Copies an agy account's identity (or the whole sign-in) into a session's state, replacing
     /// what's there, without following anything the session's agent left in its state.
-    pub fn copy_identity(&self, aid: &str, session_state: &SafeDir, files: &[&str]) -> ApiResult<()> {
+    pub fn copy_identity(
+        &self,
+        aid: &str,
+        session_state: &SafeDir,
+        files: &[&str],
+    ) -> ApiResult<()> {
         let src = self.state(aid)?;
         for rel in files {
             session_state.remove_tree(rel).map_err(bad)?;
-            src.copy_tree(rel, session_state, rel, FILE_CAP).map_err(bad)?;
+            src.copy_tree(rel, session_state, rel, FILE_CAP)
+                .map_err(bad)?;
         }
         Ok(())
     }

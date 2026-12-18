@@ -53,19 +53,32 @@ impl Keys {
                 rand::RngCore::fill_bytes(&mut rand::rng(), &mut b);
                 let hexed = hex::encode(&b).into_bytes();
                 let tmp = data.join(format!("secret.tmp-{}", std::process::id()));
-                let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&tmp)?;
                 f.write_all(&hexed)?;
                 std::fs::rename(&tmp, &p)?;
                 hexed
             }
         };
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Keys { login: derive(&secret, "login"), cookie: derive(&secret, "cookie"), bridge: derive(&secret, "bridge") })
+        Ok(Keys {
+            login: derive(&secret, "login"),
+            cookie: derive(&secret, "cookie"),
+            bridge: derive(&secret, "bridge"),
+        })
     }
 
+    #[cfg(test)]
     pub fn for_tests(seed: &str) -> Keys {
         let s = seed.as_bytes();
-        Keys { login: derive(s, "login"), cookie: derive(s, "cookie"), bridge: derive(s, "bridge") }
+        Keys {
+            login: derive(s, "login"),
+            cookie: derive(s, "cookie"),
+            bridge: derive(s, "bridge"),
+        }
     }
 
     pub fn check_login(&self, key: &str) -> bool {
@@ -92,7 +105,11 @@ impl Keys {
     }
 
     pub fn set_cookie(&self) -> HeaderValue {
-        HeaderValue::from_str(&format!("{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000", self.cookie)).expect("hex is a valid header")
+        HeaderValue::from_str(&format!(
+            "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000",
+            self.cookie
+        ))
+        .expect("hex is a valid header")
     }
 }
 
@@ -102,8 +119,19 @@ fn eq(a: &str, b: &str) -> bool {
 
 /// The Host header names this computer (blocks DNS rebinding).
 pub fn host_ok(h: &HeaderMap) -> bool {
-    let Some(host) = h.get(header::HOST).and_then(|v| v.to_str().ok()) else { return false };
-    let name = if host.starts_with('[') { host.split(']').next().map(|s| format!("{s}]")).unwrap_or_default() } else { host.rsplit_once(':').map(|(n, _)| n.to_string()).unwrap_or_else(|| host.to_string()) };
+    let Some(host) = h.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let name = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|s| format!("{s}]"))
+            .unwrap_or_default()
+    } else {
+        host.rsplit_once(':')
+            .map(|(n, _)| n.to_string())
+            .unwrap_or_else(|| host.to_string())
+    };
     ALLOWED_HOSTS.contains(&name.as_str())
 }
 
@@ -111,7 +139,9 @@ pub fn host_ok(h: &HeaderMap) -> bool {
 pub fn origin_ok(h: &HeaderMap) -> bool {
     match h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         None => true,
-        Some(o) => ALLOWED_HOSTS.iter().any(|a| o == format!("http://{a}") || o.starts_with(&format!("http://{a}:"))),
+        Some(o) => ALLOWED_HOSTS
+            .iter()
+            .any(|a| o == format!("http://{a}") || o.starts_with(&format!("http://{a}:"))),
     }
 }
 
@@ -131,7 +161,10 @@ mod tests {
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
-            h.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            h.append(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                HeaderValue::from_str(v).unwrap(),
+            );
         }
         h
     }
@@ -140,12 +173,25 @@ mod tests {
     fn signing_in() {
         let k = Keys::for_tests("s");
         assert!(!k.signed_in(&headers(&[])));
-        assert!(k.signed_in(&headers(&[("authorization", &format!("Bearer {}", k.login))])));
+        assert!(k.signed_in(&headers(&[(
+            "authorization",
+            &format!("Bearer {}", k.login)
+        )])));
         assert!(!k.signed_in(&headers(&[("authorization", "Bearer nope")])));
-        let c = k.set_cookie().to_str().unwrap().split(';').next().unwrap().to_string();
+        let c = k
+            .set_cookie()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
         assert!(k.signed_in(&headers(&[("cookie", &format!("other=1; {c}"))])));
         assert!(!k.signed_in(&headers(&[("cookie", "jardin=forged")])));
-        assert!(k.check_bridge(&k.bridge) && !k.check_bridge(&k.login), "the bridge token isn't the login key");
+        assert!(
+            k.check_bridge(&k.bridge) && !k.check_bridge(&k.login),
+            "the bridge token isn't the login key"
+        );
     }
 
     #[test]
@@ -155,10 +201,22 @@ mod tests {
         assert!(!host_ok(&headers(&[("host", "evil.example:8787")])));
         assert!(!host_ok(&headers(&[])));
         assert!(origin_ok(&headers(&[("origin", "http://localhost:8787")])));
-        assert!(!origin_ok(&headers(&[("origin", "http://localhost.evil.example")])));
+        assert!(!origin_ok(&headers(&[(
+            "origin",
+            "http://localhost.evil.example"
+        )])));
         assert!(!origin_ok(&headers(&[("origin", "null")])));
-        assert!(fetch_site_ok(&headers(&[("sec-fetch-site", "same-origin")])));
-        assert!(!fetch_site_ok(&headers(&[("sec-fetch-site", "same-site")])), "another port on this computer is same-site");
-        assert!(!fetch_site_ok(&headers(&[("sec-fetch-site", "cross-site")])));
+        assert!(fetch_site_ok(&headers(&[(
+            "sec-fetch-site",
+            "same-origin"
+        )])));
+        assert!(
+            !fetch_site_ok(&headers(&[("sec-fetch-site", "same-site")])),
+            "another port on this computer is same-site"
+        );
+        assert!(!fetch_site_ok(&headers(&[(
+            "sec-fetch-site",
+            "cross-site"
+        )])));
     }
 }

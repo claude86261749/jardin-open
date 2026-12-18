@@ -95,11 +95,21 @@ impl IntentMinter {
     /// The process's minter. Some the first time, None after. The server takes it at startup
     /// and gives it to the UI WebSocket handler only.
     pub fn take() -> Option<IntentMinter> {
-        if TAKEN.swap(true, Ordering::SeqCst) { None } else { Some(IntentMinter { _private: () }) }
+        if TAKEN.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(IntentMinter { _private: () })
+        }
     }
 
     /// One person's input from one UI frame. `client` names the UI connection it came from.
-    pub fn mint(&self, session: &str, class: InputClass, data: Vec<u8>, client: &str) -> HumanInput {
+    pub fn mint(
+        &self,
+        session: &str,
+        class: InputClass,
+        data: Vec<u8>,
+        client: &str,
+    ) -> HumanInput {
         HumanInput {
             session: session.to_string(),
             class,
@@ -134,7 +144,10 @@ fn is_terminal_reply(d: &[u8]) -> bool {
             let body = &d[2..d.len() - 1];
             let last = d[d.len() - 1];
             match last {
-                b'c' => matches!(body.first(), Some(b'?' | b'>')) && body[1..].iter().all(|b| b.is_ascii_digit() || *b == b';'),
+                b'c' => {
+                    matches!(body.first(), Some(b'?' | b'>'))
+                        && body[1..].iter().all(|b| b.is_ascii_digit() || *b == b';')
+                }
                 b'R' => !body.is_empty() && body.iter().all(|b| b.is_ascii_digit() || *b == b';'),
                 b'I' | b'O' => body.is_empty(),
                 _ => false,
@@ -157,21 +170,33 @@ mod tests {
     fn one_minter_per_process() {
         // The only test that takes it, so the order of tests doesn't matter.
         let m = IntentMinter::take().expect("the first take gives the minter");
-        assert!(IntentMinter::take().is_none(), "a second take gives nothing");
+        assert!(
+            IntentMinter::take().is_none(),
+            "a second take gives nothing"
+        );
         let i = m.mint("abcd1234", InputClass::Message, b"hello".to_vec(), "ui-1");
-        assert_eq!((i.session(), i.class(), i.text().as_str(), i.client()), ("abcd1234", InputClass::Message, "hello", "ui-1"));
+        assert_eq!(
+            (i.session(), i.class(), i.text().as_str(), i.client()),
+            ("abcd1234", InputClass::Message, "hello", "ui-1")
+        );
     }
 
     #[test]
     fn classifies_what_a_terminal_sends() {
         assert_eq!(IntentMinter::classify(b"ls\r"), InputClass::Keys);
         assert_eq!(IntentMinter::classify(b"\x1b[A"), InputClass::Keys); // an arrow key, typed
-        assert_eq!(IntentMinter::classify(b"\x1b[200~text\x1b[201~"), InputClass::Paste);
+        assert_eq!(
+            IntentMinter::classify(b"\x1b[200~text\x1b[201~"),
+            InputClass::Paste
+        );
         assert_eq!(IntentMinter::classify(b"\x1b[?1;2c"), InputClass::Reply);
         assert_eq!(IntentMinter::classify(b"\x1b[>0;276;0c"), InputClass::Reply);
         assert_eq!(IntentMinter::classify(b"\x1b[12;40R"), InputClass::Reply);
         assert_eq!(IntentMinter::classify(b"\x1b[I"), InputClass::Reply);
-        assert_eq!(IntentMinter::classify(b"\x1b]11;rgb:2525/3030/2b2b\x1b\\"), InputClass::Reply);
+        assert_eq!(
+            IntentMinter::classify(b"\x1b]11;rgb:2525/3030/2b2b\x1b\\"),
+            InputClass::Reply
+        );
         assert_eq!(IntentMinter::classify(b"\x1b"), InputClass::Keys); // Esc pressed
     }
 }

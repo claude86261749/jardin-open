@@ -65,8 +65,17 @@ impl Ledger {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (0, String::new()),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
-        let file = OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("opening {}", path.display()))?;
-        Ok(Self { path: path.to_path_buf(), file, seq, last })
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            file,
+            seq,
+            last,
+        })
     }
 
     /// Records `input`, for which `written` went to the terminal. Called by the session right
@@ -76,7 +85,10 @@ impl Ledger {
         let (preview, text) = match input.class() {
             InputClass::Message => {
                 let t = input.text();
-                (t.chars().take(PREVIEW).collect(), Some(crate::reconcile::normalise(&t)))
+                (
+                    t.chars().take(PREVIEW).collect(),
+                    Some(crate::reconcile::normalise(&t)),
+                )
             }
             InputClass::Choice => (input.text().chars().take(PREVIEW).collect(), None),
             _ => (String::new(), None),
@@ -171,8 +183,18 @@ mod tests {
         let p = dir.path().join("inputs.jsonl");
         let m = minter();
         let mut l = Ledger::open(&p).unwrap();
-        let a = l.record(&m.mint("s", InputClass::Keys, b"secret\r".to_vec(), "c1"), b"secret\r").unwrap();
-        let b = l.record(&m.mint("s", InputClass::Message, b"fix the  tests\n".to_vec(), "c1"), b"\x1b[200~fix\x1b[201~\r").unwrap();
+        let a = l
+            .record(
+                &m.mint("s", InputClass::Keys, b"secret\r".to_vec(), "c1"),
+                b"secret\r",
+            )
+            .unwrap();
+        let b = l
+            .record(
+                &m.mint("s", InputClass::Message, b"fix the  tests\n".to_vec(), "c1"),
+                b"\x1b[200~fix\x1b[201~\r",
+            )
+            .unwrap();
         assert_eq!((a.seq, b.seq), (1, 2));
         assert_eq!(a.preview, "", "keys are never previewed");
         assert_eq!(b.preview, "fix the  tests\n");
@@ -181,10 +203,18 @@ mod tests {
         // Reopening carries on the chain.
         drop(l);
         let mut l = Ledger::open(&p).unwrap();
-        let c = l.record(&m.mint("s", InputClass::Choice, b"Yes".to_vec(), "c2"), b"\x1b[B\r").unwrap();
+        let c = l
+            .record(
+                &m.mint("s", InputClass::Choice, b"Yes".to_vec(), "c2"),
+                b"\x1b[B\r",
+            )
+            .unwrap();
         assert_eq!(c.seq, 3);
         assert_eq!(Ledger::verify(&p).unwrap(), None);
-        assert_eq!(l.tail(2).unwrap().iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(
+            l.tail(2).unwrap().iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
     }
 
     #[test]
@@ -194,13 +224,31 @@ mod tests {
         let m = minter();
         let mut l = Ledger::open(&p).unwrap();
         for t in ["one", "two", "three"] {
-            l.record(&m.mint("s", InputClass::Message, t.as_bytes().to_vec(), "c"), t.as_bytes()).unwrap();
+            l.record(
+                &m.mint("s", InputClass::Message, t.as_bytes().to_vec(), "c"),
+                t.as_bytes(),
+            )
+            .unwrap();
         }
-        let text = std::fs::read_to_string(&p).unwrap().replace("\"two\"", "\"TWO\"");
+        let text = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("\"two\"", "\"TWO\"");
         std::fs::write(&p, text).unwrap();
-        assert_eq!(Ledger::verify(&p).unwrap(), Some(3), "the line after the changed one no longer follows");
-        let text: Vec<String> = std::fs::read_to_string(&p).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(
+            Ledger::verify(&p).unwrap(),
+            Some(3),
+            "the line after the changed one no longer follows"
+        );
+        let text: Vec<String> = std::fs::read_to_string(&p)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
         std::fs::write(&p, format!("{}\n{}\n", text[0], text[2])).unwrap();
-        assert_eq!(Ledger::verify(&p).unwrap(), Some(3), "a removed line shows too");
+        assert_eq!(
+            Ledger::verify(&p).unwrap(),
+            Some(3),
+            "a removed line shows too"
+        );
     }
 }

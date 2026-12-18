@@ -60,7 +60,9 @@ impl Db {
             "create table if not exists kv(key text primary key, value text);
              create table if not exists schema_versions(module text primary key, version integer not null);",
         )?;
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -104,10 +106,18 @@ impl Db {
         let text: Option<String> = self.with(|c| {
             c.query_row("select value from kv where key=?", [key], |r| r.get(0))
                 .map(Some)
-                .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })
+                .or_else(|e| {
+                    if e == rusqlite::Error::QueryReturnedNoRows {
+                        Ok(None)
+                    } else {
+                        Err(e)
+                    }
+                })
         })?;
         Ok(match text {
-            Some(t) => Some(serde_json::from_str(&t).with_context(|| format!("kv {key} isn't JSON"))?),
+            Some(t) => {
+                Some(serde_json::from_str(&t).with_context(|| format!("kv {key} isn't JSON"))?)
+            }
             None => None,
         })
     }
@@ -136,8 +146,18 @@ impl Db {
     pub fn migrate(&self, module: &str, steps: &[Step]) -> Result<()> {
         let mut conn = self.lock();
         let done: i64 = conn
-            .query_row("select version from schema_versions where module=?", [module], |r| r.get(0))
-            .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(0) } else { Err(e) })?;
+            .query_row(
+                "select version from schema_versions where module=?",
+                [module],
+                |r| r.get(0),
+            )
+            .or_else(|e| {
+                if e == rusqlite::Error::QueryReturnedNoRows {
+                    Ok(0)
+                } else {
+                    Err(e)
+                }
+            })?;
         for (i, step) in steps.iter().enumerate().skip(done as usize) {
             let version = i as i64 + 1;
             let tx = conn.transaction()?;
@@ -159,9 +179,17 @@ impl Db {
 }
 
 /// Adds a column if the table doesn't have it (for databases the old server made).
-pub fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+pub fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(&format!("pragma table_info({table})"))?;
-    let has = stmt.query_map([], |r| r.get::<_, String>(1))?.filter_map(|r| r.ok()).any(|c| c == column);
+    let has = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|c| c == column);
     if !has {
         conn.execute_batch(&format!("alter table {table} add column {column} {decl}"))?;
     }
@@ -188,7 +216,9 @@ fn value_of(v: ValueRef<'_>) -> Value {
     match v {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(i) => Value::from(i),
-        ValueRef::Real(f) => serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::Null),
+        ValueRef::Real(f) => serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
         ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
         ValueRef::Blob(b) => Value::String(String::from_utf8_lossy(b).into_owned()),
     }
@@ -220,7 +250,15 @@ mod tests {
         db.exec("insert into t(a) values('x')", []).unwrap();
         let rows = db.q("select a, b from t", []).unwrap();
         assert_eq!(rows[0]["b"], Value::from(0));
-        let v: i64 = db.with(|c| c.query_row("select version from schema_versions where module='m'", [], |r| r.get(0))).unwrap();
+        let v: i64 = db
+            .with(|c| {
+                c.query_row(
+                    "select version from schema_versions where module='m'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
         assert_eq!(v, 2);
     }
 

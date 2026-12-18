@@ -30,12 +30,18 @@ pub struct Web {
     pub status: Arc<dyn Fn() -> Value + Send + Sync>,
 }
 
-const NOT_SIGNED_IN: &str = "This browser isn't signed in: open the link the server printed when it started";
+const NOT_SIGNED_IN: &str =
+    "This browser isn't signed in: open the link the server printed when it started";
 
 /// Paths anyone may load: the app's page (which shows the sign-in page to a browser that isn't
 /// signed in), its static files, signing in, and the extension's socket (its own token).
 fn public(path: &str) -> bool {
-    path == "/" || path == "/login" || path.starts_with("/static/") || path == "/api/auth/login" || path == "/ws/bridge" || path == "/favicon.ico"
+    path == "/"
+        || path == "/login"
+        || path.starts_with("/static/")
+        || path == "/api/auth/login"
+        || path == "/ws/bridge"
+        || path == "/favicon.ico"
 }
 
 pub async fn guard(State(w): State<Web>, req: Request, next: Next) -> Response {
@@ -66,7 +72,10 @@ pub async fn guard(State(w): State<Web>, req: Request, next: Next) -> Response {
     if path == "/" || path == "/login" {
         // No other site may frame the app (clickjacking).
         hs.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        hs.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'none'"));
+        hs.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        );
     }
     res
 }
@@ -80,7 +89,10 @@ pub fn routes(w: Web) -> Router {
         .route("/ws/ui", get(ws_ui))
         .route("/ws/term/{sid}", get(ws_term))
         .route("/ws/bridge", get(ws_bridge))
-        .nest_service("/static", tower_http::services::ServeDir::new(w.ui_dir.clone()))
+        .nest_service(
+            "/static",
+            tower_http::services::ServeDir::new(w.ui_dir.clone()),
+        )
         .with_state(w)
 }
 
@@ -95,7 +107,8 @@ async fn index(State(w): State<Web>, Query(q): Query<KeyQuery>, h: HeaderMap) ->
     if let Some(k) = q.key {
         if w.keys.check_login(&k) {
             let mut r = Redirect::to("/").into_response();
-            r.headers_mut().insert(header::SET_COOKIE, w.keys.set_cookie());
+            r.headers_mut()
+                .insert(header::SET_COOKIE, w.keys.set_cookie());
             return r;
         }
         return login_html(&w, StatusCode::UNAUTHORIZED);
@@ -104,11 +117,15 @@ async fn index(State(w): State<Web>, Query(q): Query<KeyQuery>, h: HeaderMap) ->
         return login_html(&w, StatusCode::OK);
     }
     let Ok(page) = tokio::fs::read_to_string(w.ui_dir.join("index.html")).await else {
-        return ApiError::internal(format!("The UI isn't at {}", w.ui_dir.display())).into_response();
+        return ApiError::internal(format!("The UI isn't at {}", w.ui_dir.display()))
+            .into_response();
     };
     // The extension picks this up (its pair.js) to connect to /ws/bridge: only a signed-in
     // browser's page has it.
-    let meta = format!("<meta name=\"jardin-bridge-token\" content=\"{}\">", w.keys.bridge);
+    let meta = format!(
+        "<meta name=\"jardin-bridge-token\" content=\"{}\">",
+        w.keys.bridge
+    );
     let page = match page.find("<head>") {
         Some(i) => format!("{}{meta}{}", &page[..i + 6], &page[i + 6..]),
         None => format!("{meta}{page}"),
@@ -121,8 +138,9 @@ async fn login_page(State(w): State<Web>) -> Response {
 }
 
 fn login_html(w: &Web, status: StatusCode) -> Response {
-    let page = std::fs::read_to_string(w.ui_dir.join("login.html"))
-        .unwrap_or_else(|_| format!("<!doctype html><meta charset=utf-8><title>Sign in</title><p>{NOT_SIGNED_IN}.</p>"));
+    let page = std::fs::read_to_string(w.ui_dir.join("login.html")).unwrap_or_else(|_| {
+        format!("<!doctype html><meta charset=utf-8><title>Sign in</title><p>{NOT_SIGNED_IN}.</p>")
+    });
     (status, Html(page)).into_response()
 }
 
@@ -135,7 +153,8 @@ async fn login(State(w): State<Web>, body: Option<axum::Json<Login>>) -> Respons
     match body {
         Some(axum::Json(b)) if w.keys.check_login(b.key.trim()) => {
             let mut r = axum::Json(json!({"ok": true})).into_response();
-            r.headers_mut().insert(header::SET_COOKIE, w.keys.set_cookie());
+            r.headers_mut()
+                .insert(header::SET_COOKIE, w.keys.set_cookie());
             r
         }
         _ => ApiError::unauthorized("That isn't this server's key").into_response(),
@@ -144,7 +163,10 @@ async fn login(State(w): State<Web>, body: Option<axum::Json<Login>>) -> Respons
 
 async fn logout() -> Response {
     let mut r = axum::Json(json!({"ok": true})).into_response();
-    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("jardin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static("jardin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+    );
     r
 }
 
@@ -154,7 +176,11 @@ async fn ws_ui(State(w): State<Web>, up: WebSocketUpgrade) -> Response {
         let (mut sink, mut stream) = socket.split();
         let mut rx = w.ui.subscribe();
         let first = json!({"type": "status", "status": (w.status)()});
-        if sink.send(Message::Text(first.to_string().into())).await.is_err() {
+        if sink
+            .send(Message::Text(first.to_string().into()))
+            .await
+            .is_err()
+        {
             return;
         }
         let push = tokio::spawn(async move {
@@ -162,7 +188,11 @@ async fn ws_ui(State(w): State<Web>, up: WebSocketUpgrade) -> Response {
             loop {
                 match rx.recv().await {
                     Ok(m) => {
-                        if sink.send(Message::Text(m.to_string().into())).await.is_err() {
+                        if sink
+                            .send(Message::Text(m.to_string().into()))
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -196,13 +226,30 @@ struct BridgeQuery {
 
 /// The extension's connection. Only with the bridge token, which a signed-in app page gives
 /// the extension; anything else is closed with 4401 (the extension then waits to be paired).
-async fn ws_bridge(State(w): State<Web>, Query(q): Query<BridgeQuery>, h: HeaderMap, up: WebSocketUpgrade) -> Response {
-    let from_extension = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).is_some_and(|o| o.starts_with("moz-extension://"));
+async fn ws_bridge(
+    State(w): State<Web>,
+    Query(q): Query<BridgeQuery>,
+    h: HeaderMap,
+    up: WebSocketUpgrade,
+) -> Response {
+    let from_extension = h
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|o| o.starts_with("moz-extension://"));
     let paired = q.token.as_deref().is_some_and(|t| w.keys.check_bridge(t));
     up.on_upgrade(move |mut socket: WebSocket| async move {
         if !(from_extension && paired) {
-            let reason = if from_extension { "not paired: open the app in this Firefox" } else { "not the extension" };
-            let _ = socket.send(Message::Close(Some(CloseFrame { code: 4401, reason: reason.into() }))).await;
+            let reason = if from_extension {
+                "not paired: open the app in this Firefox"
+            } else {
+                "not the extension"
+            };
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4401,
+                    reason: reason.into(),
+                })))
+                .await;
             return;
         }
         w.bridge.serve(socket).await;

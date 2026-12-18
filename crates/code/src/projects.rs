@@ -22,7 +22,9 @@ pub fn check(name: &str) -> ApiResult<()> {
     if jardin_core::names::NAME.is_match(name) {
         Ok(())
     } else {
-        Err(ApiError::bad_request("A project name is letters, digits, '.', '_' and '-' (up to 64), starting with a letter or digit"))
+        Err(ApiError::bad_request(
+            "A project name is letters, digits, '.', '_' and '-' (up to 64), starting with a letter or digit",
+        ))
     }
 }
 
@@ -47,7 +49,11 @@ impl Projects {
     }
 
     fn info(&self, mut r: serde_json::Map<String, Value>, running: &dyn Fn(&str) -> bool) -> Value {
-        let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = r
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let repos = jardin_core::json::parse_or(r.get("repos").and_then(Value::as_str), json!([]));
         r.insert("repos".into(), repos);
         r.insert("path".into(), self.dir.join(&name).to_string_lossy().into());
@@ -59,13 +65,19 @@ impl Projects {
             .filter_map(|x| x.get("id").and_then(Value::as_str).map(str::to_string))
             .collect();
         r.insert("sessions".into(), ids.len().into());
-        r.insert("running".into(), ids.iter().filter(|i| running(i)).count().into());
+        r.insert(
+            "running".into(),
+            ids.iter().filter(|i| running(i)).count().into(),
+        );
         Value::Object(r)
     }
 
     pub fn list(&self, running: &dyn Fn(&str) -> bool) -> Vec<Value> {
         self.db
-            .q("select * from code_projects order by name collate nocase", [])
+            .q(
+                "select * from code_projects order by name collate nocase",
+                [],
+            )
             .unwrap_or_default()
             .into_iter()
             .map(|r| self.info(r, running))
@@ -83,8 +95,15 @@ impl Projects {
             let (name, base) = match r {
                 Value::String(s) => (s.clone(), String::new()),
                 Value::Object(o) => (
-                    o.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-                    o.get("base").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+                    o.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    o.get("base")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
                 ),
                 _ => (String::new(), String::new()),
             };
@@ -103,15 +122,33 @@ impl Projects {
 
     /// A project: its folder (made, or an existing one under projects/ taken as it is) and the
     /// repositories its new sessions start with.
-    pub fn create(&self, name: &str, description: &str, repos: &[Value], git: &dyn Repos) -> ApiResult<()> {
+    pub fn create(
+        &self,
+        name: &str,
+        description: &str,
+        repos: &[Value],
+        git: &dyn Repos,
+    ) -> ApiResult<()> {
         let name = name.trim();
         let folder = self.dir_of(name)?;
-        if self.db.q1("select 1 from code_projects where name=? collate nocase", [name])?.is_some() {
-            return Err(ApiError::bad_request(format!("A project {name:?} already exists")));
+        if self
+            .db
+            .q1(
+                "select 1 from code_projects where name=? collate nocase",
+                [name],
+            )?
+            .is_some()
+        {
+            return Err(ApiError::bad_request(format!(
+                "A project {name:?} already exists"
+            )));
         }
         let repos = Self::check_repos(repos, git)?;
         if folder.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
-            return Err(ApiError::bad_request(format!("{} is there, and isn't a folder", folder.display())));
+            return Err(ApiError::bad_request(format!(
+                "{} is there, and isn't a folder",
+                folder.display()
+            )));
         }
         std::fs::create_dir_all(&folder)?;
         let now = jardin_core::time::now();
@@ -123,16 +160,28 @@ impl Projects {
         Ok(())
     }
 
-    pub fn update(&self, name: &str, description: Option<&str>, repos: Option<&[Value]>, git: &dyn Repos) -> ApiResult<()> {
+    pub fn update(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        repos: Option<&[Value]>,
+        git: &dyn Repos,
+    ) -> ApiResult<()> {
         self.row(name)?;
         let now = jardin_core::time::now();
         if let Some(d) = description {
             let d: String = d.trim().chars().take(2000).collect();
-            self.db.exec("update code_projects set description=?, updated=? where name=?", jardin_store::params![d, now, name])?;
+            self.db.exec(
+                "update code_projects set description=?, updated=? where name=?",
+                jardin_store::params![d, now, name],
+            )?;
         }
         if let Some(r) = repos {
             let r = Value::Array(Self::check_repos(r, git)?).to_string();
-            self.db.exec("update code_projects set repos=?, updated=? where name=?", jardin_store::params![r, now, name])?;
+            self.db.exec(
+                "update code_projects set repos=?, updated=? where name=?",
+                jardin_store::params![r, now, name],
+            )?;
         }
         Ok(())
     }
@@ -143,12 +192,18 @@ impl Projects {
         let p = self.get(name, running)?;
         let n = p["sessions"].as_u64().unwrap_or(0);
         if n > 0 {
-            return Err(ApiError::bad_request(format!("{name} has {n} session{}: delete them first", if n > 1 { "s" } else { "" })));
+            return Err(ApiError::bad_request(format!(
+                "{name} has {n} session{}: delete them first",
+                if n > 1 { "s" } else { "" }
+            )));
         }
-        self.db.exec("delete from code_projects where name=?", [name])?;
+        self.db
+            .exec("delete from code_projects where name=?", [name])?;
         if files {
-            let root = crate::fsx::SafeDir::open(&self.dir).map_err(|e| ApiError::internal(e.to_string()))?;
-            root.remove_tree(name).map_err(|e| ApiError::internal(e.to_string()))?;
+            let root = crate::fsx::SafeDir::open(&self.dir)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            root.remove_tree(name)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
         }
         Ok(())
     }
@@ -157,12 +212,15 @@ impl Projects {
     pub fn files(&self, name: &str, limit: usize) -> ApiResult<Vec<Value>> {
         self.row(name)?;
         let d = self.dir_of(name)?;
-        let Ok(dir) = crate::fsx::SafeDir::open(&d) else { return Ok(Vec::new()) };
+        let Ok(dir) = crate::fsx::SafeDir::open(&d) else {
+            return Ok(Vec::new());
+        };
         let mut entries = dir.list().map_err(|e| ApiError::internal(e.to_string()))?;
         entries.sort_by(|a, b| {
             let da = a.1 == rustix::fs::FileType::Directory;
             let db = b.1 == rustix::fs::FileType::Directory;
-            db.cmp(&da).then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+            db.cmp(&da)
+                .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
         });
         Ok(entries
             .into_iter()

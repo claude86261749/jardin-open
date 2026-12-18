@@ -31,7 +31,12 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
             // inputs the agent received that nobody sent from this app.
             Step::Code(|tx| {
                 ensure_column(tx, "code_sessions", "ledger_since", "real")?;
-                ensure_column(tx, "code_sessions", "unmatched_inputs", "integer not null default 0")
+                ensure_column(
+                    tx,
+                    "code_sessions",
+                    "unmatched_inputs",
+                    "integer not null default 0",
+                )
             }),
         ],
     )?;
@@ -83,7 +88,9 @@ impl SessionRow {
             title_auto: i("title_auto").unwrap_or(1) != 0,
             created: f("created"),
             updated: f("updated"),
-            repos: s("repos").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+            repos: s("repos")
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default(),
             colab: i("colab").unwrap_or(0) != 0,
             conversation: s("conversation").filter(|c| !c.is_empty()),
             state: s("state").unwrap_or_else(|| "stopped".into()),
@@ -92,7 +99,9 @@ impl SessionRow {
             last_active: f("last_active"),
             project: s("project").filter(|p| !p.is_empty()),
             account: s("account").filter(|a| !a.is_empty()),
-            agent: s("agent").filter(|a| a == "pi").unwrap_or_else(|| "agy".into()),
+            agent: s("agent")
+                .filter(|a| a == "pi")
+                .unwrap_or_else(|| "agy".into()),
             ledger_since: f("ledger_since"),
             unmatched_inputs: i("unmatched_inputs").unwrap_or(0),
         }
@@ -106,7 +115,10 @@ impl SessionRow {
         m.insert("title_auto".into(), i64::from(self.title_auto).into());
         m.insert("created".into(), self.created.into());
         m.insert("updated".into(), self.updated.into());
-        m.insert("repos".into(), serde_json::to_value(&self.repos).unwrap_or_default());
+        m.insert(
+            "repos".into(),
+            serde_json::to_value(&self.repos).unwrap_or_default(),
+        );
         m.insert("colab".into(), i64::from(self.colab).into());
         m.insert("conversation".into(), self.conversation.clone().into());
         m.insert("state".into(), self.state.clone().into());
@@ -122,7 +134,9 @@ impl SessionRow {
 }
 
 pub fn session(db: &Db, sid: &str) -> anyhow::Result<Option<SessionRow>> {
-    Ok(db.q1("select * from code_sessions where id=?", [sid])?.map(|r| SessionRow::from_json(&r)))
+    Ok(db
+        .q1("select * from code_sessions where id=?", [sid])?
+        .map(|r| SessionRow::from_json(&r)))
 }
 
 pub fn session_ids(db: &Db) -> anyhow::Result<Vec<String>> {
@@ -148,7 +162,9 @@ pub fn set(db: &Db, sid: &str, cols: &[(&'static str, Value)]) -> anyhow::Result
         args.push(sql_value(v));
     }
     sql.push_str("updated=? where id=?");
-    args.push(jardin_store::rusqlite::types::Value::Real(jardin_core::time::now()));
+    args.push(jardin_store::rusqlite::types::Value::Real(
+        jardin_core::time::now(),
+    ));
     args.push(jardin_store::rusqlite::types::Value::Text(sid.to_string()));
     db.exec(&sql, jardin_store::rusqlite::params_from_iter(args))?;
     Ok(())
@@ -159,7 +175,10 @@ pub fn sql_value(v: &Value) -> jardin_store::rusqlite::types::Value {
     match v {
         Value::Null => V::Null,
         Value::Bool(b) => V::Integer(i64::from(*b)),
-        Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
+        Value::Number(n) => n
+            .as_i64()
+            .map(V::Integer)
+            .unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => V::Text(s.clone()),
         other => V::Text(other.to_string()),
     }

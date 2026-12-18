@@ -13,10 +13,20 @@ impl GuardSession {
     /// Starts the guard of a session folder (or the sign-in terminal's): it listens on
     /// `<folder>/guard/guard.sock`, logs to `<folder>/guard/`, and applies the policy of the agy
     /// build that was verified (`agy_sha256`), or the newest policy.
-    pub async fn start(folder: &Path, ca_dir: &Path, colab: bool, signin: bool, agy_sha256: Option<&str>) -> anyhow::Result<Self> {
+    pub async fn start(
+        folder: &Path,
+        ca_dir: &Path,
+        colab: bool,
+        signin: bool,
+        agy_sha256: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let dir = folder.join("guard");
         std::fs::create_dir_all(&dir)?;
-        let mut cfg = jardin_guard::GuardConfig::new(dir.clone(), dir.join("guard.sock"), ca_dir.to_path_buf());
+        let mut cfg = jardin_guard::GuardConfig::new(
+            dir.clone(),
+            dir.join("guard.sock"),
+            ca_dir.to_path_buf(),
+        );
         cfg.colab = colab;
         cfg.signin = signin;
         cfg.policy = agy_sha256.and_then(jardin_guard::policy::for_sha256);

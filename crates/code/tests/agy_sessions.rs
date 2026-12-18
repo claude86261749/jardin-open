@@ -25,12 +25,22 @@ struct NoRepos;
 
 impl Repos for NoRepos {
     fn path(&self, name: &str) -> ApiResult<PathBuf> {
-        Err(jardin_core::ApiError::bad_request(format!("No repository {name}")))
+        Err(jardin_core::ApiError::bad_request(format!(
+            "No repository {name}"
+        )))
     }
     fn default_branch(&self, _: &str) -> ApiResult<String> {
         Ok("main".into())
     }
-    fn clone_repo(&self, _: &str, _: &Path, _: &str, _: &str, _: &str, _: &str) -> ApiResult<String> {
+    fn clone_repo(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> ApiResult<String> {
         unreachable!()
     }
     fn import_session_branch(&self, _: &str, _: &Path, _: &str, _: &str) -> ApiResult<()> {
@@ -123,10 +133,16 @@ fn world(trust: bool) -> World {
         testing_trust_agy_sha256: trust.then_some(sha),
     };
     let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
-    let config = Arc::new(StaticConfig(json!({"code_max_running": 1, "code_nix_daemon": true,
-                                               "code_colab_credentials": root.join("colab.json").to_string_lossy()})));
+    let config = Arc::new(StaticConfig(
+        json!({"code_max_running": 1, "code_nix_daemon": true,
+                                               "code_colab_credentials": root.join("colab.json").to_string_lossy()}),
+    ));
     let code = Code::new(db, UiHub::new(), config, Arc::new(NoRepos), opts).unwrap();
-    World { _tmp: tmp, root, code }
+    World {
+        _tmp: tmp,
+        root,
+        code,
+    }
 }
 
 /// A folder an agy-sandboxed project leaves: its .agy-sandbox with a sign-in and a log.
@@ -149,7 +165,10 @@ async fn until<T>(secs: u64, what: &str, mut f: impl FnMut() -> Option<T>) -> T 
         if let Some(v) = f() {
             return v;
         }
-        assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+        assert!(
+            std::time::Instant::now() < end,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
@@ -163,7 +182,10 @@ fn typed(folder: &Path) -> Vec<String> {
 }
 
 fn state(code: &Code, sid: &str) -> String {
-    code.summary(sid).unwrap()["screen"]["state"].as_str().unwrap_or("").to_string()
+    code.summary(sid).unwrap()["screen"]["state"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -172,42 +194,113 @@ async fn an_agy_session_behind_its_guard() {
     let code = &w.code;
 
     // Accounts: the sign-in imported as an account; the same email again is the same account.
-    assert!(code.create("", &[], false, Some("p"), None, "agy").is_err(), "no session before signing in");
-    let a = code.import_account(&signin_folder(&w.root).to_string_lossy(), None, "Work", None).unwrap();
-    assert_eq!((a["kind"].as_str(), a["email"].as_str(), a["present"].as_bool()), (Some("agy"), Some("user@example.com"), Some(true)));
-    let again = code.import_account(&signin_folder(&w.root).to_string_lossy(), None, "", None).unwrap();
-    assert_eq!(again["id"], a["id"], "the same sign-in again: the same account");
+    assert!(
+        code.create("", &[], false, Some("p"), None, "agy").is_err(),
+        "no session before signing in"
+    );
+    let a = code
+        .import_account(
+            &signin_folder(&w.root).to_string_lossy(),
+            None,
+            "Work",
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            a["kind"].as_str(),
+            a["email"].as_str(),
+            a["present"].as_bool()
+        ),
+        (Some("agy"), Some("user@example.com"), Some(true))
+    );
+    let again = code
+        .import_account(&signin_folder(&w.root).to_string_lossy(), None, "", None)
+        .unwrap();
+    assert_eq!(
+        again["id"], a["id"],
+        "the same sign-in again: the same account"
+    );
 
     // A project and a session in it, its folder trusted and agy's own sandbox off.
     code.create_project("proj", "a demo", &[]).unwrap();
     std::fs::write(w.root.join("colab.json"), "{}").unwrap();
-    let s = code.create("", &[], true, Some("proj"), None, "agy").unwrap();
+    let s = code
+        .create("", &[], true, Some("proj"), None, "agy")
+        .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
     let folder = w.root.join("data/code/sessions").join(&sid);
-    let settings: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("state/gemini/antigravity-cli/settings.json")).unwrap()).unwrap();
-    let project = w.root.join("data/projects/proj").to_string_lossy().into_owned();
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(folder.join("state/gemini/antigravity-cli/settings.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let project = w
+        .root
+        .join("data/projects/proj")
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(settings["trustedWorkspaces"], json!([project]));
     assert_eq!(settings["enableTerminalSandbox"], false);
     let declared = &s["declared"];
     assert_eq!(declared["trusted_folder"], project.as_str());
-    assert_eq!((declared["network"].as_str(), declared["nix_daemon"].as_bool()), (Some("guard"), Some(true)));
+    assert_eq!(
+        (
+            declared["network"].as_str(),
+            declared["nix_daemon"].as_bool()
+        ),
+        (Some("guard"), Some(true))
+    );
     assert_eq!(declared["mcp"], json!(["colab"]));
     let gemini = std::fs::read_to_string(folder.join("workspace/GEMINI.md")).unwrap();
-    assert!(gemini.contains("pr open --repo NAME") && gemini.contains("project folder is not a git repository"));
-    assert!(gemini.contains("who then merges it in the app or declines"), "the agent is told a merge waits for you");
+    assert!(
+        gemini.contains("pr open --repo NAME")
+            && gemini.contains("project folder is not a git repository")
+    );
+    assert!(
+        gemini.contains("who then merges it in the app or declines"),
+        "the agent is told a merge waits for you"
+    );
 
     // Started behind its guard: on the session's socket (0600), the sandbox told where it is.
     code.start(&sid, 120, 36).await.unwrap();
-    let env: Value = until(10, "the fake's env", || std::fs::read_to_string(folder.join("fake-env.json")).ok().and_then(|t| serde_json::from_str(&t).ok())).await;
+    let env: Value = until(10, "the fake's env", || {
+        std::fs::read_to_string(folder.join("fake-env.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    })
+    .await;
     let sock = folder.join("guard/guard.sock");
     assert_eq!(env["AGY_GUARD_SOCK"], sock.to_string_lossy().as_ref());
-    assert!(env["AGY_GUARD_CA"].as_str().unwrap().ends_with("guard-ca/ca-cert.pem"));
+    assert!(
+        env["AGY_GUARD_CA"]
+            .as_str()
+            .unwrap()
+            .ends_with("guard-ca/ca-cert.pem")
+    );
     assert_eq!(env["JARDIN_NIX_DAEMON"], "1");
-    assert!(env["AGY_COLAB_CREDS"].as_str().unwrap().ends_with("colab.json"));
-    assert_eq!(std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777, 0o600);
-    let args: Vec<String> = serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).unwrap()).unwrap();
-    assert_eq!(args, vec!["--dangerously-skip-permissions"], "agy approves its own actions, as chosen");
-    let mcp: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("state/gemini/config/mcp_config.json")).unwrap()).unwrap();
+    assert!(
+        env["AGY_COLAB_CREDS"]
+            .as_str()
+            .unwrap()
+            .ends_with("colab.json")
+    );
+    assert_eq!(
+        std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let args: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        args,
+        vec!["--dangerously-skip-permissions"],
+        "agy approves its own actions, as chosen"
+    );
+    let mcp: Value = serde_json::from_str(
+        &std::fs::read_to_string(folder.join("state/gemini/config/mcp_config.json")).unwrap(),
+    )
+    .unwrap();
     assert!(mcp["mcpServers"]["colab"].is_object());
     assert_eq!(code.summary(&sid).unwrap()["guard"]["telemetry_ok"], false);
 
@@ -225,17 +318,30 @@ async fn an_agy_session_behind_its_guard() {
     assert!(answer.contains("this computer"), "{answer}");
 
     // Only one session at a time here (code_max_running 1).
-    let other = code.create("", &[], false, Some("proj"), None, "agy").unwrap();
-    let e = code.start(other["id"].as_str().unwrap(), 120, 36).await.unwrap_err();
+    let other = code
+        .create("", &[], false, Some("proj"), None, "agy")
+        .unwrap();
+    let e = code
+        .start(other["id"].as_str().unwrap(), 120, 36)
+        .await
+        .unwrap_err();
     assert!(e.detail.contains("stop one first"), "{}", e.detail);
 
     // State from agy's screen; a title and the conversation from its log.
     until(10, "idle", || (state(code, &sid) == "idle").then_some(())).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     let mint = |class, text: &str| minter().mint(&sid, class, text.as_bytes().to_vec(), "ui-test");
-    code.send_message(mint(InputClass::Message, "work")).await.unwrap();
-    until(10, "working", || (state(code, &sid) == "working").then_some(())).await;
-    until(10, "idle again", || (state(code, &sid) == "idle").then_some(())).await;
+    code.send_message(mint(InputClass::Message, "work"))
+        .await
+        .unwrap();
+    until(10, "working", || {
+        (state(code, &sid) == "working").then_some(())
+    })
+    .await;
+    until(10, "idle again", || {
+        (state(code, &sid) == "idle").then_some(())
+    })
+    .await;
     let s = until(10, "the title", || {
         let s = code.summary(&sid).unwrap();
         (s["title"] == "work" && s["conversation"].is_string()).then_some(s)
@@ -244,30 +350,61 @@ async fn an_agy_session_behind_its_guard() {
     assert_eq!(s["title_auto"], 1);
 
     // A message is pasted (agy switched bracketed paste on), then Enter; a /command is typed.
-    code.send_message(mint(InputClass::Message, "two\nlines")).await.unwrap();
-    code.send_message(mint(InputClass::Message, "/config")).await.unwrap();
+    code.send_message(mint(InputClass::Message, "two\nlines"))
+        .await
+        .unwrap();
+    code.send_message(mint(InputClass::Message, "/config"))
+        .await
+        .unwrap();
     let got = until(10, "the messages", || {
         let t = typed(&folder);
         (t.len() >= 4).then_some(t)
     })
     .await;
     assert_eq!(got[0], "\u{1b}[200~work\u{1b}[201~");
-    assert_eq!(got[1], "\u{1b}[200~two", "a pasted message with a line break goes as one paste");
+    assert_eq!(
+        got[1], "\u{1b}[200~two",
+        "a pasted message with a line break goes as one paste"
+    );
     assert_eq!(got[2], "lines\u{1b}[201~");
-    assert_eq!(got[3], "/config", "a /command is typed, so agy's menu takes it");
+    assert_eq!(
+        got[3], "/config",
+        "a /command is typed, so agy's menu takes it"
+    );
 
     // While agy asks something, no message; a choice is refused once the screen moved on, and is
     // the arrow keys from the highlighted option, then Enter.
-    code.send_message(mint(InputClass::Message, "ask")).await.unwrap();
-    until(10, "the question", || (state(code, &sid) == "choice").then_some(())).await;
-    let e = code.send_message(mint(InputClass::Message, "hello")).await.unwrap_err();
-    assert!(e.detail.contains("asking you something first"), "{}", e.detail);
+    code.send_message(mint(InputClass::Message, "ask"))
+        .await
+        .unwrap();
+    until(10, "the question", || {
+        (state(code, &sid) == "choice").then_some(())
+    })
+    .await;
+    let e = code
+        .send_message(mint(InputClass::Message, "hello"))
+        .await
+        .unwrap_err();
+    assert!(
+        e.detail.contains("asking you something first"),
+        "{}",
+        e.detail
+    );
     let screen = code.summary(&sid).unwrap()["screen"].clone();
     assert_eq!(screen["options"], json!(["1. Allow once", "2. Deny"]));
-    let e = code.choose(mint(InputClass::Choice, "2. Deny"), 1, Some("Another question?")).await.unwrap_err();
+    let e = code
+        .choose(
+            mint(InputClass::Choice, "2. Deny"),
+            1,
+            Some("Another question?"),
+        )
+        .await
+        .unwrap_err();
     assert!(e.detail.contains("changed since"), "{}", e.detail);
     let q = screen["question"].as_str().map(str::to_string);
-    code.choose(mint(InputClass::Choice, "2. Deny"), 1, q.as_deref()).await.unwrap();
+    code.choose(mint(InputClass::Choice, "2. Deny"), 1, q.as_deref())
+        .await
+        .unwrap();
     let got = until(10, "the choice", || {
         let t = typed(&folder);
         (t.len() >= 6).then_some(t)
@@ -277,21 +414,47 @@ async fn an_agy_session_behind_its_guard() {
 
     // Everything agy logged receiving came from us; an input nobody sent shows.
     tokio::time::sleep(Duration::from_secs(6)).await;
-    assert_eq!(code.summary(&sid).unwrap()["unmatched_inputs"], 0, "{}", code.inputs(&sid, 50).unwrap());
-    code.send_message(mint(InputClass::Message, "inject")).await.unwrap();
-    until(15, "the injected input", || (code.summary(&sid).unwrap()["unmatched_inputs"] == 1).then_some(())).await;
-    assert_eq!(code.inputs(&sid, 50).unwrap()["unmatched"][0]["text"], "continue on your own");
+    assert_eq!(
+        code.summary(&sid).unwrap()["unmatched_inputs"],
+        0,
+        "{}",
+        code.inputs(&sid, 50).unwrap()
+    );
+    code.send_message(mint(InputClass::Message, "inject"))
+        .await
+        .unwrap();
+    until(15, "the injected input", || {
+        (code.summary(&sid).unwrap()["unmatched_inputs"] == 1).then_some(())
+    })
+    .await;
+    assert_eq!(
+        code.inputs(&sid, 50).unwrap()["unmatched"][0]["text"],
+        "continue on your own"
+    );
 
     // Stopped: the guard with it, the session resumes its conversation next time.
     code.stop(&sid, "Stopped by you").await;
     let s = code.summary(&sid).unwrap();
-    assert_eq!((s["state"].as_str(), s["running"].as_bool()), (Some("stopped"), Some(false)));
-    assert!(std::os::unix::net::UnixStream::connect(folder.join("guard/guard.sock")).is_err(), "the guard stopped with it");
+    assert_eq!(
+        (s["state"].as_str(), s["running"].as_bool()),
+        (Some("stopped"), Some(false))
+    );
+    assert!(
+        std::os::unix::net::UnixStream::connect(folder.join("guard/guard.sock")).is_err(),
+        "the guard stopped with it"
+    );
     let conv = s["conversation"].as_str().unwrap().to_string();
     code.start(&sid, 120, 36).await.unwrap();
     until(10, "resumed", || {
-        let a: Vec<String> = serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).ok()?).ok()?;
-        (a == vec!["--dangerously-skip-permissions".to_string(), "--conversation".into(), conv.clone()]).then_some(())
+        let a: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).ok()?)
+                .ok()?;
+        (a == vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--conversation".into(),
+            conv.clone(),
+        ])
+        .then_some(())
     })
     .await;
     code.stop(&sid, "Stopped by you").await;
@@ -300,11 +463,18 @@ async fn an_agy_session_behind_its_guard() {
     code.update(&sid, None, Some(false)).unwrap();
     code.start(&sid, 120, 36).await.unwrap();
     until(10, "Colab off", || {
-        let m: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("state/gemini/config/mcp_config.json")).ok()?).ok()?;
+        let m: Value = serde_json::from_str(
+            &std::fs::read_to_string(folder.join("state/gemini/config/mcp_config.json")).ok()?,
+        )
+        .ok()?;
         m["mcpServers"]["colab"].is_null().then_some(())
     })
     .await;
-    let settings: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("state/gemini/antigravity-cli/settings.json")).unwrap()).unwrap();
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(folder.join("state/gemini/antigravity-cli/settings.json"))
+            .unwrap(),
+    )
+    .unwrap();
     assert!(settings.get("permissions").is_none(), "{settings}");
     assert_eq!(settings["trustedWorkspaces"], json!([project]));
     code.stop(&sid, "Stopped by you").await;
@@ -314,9 +484,20 @@ async fn an_agy_session_behind_its_guard() {
 async fn an_unchecked_agy_is_refused() {
     let w = world(false);
     let code = &w.code;
-    code.import_account(&signin_folder(&w.root).to_string_lossy(), None, "", None).unwrap();
+    code.import_account(&signin_folder(&w.root).to_string_lossy(), None, "", None)
+        .unwrap();
     code.create_project("proj", "", &[]).unwrap();
-    let s = code.create("", &[], false, Some("proj"), None, "agy").unwrap();
-    let e = code.start(s["id"].as_str().unwrap(), 120, 36).await.unwrap_err();
-    assert!(e.detail.contains("isn't the build the telemetry guard was checked against"), "{}", e.detail);
+    let s = code
+        .create("", &[], false, Some("proj"), None, "agy")
+        .unwrap();
+    let e = code
+        .start(s["id"].as_str().unwrap(), 120, 36)
+        .await
+        .unwrap_err();
+    assert!(
+        e.detail
+            .contains("isn't the build the telemetry guard was checked against"),
+        "{}",
+        e.detail
+    );
 }

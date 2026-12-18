@@ -77,9 +77,20 @@ pub struct Term {
 
 impl Term {
     /// Starts the agent in a terminal of its own.
-    pub fn spawn(sid: &str, folder: &Path, agent: &str, account: Option<String>, how: Spawn) -> anyhow::Result<Arc<Term>> {
+    pub fn spawn(
+        sid: &str,
+        folder: &Path,
+        agent: &str,
+        account: Option<String>,
+        how: Spawn,
+    ) -> anyhow::Result<Arc<Term>> {
         let pty = portable_pty::native_pty_system();
-        let pair = pty.openpty(PtySize { rows: how.rows, cols: how.cols, pixel_width: 0, pixel_height: 0 })?;
+        let pair = pty.openpty(PtySize {
+            rows: how.rows,
+            cols: how.cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
         let mut cmd = CommandBuilder::new(&how.program);
         cmd.args(&how.args);
         cmd.env_clear();
@@ -94,48 +105,52 @@ impl Term {
         let mut out = pair.master.take_writer()?;
 
         let (exit_tx, exit) = watch::channel(None);
-        std::thread::Builder::new().name(format!("wait-{sid}")).spawn(move || {
-            let code = child.wait().ok().map(|s| s.exit_code() as i32);
-            let _ = exit_tx.send(Some(code));
-        })?;
+        std::thread::Builder::new()
+            .name(format!("wait-{sid}"))
+            .spawn(move || {
+                let code = child.wait().ok().map(|s| s.exit_code() as i32);
+                let _ = exit_tx.send(Some(code));
+            })?;
 
         let (writer, jobs) = std::sync::mpsc::channel::<(Job, Reply)>();
-        std::thread::Builder::new().name(format!("write-{sid}")).spawn(move || {
-            for (job, reply) in jobs {
-                let r = (|| -> std::io::Result<Vec<u8>> {
-                    match job {
-                        Job::Raw(b) => {
-                            out.write_all(&b)?;
-                            out.flush()?;
-                            Ok(b)
-                        }
-                        Job::Message(b) => {
-                            out.write_all(&b)?;
-                            out.flush()?;
-                            std::thread::sleep(Duration::from_millis(50));
-                            out.write_all(b"\r")?;
-                            out.flush()?;
-                            let mut all = b;
-                            all.push(b'\r');
-                            Ok(all)
-                        }
-                        Job::Keys(keys) => {
-                            let mut all = Vec::new();
-                            for (i, k) in keys.iter().enumerate() {
-                                if i > 0 {
-                                    std::thread::sleep(Duration::from_millis(30));
-                                }
-                                out.write_all(k)?;
+        std::thread::Builder::new()
+            .name(format!("write-{sid}"))
+            .spawn(move || {
+                for (job, reply) in jobs {
+                    let r = (|| -> std::io::Result<Vec<u8>> {
+                        match job {
+                            Job::Raw(b) => {
+                                out.write_all(&b)?;
                                 out.flush()?;
-                                all.extend_from_slice(k);
+                                Ok(b)
                             }
-                            Ok(all)
+                            Job::Message(b) => {
+                                out.write_all(&b)?;
+                                out.flush()?;
+                                std::thread::sleep(Duration::from_millis(50));
+                                out.write_all(b"\r")?;
+                                out.flush()?;
+                                let mut all = b;
+                                all.push(b'\r');
+                                Ok(all)
+                            }
+                            Job::Keys(keys) => {
+                                let mut all = Vec::new();
+                                for (i, k) in keys.iter().enumerate() {
+                                    if i > 0 {
+                                        std::thread::sleep(Duration::from_millis(30));
+                                    }
+                                    out.write_all(k)?;
+                                    out.flush()?;
+                                    all.extend_from_slice(k);
+                                }
+                                Ok(all)
+                            }
                         }
-                    }
-                })();
-                let _ = reply.send(r);
-            }
-        })?;
+                    })();
+                    let _ = reply.send(r);
+                }
+            })?;
 
         let parser = Arc::new(Mutex::new(vt100::Parser::new(how.rows, how.cols, 0)));
         let scroll = Arc::new(Mutex::new(Vec::with_capacity(64 << 10)));
@@ -143,26 +158,31 @@ impl Term {
         let (events, _) = broadcast::channel(256);
         {
             let (parser, scroll, output) = (parser.clone(), scroll.clone(), output.clone());
-            std::thread::Builder::new().name(format!("read-{sid}")).spawn(move || {
-                let mut buf = vec![0u8; 64 << 10];
-                loop {
-                    let n = match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => n,
-                    };
-                    let data = buf[..n].to_vec();
-                    {
-                        let mut s = scroll.lock().unwrap_or_else(|e| e.into_inner());
-                        s.extend_from_slice(&data);
-                        if s.len() > SCROLLBACK {
-                            let cut = s.len() - SCROLLBACK;
-                            s.drain(..cut);
+            std::thread::Builder::new()
+                .name(format!("read-{sid}"))
+                .spawn(move || {
+                    let mut buf = vec![0u8; 64 << 10];
+                    loop {
+                        let n = match reader.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        let data = buf[..n].to_vec();
+                        {
+                            let mut s = scroll.lock().unwrap_or_else(|e| e.into_inner());
+                            s.extend_from_slice(&data);
+                            if s.len() > SCROLLBACK {
+                                let cut = s.len() - SCROLLBACK;
+                                s.drain(..cut);
+                            }
                         }
+                        parser
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .process(&data);
+                        let _ = output.send(Arc::new(data));
                     }
-                    parser.lock().unwrap_or_else(|e| e.into_inner()).process(&data);
-                    let _ = output.send(Arc::new(data));
-                }
-            })?;
+                })?;
         }
 
         let ledger = Ledger::open(&folder.join("inputs.jsonl"))?;
@@ -202,7 +222,9 @@ impl Term {
 
     pub async fn wait_exit(&self, within: Duration) -> bool {
         let mut rx = self.exit.clone();
-        tokio::time::timeout(within, rx.wait_for(Option::is_some)).await.is_ok()
+        tokio::time::timeout(within, rx.wait_for(Option::is_some))
+            .await
+            .is_ok()
     }
 
     pub fn running(&self) -> bool {
@@ -211,7 +233,10 @@ impl Term {
 
     /// Signals the agent's whole process group (it is its session's leader).
     pub fn signal(&self, sig: rustix::process::Signal) {
-        if let Some(pid) = self.pid.and_then(|p| rustix::process::Pid::from_raw(p as i32)) {
+        if let Some(pid) = self
+            .pid
+            .and_then(|p| rustix::process::Pid::from_raw(p as i32))
+        {
             let _ = rustix::process::kill_process_group(pid, sig);
         }
     }
@@ -226,11 +251,17 @@ impl Term {
     /// Whether the agent switched on bracketed paste, and application cursor keys.
     pub fn modes(&self) -> (bool, bool) {
         let p = self.parser.lock().unwrap_or_else(|e| e.into_inner());
-        (p.screen().bracketed_paste(), p.screen().application_cursor())
+        (
+            p.screen().bracketed_paste(),
+            p.screen().application_cursor(),
+        )
     }
 
     pub fn scrollback(&self) -> Vec<u8> {
-        self.scroll.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.scroll
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn subscribe_output(&self) -> broadcast::Receiver<Arc<Vec<u8>>> {
@@ -254,8 +285,21 @@ impl Term {
             return;
         }
         *size = (cols, rows);
-        let _ = self.master.lock().unwrap_or_else(|e| e.into_inner()).resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
-        self.parser.lock().unwrap_or_else(|e| e.into_inner()).screen_mut().set_size(rows, cols);
+        let _ = self
+            .master
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        self.parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .screen_mut()
+            .set_size(rows, cols);
     }
 
     /// Writes what a person did into the agent's terminal, whole, and records it. `how` is
@@ -274,15 +318,27 @@ impl Term {
             Written::Keys(keys) => Job::Keys(keys),
         };
         let (tx, rx) = oneshot::channel();
-        self.writer.send((job, tx)).map_err(|_| anyhow::anyhow!("The session isn't running"))?;
-        let written = rx.await.map_err(|_| anyhow::anyhow!("The session isn't running"))??;
-        let entry = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).record(&input, &written)?;
+        self.writer
+            .send((job, tx))
+            .map_err(|_| anyhow::anyhow!("The session isn't running"))?;
+        let written = rx
+            .await
+            .map_err(|_| anyhow::anyhow!("The session isn't running"))??;
+        let entry = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(&input, &written)?;
         tracing::debug!(session = %self.sid, seq = entry.seq, class = ?entry.class, len = entry.len, "input written");
         Ok(())
     }
 
     pub fn ledger_tail(&self, limit: usize) -> Vec<jardin_provenance::LedgerEntry> {
-        self.ledger.lock().unwrap_or_else(|e| e.into_inner()).tail(limit).unwrap_or_default()
+        self.ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tail(limit)
+            .unwrap_or_default()
     }
 }
 
@@ -295,7 +351,11 @@ pub(crate) enum Written {
 
 /// Keys as the terminal sends them for the arrow keys, in its current cursor mode.
 pub fn arrow(up: bool, app_cursor: bool) -> Vec<u8> {
-    let mut k = if app_cursor { b"\x1bO".to_vec() } else { b"\x1b[".to_vec() };
+    let mut k = if app_cursor {
+        b"\x1bO".to_vec()
+    } else {
+        b"\x1b[".to_vec()
+    };
     k.push(if up { b'A' } else { b'B' });
     k
 }

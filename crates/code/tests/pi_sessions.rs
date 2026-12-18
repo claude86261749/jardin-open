@@ -29,19 +29,41 @@ struct FakeRepos {
 
 impl Repos for FakeRepos {
     fn path(&self, name: &str) -> ApiResult<PathBuf> {
-        if name == "demo" { Ok(PathBuf::from("/nonexistent/demo.git")) } else { Err(jardin_core::ApiError::bad_request(format!("No repository {name}"))) }
+        if name == "demo" {
+            Ok(PathBuf::from("/nonexistent/demo.git"))
+        } else {
+            Err(jardin_core::ApiError::bad_request(format!(
+                "No repository {name}"
+            )))
+        }
     }
     fn default_branch(&self, _: &str) -> ApiResult<String> {
         Ok("main".into())
     }
-    fn clone_repo(&self, _: &str, dest: &Path, _: &str, _: &str, _: &str, _: &str) -> ApiResult<String> {
+    fn clone_repo(
+        &self,
+        _: &str,
+        dest: &Path,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> ApiResult<String> {
         std::fs::create_dir_all(dest.join(".git")).unwrap();
         Ok("0123abcd".into())
     }
     fn import_session_branch(&self, _: &str, _: &Path, _: &str, _: &str) -> ApiResult<()> {
         Ok(())
     }
-    fn open_pr(&self, name: &str, branch: &str, into: &str, title: &str, _: &str, session: &str) -> ApiResult<Value> {
+    fn open_pr(
+        &self,
+        name: &str,
+        branch: &str,
+        into: &str,
+        title: &str,
+        _: &str,
+        session: &str,
+    ) -> ApiResult<Value> {
         let pr = json!({"id": 1, "repo": name, "number": 1, "title": title, "state": "open", "source": branch, "target": into, "session": session, "merge_request": null});
         self.prs.lock().unwrap().push(pr.clone());
         Ok(pr)
@@ -50,7 +72,10 @@ impl Repos for FakeRepos {
         Ok(self.prs.lock().unwrap().clone())
     }
     fn request_merge(&self, pr_id: i64, by: &str, asked: &str) -> ApiResult<Value> {
-        self.merge_requests.lock().unwrap().push((pr_id, by.into(), asked.into()));
+        self.merge_requests
+            .lock()
+            .unwrap()
+            .push((pr_id, by.into(), asked.into()));
         let mut prs = self.prs.lock().unwrap();
         let pr = prs.iter_mut().find(|p| p["id"] == pr_id).unwrap();
         pr["merge_request"] = json!({"by": by, "asked": asked});
@@ -139,18 +164,33 @@ fn world() -> World {
         testing_trust_agy_sha256: None,
     };
     let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
-    let config = Arc::new(StaticConfig(json!({"code_max_running": 2, "code_nix_daemon": false})));
+    let config = Arc::new(StaticConfig(
+        json!({"code_max_running": 2, "code_nix_daemon": false}),
+    ));
     let repos = Arc::new(FakeRepos::default());
     let code = Code::new(db, UiHub::new(), config, repos.clone(), opts).unwrap();
-    World { _tmp: tmp, root, code, repos }
+    World {
+        _tmp: tmp,
+        root,
+        code,
+        repos,
+    }
 }
 
 /// A pi configuration the way pi leaves one, with a sign-in.
 fn pi_folder(root: &Path) -> PathBuf {
     let d = root.join("my-project/.pi/agent");
     std::fs::create_dir_all(d.join("sessions")).unwrap();
-    std::fs::write(d.join("auth.json"), r#"{"anthropic": {"type": "api_key", "key": "sk-secret-value"}}"#).unwrap();
-    std::fs::write(d.join("settings.json"), r#"{"defaultProvider": "anthropic", "defaultModel": "claude"}"#).unwrap();
+    std::fs::write(
+        d.join("auth.json"),
+        r#"{"anthropic": {"type": "api_key", "key": "sk-secret-value"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("settings.json"),
+        r#"{"defaultProvider": "anthropic", "defaultModel": "claude"}"#,
+    )
+    .unwrap();
     std::fs::write(d.join("sessions/old.jsonl"), "{}").unwrap();
     root.join("my-project")
 }
@@ -161,7 +201,10 @@ async fn until<T>(secs: u64, what: &str, mut f: impl FnMut() -> Option<T>) -> T 
         if let Some(v) = f() {
             return v;
         }
-        assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+        assert!(
+            std::time::Instant::now() < end,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
@@ -180,22 +223,58 @@ async fn a_pi_session_from_start_to_stop() {
     let code = &w.code;
 
     // Accounts: a pi configuration copied in; its secrets never in what the account says.
-    let acct = code.import_account(&pi_folder(&w.root).to_string_lossy(), None, "Mine", Some("pi")).unwrap();
+    let acct = code
+        .import_account(
+            &pi_folder(&w.root).to_string_lossy(),
+            None,
+            "Mine",
+            Some("pi"),
+        )
+        .unwrap();
     let aid = acct["id"].as_str().unwrap().to_string();
     assert_eq!(acct["kind"], "pi");
     assert_eq!(acct["providers"], json!(["anthropic"]));
     assert_eq!(acct["model"], "anthropic/claude");
-    assert!(!acct.to_string().contains("sk-secret-value"), "no secret in the account's JSON");
-    assert!(!code.accounts.pi_dir(&aid).unwrap().join("sessions").exists(), "its conversations aren't copied");
+    assert!(
+        !acct.to_string().contains("sk-secret-value"),
+        "no secret in the account's JSON"
+    );
+    assert!(
+        !code
+            .accounts
+            .pi_dir(&aid)
+            .unwrap()
+            .join("sessions")
+            .exists(),
+        "its conversations aren't copied"
+    );
     // Ports on this computer its sessions may reach: only what you set.
-    let acct = code.update_account(&aid, &json!({"local_ports": [11434, 8080, 11434]})).unwrap();
+    let acct = code
+        .update_account(&aid, &json!({"local_ports": [11434, 8080, 11434]}))
+        .unwrap();
     assert_eq!(acct["local_ports"], json!([8080, 11434]));
-    assert!(code.update_account(&aid, &json!({"local_ports": [70000]})).is_err());
+    assert!(
+        code.update_account(&aid, &json!({"local_ports": [70000]}))
+            .is_err()
+    );
 
     // A project and a session in it.
-    assert!(code.create("t", &[], false, None, Some(&aid), "pi").is_err(), "a session needs a project");
+    assert!(
+        code.create("t", &[], false, None, Some(&aid), "pi")
+            .is_err(),
+        "a session needs a project"
+    );
     code.create_project("proj", "", &[json!("demo")]).unwrap();
-    let s = code.create("", &[json!({"name": "demo"})], true, Some("proj"), Some(&aid), "pi").unwrap();
+    let s = code
+        .create(
+            "",
+            &[json!({"name": "demo"})],
+            true,
+            Some("proj"),
+            Some(&aid),
+            "pi",
+        )
+        .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
     assert_eq!(s["colab"], 0, "Colab is agy's only");
     let d = &s["declared"];
@@ -209,31 +288,56 @@ async fn a_pi_session_from_start_to_stop() {
     // Started (only because we ask), told its working folder, ports, and that Nix is off.
     code.start(&sid, 120, 36).await.unwrap();
     let folder = w.root.join("data/code/sessions").join(&sid);
-    let env: Value = until(10, "the fake pi's env", || std::fs::read_to_string(folder.join("fake-env.json")).ok().and_then(|t| serde_json::from_str(&t).ok())).await;
+    let env: Value = until(10, "the fake pi's env", || {
+        std::fs::read_to_string(folder.join("fake-env.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    })
+    .await;
     assert_eq!(env["JARDIN_PI_PORTS"], "8080,11434");
     assert_eq!(env["JARDIN_NIX_DAEMON"], "0");
     assert_eq!(env["AGY_PR_DIR"], "/run/pr");
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
-    until(15, "pi idle", || (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())).await;
+    until(15, "pi idle", || {
+        (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())
+    })
+    .await;
     // pi's terminal switched bracketed paste on before we send.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // A message: pasted whole, control characters gone, then Enter; recorded in the ledger.
     let mint = |class, text: &str| minter().mint(&sid, class, text.as_bytes().to_vec(), "ui-test");
-    code.send_message(mint(InputClass::Message, "fix the\x1b[31m tests\nplease")).await.unwrap();
-    let got = until(10, "the message", || inputs_seen(&folder).into_iter().next()).await;
-    assert_eq!(got["text"], "fix the[31m tests\nplease", "no control characters reach the agent");
+    code.send_message(mint(InputClass::Message, "fix the\x1b[31m tests\nplease"))
+        .await
+        .unwrap();
+    let got = until(10, "the message", || {
+        inputs_seen(&folder).into_iter().next()
+    })
+    .await;
+    assert_eq!(
+        got["text"], "fix the[31m tests\nplease",
+        "no control characters reach the agent"
+    );
 
     // A long message arrives whole (the old server dropped what didn't fit in one write).
     let long: String = "0123456789".repeat(20_000);
-    code.send_message(mint(InputClass::Message, &long)).await.unwrap();
-    let got = until(15, "the long message", || inputs_seen(&folder).into_iter().nth(1)).await;
+    code.send_message(mint(InputClass::Message, &long))
+        .await
+        .unwrap();
+    let got = until(15, "the long message", || {
+        inputs_seen(&folder).into_iter().nth(1)
+    })
+    .await;
     assert_eq!(got["len"], 200_000);
 
     // A message for another session is refused; so is input that isn't a message.
     let other = minter().mint("ffffffff", InputClass::Message, b"x".to_vec(), "ui-test");
     assert!(code.send_message(other).await.is_err());
-    assert!(code.send_message(mint(InputClass::Keys, "ls\r")).await.is_err());
+    assert!(
+        code.send_message(mint(InputClass::Keys, "ls\r"))
+            .await
+            .is_err()
+    );
 
     // The ledger: what was written, by whom; keys never previewed.
     code.submit(mint(InputClass::Keys, "\x1b")).await.unwrap();
@@ -248,12 +352,24 @@ async fn a_pi_session_from_start_to_stop() {
 
     // Everything pi recorded so far was sent by us: nothing unmatched.
     tokio::time::sleep(Duration::from_secs(6)).await;
-    assert_eq!(code.summary(&sid).unwrap()["unmatched_inputs"], 0, "{}", code.inputs(&sid, 50).unwrap());
+    assert_eq!(
+        code.summary(&sid).unwrap()["unmatched_inputs"],
+        0,
+        "{}",
+        code.inputs(&sid, 50).unwrap()
+    );
     // Something types into pi that nobody sent (an extension of its own): it shows.
-    code.send_message(mint(InputClass::Message, "please inject")).await.unwrap();
+    code.send_message(mint(InputClass::Message, "please inject"))
+        .await
+        .unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(15);
     while code.summary(&sid).unwrap()["unmatched_inputs"] != 1 {
-        assert!(std::time::Instant::now() < end, "the injected input didn't show: {} / chat: {}", code.inputs(&sid, 50).unwrap(), code.chat(&sid).unwrap());
+        assert!(
+            std::time::Instant::now() < end,
+            "the injected input didn't show: {} / chat: {}",
+            code.inputs(&sid, 50).unwrap(),
+            code.chat(&sid).unwrap()
+        );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let unmatched = code.inputs(&sid, 50).unwrap()["unmatched"].clone();
@@ -262,20 +378,53 @@ async fn a_pi_session_from_start_to_stop() {
     // The chat view reads pi's file.
     let chat = code.chat(&sid).unwrap();
     assert_eq!(chat["agent"], "pi");
-    assert!(chat["steps"].as_array().unwrap().iter().any(|s| s.to_string().contains("please inject")));
+    assert!(
+        chat["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s.to_string().contains("please inject"))
+    );
 
     // pr intake: a merge request waits for a person; a symlinked request isn't read.
     let pr_dir = folder.join("workspace/.pr");
     std::fs::create_dir_all(pr_dir.join("requests")).unwrap();
-    w.repos.open_pr("demo", &format!("session/{sid}/work"), "main", "Add hello", "", &sid).unwrap();
-    std::fs::write(pr_dir.join("requests/1.json"), r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "please   merge it"}"#).unwrap();
+    w.repos
+        .open_pr(
+            "demo",
+            &format!("session/{sid}/work"),
+            "main",
+            "Add hello",
+            "",
+            &sid,
+        )
+        .unwrap();
+    std::fs::write(
+        pr_dir.join("requests/1.json"),
+        r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "please   merge it"}"#,
+    )
+    .unwrap();
     let outside = w.root.join("outside.json");
-    std::fs::write(&outside, r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "planted"}"#).unwrap();
+    std::fs::write(
+        &outside,
+        r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "planted"}"#,
+    )
+    .unwrap();
     symlink(&outside, pr_dir.join("requests/2.json")).unwrap();
-    until(10, "the merge request", || (!w.repos.merge_requests.lock().unwrap().is_empty()).then_some(())).await;
+    until(10, "the merge request", || {
+        (!w.repos.merge_requests.lock().unwrap().is_empty()).then_some(())
+    })
+    .await;
     let mr = w.repos.merge_requests.lock().unwrap().clone();
-    assert_eq!(mr, vec![(1, format!("session {sid}"), "please merge it".to_string())], "asked once, and not merged here");
-    assert!(outside.exists(), "a symlinked request is neither read nor removed through");
+    assert_eq!(
+        mr,
+        vec![(1, format!("session {sid}"), "please merge it".to_string())],
+        "asked once, and not merged here"
+    );
+    assert!(
+        outside.exists(),
+        "a symlinked request is neither read nor removed through"
+    );
     let status = std::fs::read_to_string(pr_dir.join("status.json")).unwrap();
     assert!(status.contains("merge asked"), "{status}");
 
@@ -286,17 +435,33 @@ async fn a_pi_session_from_start_to_stop() {
     assert_eq!(s["detail"], "Stopped by you");
     assert_eq!(s["running"], false);
     assert_eq!(code.inputs(&sid, 50).unwrap()["intact"], true);
-    assert!(code.send_message(mint(InputClass::Message, "hello")).await.is_err(), "nothing goes to a stopped session");
+    assert!(
+        code.send_message(mint(InputClass::Message, "hello"))
+            .await
+            .is_err(),
+        "nothing goes to a stopped session"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn symlinks_the_agent_plants_are_not_followed() {
     let w = world();
     let code = &w.code;
-    let acct = code.import_account(&pi_folder(&w.root).to_string_lossy(), None, "", Some("pi")).unwrap();
+    let acct = code
+        .import_account(&pi_folder(&w.root).to_string_lossy(), None, "", Some("pi"))
+        .unwrap();
     let aid = acct["id"].as_str().unwrap().to_string();
     code.create_project("proj", "", &[]).unwrap();
-    let s = code.create("", &[json!({"name": "demo"})], false, Some("proj"), Some(&aid), "pi").unwrap();
+    let s = code
+        .create(
+            "",
+            &[json!({"name": "demo"})],
+            false,
+            Some("proj"),
+            Some(&aid),
+            "pi",
+        )
+        .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
     let secret = w.root.join("id_ed25519");
     std::fs::write(&secret, "PRIVATE KEY").unwrap();
@@ -307,8 +472,17 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     symlink(&secret, project.join("AGENTS.md")).unwrap();
     let e = code.start(&sid, 120, 36).await.unwrap_err();
     assert!(e.detail.contains("isn't a file: move it"), "{}", e.detail);
-    let mine = std::fs::read_to_string(w.root.join("data/code/sessions").join(&sid).join("workspace/AGENTS.md")).unwrap();
-    assert!(!mine.contains("PRIVATE KEY"), "the key never reaches the agent's instructions");
+    let mine = std::fs::read_to_string(
+        w.root
+            .join("data/code/sessions")
+            .join(&sid)
+            .join("workspace/AGENTS.md"),
+    )
+    .unwrap();
+    assert!(
+        !mine.contains("PRIVATE KEY"),
+        "the key never reaches the agent's instructions"
+    );
     std::fs::remove_file(project.join("AGENTS.md")).unwrap();
 
     // A repository's folder in the project that is a symlink: refused, not mounted over. (The

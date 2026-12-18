@@ -11,7 +11,7 @@
 
   outputs = { self, nixpkgs, nixpkgs-agy, nixpkgs-pi }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       linux = pkgs: pkgs.stdenv.hostPlatform.isLinux;
 
@@ -25,6 +25,10 @@
         };
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "jardin-server" ];
+        # nixpkgs' Rust builds link SQLite from nixpkgs (LIBSQLITE3_SYS_USE_PKG_CONFIG), not the
+        # copy rusqlite bundles for other builds.
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.sqlite ];
         # The tests need bubblewrap, pasta, Chromium and git at hand: run them in `nix develop`.
         doCheck = false;
         postInstall = ''

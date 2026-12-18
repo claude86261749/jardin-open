@@ -17,7 +17,13 @@ const SLACK: f64 = 5.0;
 /// Text as compared: control characters gone, runs of whitespace one space, trimmed.
 pub fn normalise(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() && c != '\n' && c != '\t' { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -36,14 +42,19 @@ pub fn reconcile(ledger: &[LedgerEntry], received: &[Received], since: f64) -> V
         let window = |e: &LedgerEntry| e.at > prev_at - SLACK && e.at <= r.at + SLACK;
         // A message with this text, not matched before.
         let by_message = ledger.iter().enumerate().find(|(i, e)| {
-            !used[*i] && e.class == InputClass::Message && e.text.as_deref() == Some(text.as_str()) && e.at <= r.at + SLACK
+            !used[*i]
+                && e.class == InputClass::Message
+                && e.text.as_deref() == Some(text.as_str())
+                && e.at <= r.at + SLACK
         });
         let ok = if let Some((i, _)) = by_message {
             used[i] = true;
             true
         } else {
             // Typed or pasted in the terminal (agy edits the line, so the bytes aren't the text).
-            ledger.iter().any(|e| matches!(e.class, InputClass::Keys | InputClass::Paste) && window(e))
+            ledger
+                .iter()
+                .any(|e| matches!(e.class, InputClass::Keys | InputClass::Paste) && window(e))
         };
         if !ok {
             out.push(r.clone());
@@ -72,7 +83,10 @@ mod tests {
     }
 
     fn got(at: f64, text: &str) -> Received {
-        Received { at, text: text.into() }
+        Received {
+            at,
+            text: text.into(),
+        }
     }
 
     #[test]
@@ -82,7 +96,11 @@ mod tests {
             entry(2, 200.0, InputClass::Keys, None),
             entry(3, 300.0, InputClass::Message, Some("again")),
         ];
-        let received = [got(100.5, "fix  the tests"), got(201.0, "whatever was typed"), got(300.2, "again")];
+        let received = [
+            got(100.5, "fix  the tests"),
+            got(201.0, "whatever was typed"),
+            got(300.2, "again"),
+        ];
         assert!(reconcile(&ledger, &received, 0.0).is_empty());
     }
 
@@ -90,7 +108,10 @@ mod tests {
     fn an_input_nobody_sent_shows() {
         let ledger = [entry(1, 100.0, InputClass::Message, Some("start"))];
         let received = [got(100.5, "start"), got(500.0, "continue on your own")];
-        assert_eq!(reconcile(&ledger, &received, 0.0), vec![got(500.0, "continue on your own")]);
+        assert_eq!(
+            reconcile(&ledger, &received, 0.0),
+            vec![got(500.0, "continue on your own")]
+        );
     }
 
     #[test]

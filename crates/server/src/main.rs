@@ -28,15 +28,19 @@ use serde_json::Value;
 async fn main() -> anyhow::Result<()> {
     // The process's one minter of human input, before anything else runs: it goes to the
     // terminal WebSocket and nowhere else.
-    let minter = IntentMinter::take().context("the input minter was taken before the server started")?;
+    let minter =
+        IntentMinter::take().context("the input minter was taken before the server started")?;
 
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
 
     let (host, port) = args()?;
     let paths = Paths::from_env();
-    std::fs::create_dir_all(&paths.data).with_context(|| format!("making {}", paths.data.display()))?;
+    std::fs::create_dir_all(&paths.data)
+        .with_context(|| format!("making {}", paths.data.display()))?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&paths.data, std::fs::Permissions::from_mode(0o700))?;
@@ -52,14 +56,26 @@ async fn main() -> anyhow::Result<()> {
     let config = jardin_chat::runner_config(db.clone(), &paths)?;
     let tools = jardin_tools::Tools::new(&paths, files)?;
     tools.connect(ui.clone(), config.clone());
-    let chat = jardin_chat::ChatApp::new(db.clone(), paths.clone(), ui.clone(), bridge.clone(), tools.clone() as Arc<dyn FunctionHost>)?;
+    let chat = jardin_chat::ChatApp::new(
+        db.clone(),
+        paths.clone(),
+        ui.clone(),
+        bridge.clone(),
+        tools.clone() as Arc<dyn FunctionHost>,
+    )?;
 
     let git = Arc::new(jardin_git::GitStore::new(&paths.data, db.clone())?);
     let mut code_opts = jardin_code::CodeOptions::from_env(&paths.data);
     if std::env::var_os("JARDIN_PI_LIVE_EXT").is_none() {
         code_opts.pi_live_ext = repo_path("agents/pi_live.ts");
     }
-    let code = jardin_code::Code::new(db.clone(), ui.clone(), config.clone(), git.clone(), code_opts)?;
+    let code = jardin_code::Code::new(
+        db.clone(),
+        ui.clone(),
+        config.clone(),
+        git.clone(),
+        code_opts,
+    )?;
     git.link_sessions(code.session_link());
 
     let colab_url = std::env::var("JARDIN_COLAB_URL")
@@ -69,14 +85,35 @@ async fn main() -> anyhow::Result<()> {
         let chat = chat.clone();
         Arc::new(move || chat.window_id()) as jardin_colab::WindowFn
     };
-    let colab = jardin_colab::Colab::new(db.clone(), config.clone(), ui.clone(), Arc::new(bridge.clone()), window, colab_url);
+    let colab = jardin_colab::Colab::new(
+        db.clone(),
+        config.clone(),
+        ui.clone(),
+        Arc::new(bridge.clone()),
+        window,
+        colab_url,
+    );
 
-    let ui_dir = std::env::var_os("JARDIN_UI").map(PathBuf::from).unwrap_or_else(|| repo_path("ui"));
+    let ui_dir = std::env::var_os("JARDIN_UI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_path("ui"));
     let status = {
         let chat = chat.clone();
-        Arc::new(move || chat.status_message().get("status").cloned().unwrap_or(Value::Null)) as Arc<dyn Fn() -> Value + Send + Sync>
+        Arc::new(move || {
+            chat.status_message()
+                .get("status")
+                .cloned()
+                .unwrap_or(Value::Null)
+        }) as Arc<dyn Fn() -> Value + Send + Sync>
     };
-    let web = web::Web { keys: keys.clone(), ui_dir, ui: ui.clone(), bridge: bridge.clone(), term: term_ws::TermWs::new(code.clone(), minter), status };
+    let web = web::Web {
+        keys: keys.clone(),
+        ui_dir,
+        ui: ui.clone(),
+        bridge: bridge.clone(),
+        term: term_ws::TermWs::new(code.clone(), minter),
+        status,
+    };
 
     let app = Router::new()
         .merge(web::routes(web.clone()))
@@ -87,7 +124,10 @@ async fn main() -> anyhow::Result<()> {
         .merge(jardin_code::routes::routes(code.clone()))
         // Uploads (files, batches, bundles) can be large; nothing is unlimited.
         .layer(axum::extract::DefaultBodyLimit::max(1 << 30))
-        .layer(axum::middleware::from_fn_with_state(web.clone(), web::guard));
+        .layer(axum::middleware::from_fn_with_state(
+            web.clone(),
+            web::guard,
+        ));
 
     // Background work: the chat queue and the extension's events, Colab's schedule, and telling
     // Colab when the extension connects or its account setting changes.
@@ -124,14 +164,22 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let addr = SocketAddr::new(host, port);
-    let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("listening on {addr}"))?;
-    let shown = if host.is_loopback() { format!("127.0.0.1:{port}") } else { addr.to_string() };
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("listening on {addr}"))?;
+    let shown = if host.is_loopback() {
+        format!("127.0.0.1:{port}")
+    } else {
+        addr.to_string()
+    };
     let link = format!("http://{shown}/?key={}", keys.login);
     write_private(&paths.data.join("signin-url"), &link)?;
     tracing::info!(data = %paths.data.display(), "Jardin is running");
     println!("\n  Jardin: open this link once in your browser to sign it in:\n\n    {link}\n");
 
-    axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(stopped())
+        .await?;
     tracing::info!("stopping: code sessions, tools");
     tasks.abort_all();
     code.shutdown().await;
@@ -142,14 +190,31 @@ async fn main() -> anyhow::Result<()> {
 /// `--host` and `--port` (or `PORT`). The default host is this computer only.
 fn args() -> anyhow::Result<(std::net::IpAddr, u16)> {
     let mut host: std::net::IpAddr = [127, 0, 0, 1].into();
-    let mut port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8787);
+    let mut port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8787);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--port" => port = it.next().context("--port needs a number")?.parse().context("--port needs a number")?,
-            "--host" => host = it.next().context("--host needs an address")?.parse().context("--host needs an address")?,
+            "--port" => {
+                port = it
+                    .next()
+                    .context("--port needs a number")?
+                    .parse()
+                    .context("--port needs a number")?
+            }
+            "--host" => {
+                host = it
+                    .next()
+                    .context("--host needs an address")?
+                    .parse()
+                    .context("--host needs an address")?
+            }
             "--help" | "-h" => {
-                println!("jardin [--port N] [--host ADDR]   (default 127.0.0.1:8787; PORT sets the port)");
+                println!(
+                    "jardin [--port N] [--host ADDR]   (default 127.0.0.1:8787; PORT sets the port)"
+                );
                 std::process::exit(0);
             }
             other => anyhow::bail!("unknown argument {other} (try --help)"),
@@ -163,21 +228,28 @@ fn args() -> anyhow::Result<(std::net::IpAddr, u16)> {
 
 /// A folder of this checkout, for running from it (the Nix package sets JARDIN_UI and friends).
 fn repo_path(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
 }
 
 fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
     f.write_all(text.as_bytes())?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
 async fn stopped() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals");
+    let mut term =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}

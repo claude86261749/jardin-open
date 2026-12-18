@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use jardin_core::{ApiError, ApiResult};
 use serde_json::{Map, Value, json};
 
-use crate::consts::{COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PR_AT, PROJECT_NOTES, PROJECT_TOP};
+use crate::consts::{
+    COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PR_AT, PROJECT_NOTES, PROJECT_TOP,
+};
 use crate::db::SessionRow;
 use crate::fsx::SafeDir;
 
@@ -20,7 +22,11 @@ fn bad(e: impl std::fmt::Display) -> ApiError {
 }
 
 pub fn instructions_file(agent: &str) -> &'static str {
-    if agent == "pi" { "AGENTS.md" } else { "GEMINI.md" }
+    if agent == "pi" {
+        "AGENTS.md"
+    } else {
+        "GEMINI.md"
+    }
 }
 
 /// The text of a session's instructions file.
@@ -28,29 +34,48 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
     let lines = if row.repos.is_empty() {
         "- (none yet)".to_string()
     } else {
-        row.repos.iter().map(|r| format!("- `{}/`: on `{}`, from `{}`", r.name, r.branch, r.base)).collect::<Vec<_>>().join("\n")
+        row.repos
+            .iter()
+            .map(|r| format!("- `{}/`: on `{}`, from `{}`", r.name, r.branch, r.base))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     let mut notes = String::new();
     let top = match project {
         Some((name, about, path)) => {
             let own = SafeDir::open(path)
                 .ok()
-                .and_then(|d| d.read_string(instructions_file(&row.agent), 1 << 20).ok().flatten())
+                .and_then(|d| {
+                    d.read_string(instructions_file(&row.agent), 1 << 20)
+                        .ok()
+                        .flatten()
+                })
                 .map(|t| t.trim().to_string())
                 .unwrap_or_default();
             if !own.is_empty() {
                 let text: String = own.chars().take(20000).collect();
-                notes = PROJECT_NOTES.replace("{file}", instructions_file(&row.agent)).replace("{text}", &text);
+                notes = PROJECT_NOTES
+                    .replace("{file}", instructions_file(&row.agent))
+                    .replace("{text}", &text);
             }
             PROJECT_TOP
                 .replace("{name}", name)
-                .replace("{about}", &if about.is_empty() { String::new() } else { format!(" ({about})") })
+                .replace(
+                    "{about}",
+                    &if about.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({about})")
+                    },
+                )
                 .replace("{path}", &path.to_string_lossy())
                 .replace("{repos}", &lines)
         }
         None => LEGACY_TOP.replace("{repos}", &lines),
     };
-    INSTRUCTIONS.replace("{top}", &top).replace("{notes}", &notes)
+    INSTRUCTIONS
+        .replace("{top}", &top)
+        .replace("{notes}", &notes)
 }
 
 /// What a project session's sandbox mounts, in order (mode, folder, where): the project folder,
@@ -58,13 +83,21 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
 /// and the instructions file is the session's (read only); its pr requests go to its own .pr/,
 /// outside the project folder. A folder of the project's own where a repository goes is never
 /// hidden: the session doesn't start, and says which folder to move.
-pub fn mounts(row: &SessionRow, project_dir: &Path, workspace: &Path) -> ApiResult<Vec<(String, String, String)>> {
+pub fn mounts(
+    row: &SessionRow,
+    project_dir: &Path,
+    workspace: &Path,
+) -> ApiResult<Vec<(String, String, String)>> {
     if !project_dir.is_dir() {
         tracing::warn!(project = %project_dir.display(), "the project's folder was gone; made again, empty");
         std::fs::create_dir_all(project_dir)?;
     }
     let p = SafeDir::open(project_dir).map_err(bad)?;
-    let mut out = vec![("rw".to_string(), path_str(project_dir), path_str(project_dir))];
+    let mut out = vec![(
+        "rw".to_string(),
+        path_str(project_dir),
+        path_str(project_dir),
+    )];
     for r in &row.repos {
         let dest = project_dir.join(&r.name);
         match p.kind(&r.name).map_err(bad)? {
@@ -72,7 +105,13 @@ pub fn mounts(row: &SessionRow, project_dir: &Path, workspace: &Path) -> ApiResu
                 p.subdir(&r.name, true).map_err(bad)?;
             }
             Some(rustix::fs::FileType::Directory) => {
-                if !p.subdir(&r.name, false).map_err(bad)?.list().map_err(bad)?.is_empty() {
+                if !p
+                    .subdir(&r.name, false)
+                    .map_err(bad)?
+                    .list()
+                    .map_err(bad)?
+                    .is_empty()
+                {
                     return Err(ApiError::bad_request(format!(
                         "The project folder has a folder {0} of its own, where the repository {0} goes, and it isn't empty: move or rename it ({1})",
                         r.name,
@@ -88,7 +127,11 @@ pub fn mounts(row: &SessionRow, project_dir: &Path, workspace: &Path) -> ApiResu
                 )));
             }
         }
-        out.push(("rw".into(), path_str(&workspace.join(&r.name)), path_str(&dest)));
+        out.push((
+            "rw".into(),
+            path_str(&workspace.join(&r.name)),
+            path_str(&dest),
+        ));
     }
     let name = instructions_file(&row.agent);
     match p.kind(name).map_err(bad)? {
@@ -103,12 +146,20 @@ pub fn mounts(row: &SessionRow, project_dir: &Path, workspace: &Path) -> ApiResu
             )));
         }
     }
-    out.push(("ro".into(), path_str(&workspace.join(name)), path_str(&project_dir.join(name))));
-    SafeDir::open(workspace).and_then(|w| w.subdir(".pr", true)).map_err(bad)?;
+    out.push((
+        "ro".into(),
+        path_str(&workspace.join(name)),
+        path_str(&project_dir.join(name)),
+    ));
+    SafeDir::open(workspace)
+        .and_then(|w| w.subdir(".pr", true))
+        .map_err(bad)?;
     out.push(("rw".into(), path_str(&workspace.join(".pr")), PR_AT.into()));
     for (_, a, b) in &out {
         if a.contains(['\t', '\n']) || b.contains(['\t', '\n']) {
-            return Err(ApiError::bad_request(format!("A path the sandbox would mount has a tab or a line break in it: {a:?}")));
+            return Err(ApiError::bad_request(format!(
+                "A path the sandbox would mount has a tab or a line break in it: {a:?}"
+            )));
         }
     }
     Ok(out)
@@ -117,7 +168,9 @@ pub fn mounts(row: &SessionRow, project_dir: &Path, workspace: &Path) -> ApiResu
 /// After a project session: the mount points it needed, if empty and no other running session
 /// of the project uses them; the empty instructions files too when no other session runs there.
 pub fn tidy_project(row: &SessionRow, project_dir: &Path, used: &[String], others: bool) {
-    let Ok(p) = SafeDir::open(project_dir) else { return };
+    let Ok(p) = SafeDir::open(project_dir) else {
+        return;
+    };
     for r in &row.repos {
         if !used.contains(&r.name) {
             p.remove_empty_dir(&r.name);
@@ -142,11 +195,19 @@ const AGY_SETTINGS: &str = "gemini/antigravity-cli/settings.json";
 const AGY_MCP: &str = "gemini/config/mcp_config.json";
 
 fn read_json(dir: &SafeDir, rel: &str) -> Map<String, Value> {
-    dir.read(rel, 4 << 20).ok().flatten().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    dir.read(rel, 4 << 20)
+        .ok()
+        .flatten()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 
 fn write_json(dir: &SafeDir, rel: &str, v: &Map<String, Value>, newline: bool) -> ApiResult<()> {
-    if let Some(parent) = Path::new(rel).parent().filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(parent) = Path::new(rel)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         dir.subdir(&parent.to_string_lossy(), true).map_err(bad)?;
     }
     let mut text = serde_json::to_string_pretty(v)?;
@@ -161,8 +222,15 @@ fn write_json(dir: &SafeDir, rel: &str, v: &Map<String, Value>, newline: bool) -
 /// guard), and agy's can't start in it ("connecting to sandbox server"), so commands failed.
 pub fn trust(state: &SafeDir, cwd: &Path) -> ApiResult<()> {
     let mut s = read_json(state, AGY_SETTINGS);
-    let mut trusted: Vec<String> =
-        s.get("trustedWorkspaces").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let mut trusted: Vec<String> = s
+        .get("trustedWorkspaces")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     trusted.push(path_str(cwd));
     trusted.sort();
     trusted.dedup();
@@ -176,7 +244,11 @@ pub fn trust(state: &SafeDir, cwd: &Path) -> ApiResult<()> {
 pub fn mcp_config(state: &SafeDir, workspace: &SafeDir, colab: bool) -> ApiResult<()> {
     mcp_entry(state, AGY_MCP, colab)?;
     // Where an earlier version put it, which agy doesn't read: taken out again.
-    if workspace.kind(".agents/mcp_config.json").map_err(bad)?.is_some() {
+    if workspace
+        .kind(".agents/mcp_config.json")
+        .map_err(bad)?
+        .is_some()
+    {
         mcp_entry(workspace, ".agents/mcp_config.json", false)?;
     }
     mcp_allow(state, colab)
@@ -200,7 +272,11 @@ fn mcp_entry(dir: &SafeDir, rel: &str, on: bool) -> ApiResult<()> {
     };
     let mut cfg = cfg;
     let colab: Value = serde_json::from_str(COLAB_MCP).expect("COLAB_MCP is JSON");
-    let servers = cfg.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut().expect("checked above");
+    let servers = cfg
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .expect("checked above");
     if on {
         if servers.get("colab") == Some(&colab) {
             return Ok(());
@@ -214,8 +290,19 @@ fn mcp_entry(dir: &SafeDir, rel: &str, on: bool) -> ApiResult<()> {
 
 fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
     let mut s = read_json(state, AGY_SETTINGS);
-    let mut perms = s.get("permissions").and_then(Value::as_object).cloned().unwrap_or_default();
-    let mut allow: Vec<Value> = perms.get("allow").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().filter(|r| r != COLAB_ALLOW).collect();
+    let mut perms = s
+        .get("permissions")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut allow: Vec<Value> = perms
+        .get("allow")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r != COLAB_ALLOW)
+        .collect();
     if colab {
         allow.push(COLAB_ALLOW.into());
     }
@@ -238,33 +325,67 @@ fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
 /// working folder (relative to it, absolute, or file://), where a repository's folder is the
 /// session's own clone. Read beneath that folder without following symlinks. Returns the
 /// bytes and the type they're sent as.
-pub fn image(row: &SessionRow, cwd: &Path, workspace: &Path, path: &str) -> ApiResult<(Vec<u8>, &'static str)> {
+pub fn image(
+    row: &SessionRow,
+    cwd: &Path,
+    workspace: &Path,
+    path: &str,
+) -> ApiResult<(Vec<u8>, &'static str)> {
     let mut p = path.trim().to_string();
     if let Some(rest) = p.strip_prefix("file://") {
         let rest = rest.split(['?', '#']).next().unwrap_or("");
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-        p = percent_encoding::percent_decode_str(rest).decode_utf8_lossy().into_owned();
+        p = percent_encoding::percent_decode_str(rest)
+            .decode_utf8_lossy()
+            .into_owned();
     }
     if p.is_empty() || p.contains('\0') {
         return Err(ApiError::bad_request("No image path"));
     }
-    let seen = normalise(&if p.starts_with('/') { PathBuf::from(&p) } else { cwd.join(&p) });
-    let what = if row.project.is_some() { "project folder" } else { "workspace" };
+    let seen = normalise(&if p.starts_with('/') {
+        PathBuf::from(&p)
+    } else {
+        cwd.join(&p)
+    });
+    let what = if row.project.is_some() {
+        "project folder"
+    } else {
+        "workspace"
+    };
     let refuse = || ApiError::bad_request(format!("Only images in the session's {what} are shown"));
     let rel = seen.strip_prefix(cwd).map_err(|_| refuse())?.to_path_buf();
-    let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    let first = rel
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default();
     let (base, rel) = if row.project.is_some() && row.repos.iter().any(|r| r.name == first) {
-        (workspace.join(&first), rel.strip_prefix(&first).map(Path::to_path_buf).unwrap_or_default())
+        (
+            workspace.join(&first),
+            rel.strip_prefix(&first)
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        )
     } else {
         (cwd.to_path_buf(), rel)
     };
     if rel.as_os_str().is_empty() {
         return Err(refuse());
     }
-    let ext = rel.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
-    let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let kind = crate::consts::IMAGE_TYPES.iter().find(|(e, _)| *e == ext).map(|(_, k)| *k).ok_or_else(|| ApiError::bad_request(format!("{name} isn't an image this view shows")))?;
-    let dir = SafeDir::open(&base).map_err(|_| ApiError::not_found(format!("{path}")))?;
+    let ext = rel
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
+    let name = rel
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let kind = crate::consts::IMAGE_TYPES
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, k)| *k)
+        .ok_or_else(|| ApiError::bad_request(format!("{name} isn't an image this view shows")))?;
+    let dir = SafeDir::open(&base).map_err(|_| ApiError::not_found(path.to_string()))?;
     let rel_s = rel.to_string_lossy();
     match dir.kind(&rel_s) {
         Ok(Some(rustix::fs::FileType::RegularFile)) => {}
@@ -275,7 +396,10 @@ pub fn image(row: &SessionRow, cwd: &Path, workspace: &Path, path: &str) -> ApiR
         Ok(Some(b)) => Ok((b, kind)),
         Ok(None) => Err(ApiError::not_found(path.to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-            Err(ApiError::bad_request(format!("{name} is over {} MB", crate::consts::IMAGE_MAX / 1024 / 1024)))
+            Err(ApiError::bad_request(format!(
+                "{name} is over {} MB",
+                crate::consts::IMAGE_MAX / 1024 / 1024
+            )))
         }
         Err(_) => Err(refuse()),
     }

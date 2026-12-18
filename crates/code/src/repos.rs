@@ -12,11 +12,33 @@ pub trait Repos: Send + Sync + 'static {
     fn default_branch(&self, name: &str) -> ApiResult<String>;
     /// Clones `name` at `base` into `dest` on a new branch `branch`, committing as the author
     /// given. Returns the base commit.
-    fn clone_repo(&self, name: &str, dest: &Path, base: &str, branch: &str, author_name: &str, author_email: &str) -> ApiResult<String>;
+    fn clone_repo(
+        &self,
+        name: &str,
+        dest: &Path,
+        base: &str,
+        branch: &str,
+        author_name: &str,
+        author_email: &str,
+    ) -> ApiResult<String>;
     /// Takes `branch` from a bundle (a private copy the server made), only under
     /// `session/<sid>/`.
-    fn import_session_branch(&self, name: &str, bundle: &Path, branch: &str, sid: &str) -> ApiResult<()>;
-    fn open_pr(&self, name: &str, branch: &str, into: &str, title: &str, body: &str, session: &str) -> ApiResult<Value>;
+    fn import_session_branch(
+        &self,
+        name: &str,
+        bundle: &Path,
+        branch: &str,
+        sid: &str,
+    ) -> ApiResult<()>;
+    fn open_pr(
+        &self,
+        name: &str,
+        branch: &str,
+        into: &str,
+        title: &str,
+        body: &str,
+        session: &str,
+    ) -> ApiResult<Value>;
     fn prs(&self) -> ApiResult<Vec<Value>>;
     /// Records that the agent asks to merge a pull request: a person merges it (or not).
     fn request_merge(&self, pr_id: i64, by: &str, asked: &str) -> ApiResult<Value>;
@@ -31,15 +53,53 @@ impl Repos for jardin_git::GitStore {
         let p = jardin_git::GitStore::path(self, name)?;
         Ok(jardin_git::GitStore::default_branch(self, &p)?)
     }
-    fn clone_repo(&self, name: &str, dest: &Path, base: &str, branch: &str, author_name: &str, author_email: &str) -> ApiResult<String> {
-        Ok(jardin_git::GitStore::clone_into(self, name, dest, base, branch, author_name, author_email)?)
+    fn clone_repo(
+        &self,
+        name: &str,
+        dest: &Path,
+        base: &str,
+        branch: &str,
+        author_name: &str,
+        author_email: &str,
+    ) -> ApiResult<String> {
+        Ok(jardin_git::GitStore::clone_into(
+            self,
+            name,
+            dest,
+            base,
+            branch,
+            author_name,
+            author_email,
+        )?)
     }
-    fn import_session_branch(&self, name: &str, bundle: &Path, branch: &str, sid: &str) -> ApiResult<()> {
+    fn import_session_branch(
+        &self,
+        name: &str,
+        bundle: &Path,
+        branch: &str,
+        sid: &str,
+    ) -> ApiResult<()> {
         jardin_git::GitStore::import_session_branch(self, name, bundle, branch, sid)?;
         Ok(())
     }
-    fn open_pr(&self, name: &str, branch: &str, into: &str, title: &str, body: &str, session: &str) -> ApiResult<Value> {
-        Ok(jardin_git::GitStore::open_pr(self, name, branch, into, title, body, Some(session))?)
+    fn open_pr(
+        &self,
+        name: &str,
+        branch: &str,
+        into: &str,
+        title: &str,
+        body: &str,
+        session: &str,
+    ) -> ApiResult<Value> {
+        Ok(jardin_git::GitStore::open_pr(
+            self,
+            name,
+            branch,
+            into,
+            title,
+            body,
+            Some(session),
+        )?)
     }
     fn prs(&self) -> ApiResult<Vec<Value>> {
         Ok(jardin_git::GitStore::prs(self)?)

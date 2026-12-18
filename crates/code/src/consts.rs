@@ -75,17 +75,44 @@ its place, so it can't be changed from here):
 "#;
 
 /// What an agy sign-in is made of: copied from the account into every new session.
-pub const SIGNIN_FILES: &[&str] = &["local/share/keyrings", "local/share/pki", "gemini/antigravity-cli/jetski_state.pbtxt", "gemini/antigravity-cli/installation_id", "gemini/antigravity-cli/cache/onboarding.json", "gemini/antigravity-cli/cache/nux_state.json", "gemini/antigravity-cli/cache/default_project_id.txt", "gemini/config", "gemini/GEMINI.md"];
+pub const SIGNIN_FILES: &[&str] = &[
+    "local/share/keyrings",
+    "local/share/pki",
+    "gemini/antigravity-cli/jetski_state.pbtxt",
+    "gemini/antigravity-cli/installation_id",
+    "gemini/antigravity-cli/cache/onboarding.json",
+    "gemini/antigravity-cli/cache/nux_state.json",
+    "gemini/antigravity-cli/cache/default_project_id.txt",
+    "gemini/config",
+    "gemini/GEMINI.md",
+];
 /// Who a session is signed in as: replaced when it changes accounts (its MCP servers and
 /// global instructions stay).
-pub const IDENTITY_FILES: &[&str] = &["local/share/keyrings", "local/share/pki", "gemini/antigravity-cli/jetski_state.pbtxt", "gemini/antigravity-cli/installation_id", "gemini/antigravity-cli/cache/onboarding.json", "gemini/antigravity-cli/cache/nux_state.json", "gemini/antigravity-cli/cache/default_project_id.txt"];
+pub const IDENTITY_FILES: &[&str] = &[
+    "local/share/keyrings",
+    "local/share/pki",
+    "gemini/antigravity-cli/jetski_state.pbtxt",
+    "gemini/antigravity-cli/installation_id",
+    "gemini/antigravity-cli/cache/onboarding.json",
+    "gemini/antigravity-cli/cache/nux_state.json",
+    "gemini/antigravity-cli/cache/default_project_id.txt",
+];
 /// A pi configuration is its whole state folder but these (its conversations, pi's locks).
 pub const PI_SKIP: &[&str] = &["auth.json.lock", "sessions", "settings.json.lock"];
 pub const PI_CONFIG_FILES: &[&str] = &["auth.json", "models.json", "settings.json", "mcp.json"];
 /// Names in the project folder that are the session's own in the sandbox, not the project's.
 pub const RESERVED: &[&str] = &["agents.md", "gemini.md"];
 /// The images the chat view shows from a session's folder, and the type each is sent as.
-pub const IMAGE_TYPES: &[(&str, &str)] = &[(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".webp", "image/webp"), (".svg", "image/svg+xml"), (".avif", "image/avif"), (".bmp", "image/bmp")];
+pub const IMAGE_TYPES: &[(&str, &str)] = &[
+    (".png", "image/png"),
+    (".jpg", "image/jpeg"),
+    (".jpeg", "image/jpeg"),
+    (".gif", "image/gif"),
+    (".webp", "image/webp"),
+    (".svg", "image/svg+xml"),
+    (".avif", "image/avif"),
+    (".bmp", "image/bmp"),
+];
 pub const IMAGE_MAX: u64 = 50 * 1024 * 1024;
 /// How much of a terminal's output a client that comes later is sent first.
 pub const SCROLLBACK: usize = 2 * 1024 * 1024;

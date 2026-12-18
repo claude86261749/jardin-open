@@ -16,7 +16,10 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
-        Self { status, detail: detail.into() }
+        Self {
+            status,
+            detail: detail.into(),
+        }
     }
     pub fn bad_request(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, detail)
@@ -48,7 +51,11 @@ impl IntoResponse for ApiError {
         } else if self.status != StatusCode::NOT_FOUND {
             tracing::warn!(status = %self.status, detail = %self.detail, "request refused");
         }
-        (self.status, axum::Json(serde_json::json!({ "detail": self.detail }))).into_response()
+        (
+            self.status,
+            axum::Json(serde_json::json!({ "detail": self.detail })),
+        )
+            .into_response()
     }
 }
 

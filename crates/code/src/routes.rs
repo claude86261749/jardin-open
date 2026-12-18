@@ -24,9 +24,14 @@ fn ok(v: Value) -> J {
 }
 
 /// Runs blocking work (files, git, SQLite) off the async threads.
-async fn blocking<T: Send + 'static>(code: &Arc<Code>, f: impl FnOnce(&Code) -> ApiResult<T> + Send + 'static) -> ApiResult<T> {
+async fn blocking<T: Send + 'static>(
+    code: &Arc<Code>,
+    f: impl FnOnce(&Code) -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
     let c = code.clone();
-    tokio::task::spawn_blocking(move || f(&c)).await.map_err(|e| ApiError::internal(e.to_string()))?
+    tokio::task::spawn_blocking(move || f(&c))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
 }
 
 /// A JSON body; a malformed one is a 422 with a `detail`, as the UI shows errors.
@@ -153,21 +158,40 @@ pub fn routes(code: Arc<Code>) -> Router {
     Router::new()
         .route("/api/code", get(overview))
         .route("/api/code/sessions", post(create_session))
-        .route("/api/code/sessions/{sid}", get(read_session).patch(update_session).delete(delete_session))
+        .route(
+            "/api/code/sessions/{sid}",
+            get(read_session)
+                .patch(update_session)
+                .delete(delete_session),
+        )
         .route("/api/code/sessions/{sid}/start", post(start_session))
         .route("/api/code/sessions/{sid}/stop", post(stop_session))
         .route("/api/code/sessions/{sid}/repos", post(attach_repo))
         .route("/api/code/sessions/{sid}/chat", get(session_chat))
-        .route("/api/code/sessions/{sid}/chat/{eid}", get(session_chat_step))
+        .route(
+            "/api/code/sessions/{sid}/chat/{eid}",
+            get(session_chat_step),
+        )
         .route("/api/code/sessions/{sid}/image", get(session_image))
         .route("/api/code/sessions/{sid}/guard", get(session_guard))
         .route("/api/code/sessions/{sid}/inputs", get(session_inputs))
         .route("/api/code/accounts/import", post(import_signin))
-        .route("/api/code/accounts/{aid}", axum::routing::patch(update_account).delete(forget_account))
+        .route(
+            "/api/code/accounts/{aid}",
+            axum::routing::patch(update_account).delete(forget_account),
+        )
         .route("/api/code/signin/start", post(signin_start))
         .route("/api/code/signin/stop", post(signin_stop))
-        .route("/api/code/projects", get(list_projects).post(create_project))
-        .route("/api/code/projects/{name}", get(read_project).patch(update_project).delete(delete_project))
+        .route(
+            "/api/code/projects",
+            get(list_projects).post(create_project),
+        )
+        .route(
+            "/api/code/projects/{name}",
+            get(read_project)
+                .patch(update_project)
+                .delete(delete_project),
+        )
         .with_state(code)
 }
 
@@ -176,14 +200,28 @@ async fn overview(State(c): S) -> J {
 }
 
 async fn create_session(State(c): S, Body(b): Body<NewSession>) -> J {
-    let (title, repos, colab, project, account, agent) = (b.title, b.repos, b.colab, b.project, b.account, b.agent);
-    let s = blocking(&c, move |c| c.create(&title, &repos, colab, project.as_deref(), account.as_deref(), &agent)).await?;
+    let (title, repos, colab, project, account, agent) =
+        (b.title, b.repos, b.colab, b.project, b.account, b.agent);
+    let s = blocking(&c, move |c| {
+        c.create(
+            &title,
+            &repos,
+            colab,
+            project.as_deref(),
+            account.as_deref(),
+            &agent,
+        )
+    })
+    .await?;
     let sid = s["id"].as_str().unwrap_or_default().to_string();
     c.notify(&sid);
     c.notify_projects();
     if b.start {
         if let Err(e) = c.start(&sid, b.cols, b.rows).await {
-            return Err(ApiError::bad_request(format!("Created, but not started: {}", e.detail)));
+            return Err(ApiError::bad_request(format!(
+                "Created, but not started: {}",
+                e.detail
+            )));
         }
     }
     ok(c.summary(&sid)?)
@@ -214,7 +252,10 @@ async fn update_session(State(c): S, Path(sid): Path<String>, Body(b): Body<Sess
 
 async fn start_session(State(c): S, Path(sid): Path<String>, body: Option<axum::Json<Size>>) -> J {
     c.summary(&sid)?;
-    let size = body.map(|b| b.0).unwrap_or(Size { cols: 120, rows: 36 });
+    let size = body.map(|b| b.0).unwrap_or(Size {
+        cols: 120,
+        rows: 36,
+    });
     c.start(&sid, size.cols, size.rows).await?;
     ok(c.summary(&sid)?)
 }
@@ -250,11 +291,21 @@ async fn session_chat_step(State(c): S, Path((sid, eid)): Path<(String, String)>
     ok(blocking(&c, move |c| c.chat_step(&sid, &eid)).await?)
 }
 
-async fn session_image(State(c): S, Path(sid): Path<String>, Query(q): Query<ImagePath>) -> ApiResult<Response> {
+async fn session_image(
+    State(c): S,
+    Path(sid): Path<String>,
+    Query(q): Query<ImagePath>,
+) -> ApiResult<Response> {
     let path = q.path.clone();
-    let (bytes, kind) = blocking(&c, move |c| c.image(&sid, &q.path)).await.map_err(|e| {
-        if e.status == axum::http::StatusCode::NOT_FOUND { ApiError::not_found(format!("No such image in the workspace: {path}")) } else { e }
-    })?;
+    let (bytes, kind) = blocking(&c, move |c| c.image(&sid, &q.path))
+        .await
+        .map_err(|e| {
+            if e.status == axum::http::StatusCode::NOT_FOUND {
+                ApiError::not_found(format!("No such image in the workspace: {path}"))
+            } else {
+                e
+            }
+        })?;
     // Sent sandboxed: an SVG opened on its own can't run scripts in this app's origin.
     Ok((
         [
@@ -271,7 +322,10 @@ async fn session_image(State(c): S, Path(sid): Path<String>, Query(q): Query<Ima
 async fn session_guard(State(c): S, Path(sid): Path<String>, Query(q): Query<Limit>) -> J {
     c.folder(&sid)?;
     let limit = q.limit.unwrap_or(300).min(2000);
-    ok(blocking(&c, move |c| Ok(json!({"state": c.guard_state(&sid), "log": c.guard_log(&sid, limit)}))).await?)
+    ok(blocking(&c, move |c| {
+        Ok(json!({"state": c.guard_state(&sid), "log": c.guard_log(&sid, limit)}))
+    })
+    .await?)
 }
 
 async fn session_inputs(State(c): S, Path(sid): Path<String>, Query(q): Query<Limit>) -> J {
@@ -280,7 +334,10 @@ async fn session_inputs(State(c): S, Path(sid): Path<String>, Query(q): Query<Li
 }
 
 async fn import_signin(State(c): S, Body(b): Body<SigninImport>) -> J {
-    let r = blocking(&c, move |c| c.import_account(&b.folder, b.account.as_deref(), &b.label, b.kind.as_deref())).await?;
+    let r = blocking(&c, move |c| {
+        c.import_account(&b.folder, b.account.as_deref(), &b.label, b.kind.as_deref())
+    })
+    .await?;
     c.notify_accounts();
     ok(r)
 }
@@ -298,7 +355,9 @@ async fn forget_account(State(c): S, Path(aid): Path<String>) -> J {
 }
 
 async fn signin_start(State(c): S, Body(b): Body<SigninStart>) -> J {
-    let aid = c.start_signin(b.account.as_deref(), b.cols, b.rows, &b.kind).await?;
+    let aid = c
+        .start_signin(b.account.as_deref(), b.cols, b.rows, &b.kind)
+        .await?;
     c.notify_accounts();
     ok(json!({"ok": true, "account": aid}))
 }
@@ -307,7 +366,10 @@ async fn signin_stop(State(c): S) -> J {
     let aid = c.signin_account();
     c.stop("account", "Closed").await;
     let accounts = c.accounts_list();
-    let account = accounts.iter().find(|a| aid.as_deref().is_some_and(|x| a["id"] == x)).cloned();
+    let account = accounts
+        .iter()
+        .find(|a| aid.as_deref().is_some_and(|x| a["id"] == x))
+        .cloned();
     ok(json!({"account": account, "accounts": accounts}))
 }
 
@@ -316,7 +378,10 @@ async fn list_projects(State(c): S) -> J {
 }
 
 async fn create_project(State(c): S, Body(b): Body<NewProject>) -> J {
-    let r = blocking(&c, move |c| c.create_project(&b.name, &b.description, &b.repos)).await?;
+    let r = blocking(&c, move |c| {
+        c.create_project(&b.name, &b.description, &b.repos)
+    })
+    .await?;
     c.notify_projects();
     ok(r)
 }
@@ -326,13 +391,19 @@ async fn read_project(State(c): S, Path(name): Path<String>) -> J {
 }
 
 async fn update_project(State(c): S, Path(name): Path<String>, Body(b): Body<ProjectPatch>) -> J {
-    let r = blocking(&c, move |c| c.update_project(&name, b.description.as_deref(), b.repos.as_deref())).await?;
+    let r = blocking(&c, move |c| {
+        c.update_project(&name, b.description.as_deref(), b.repos.as_deref())
+    })
+    .await?;
     c.notify_projects();
     ok(r)
 }
 
 async fn delete_project(State(c): S, Path(name): Path<String>, Query(q): Query<Files>) -> J {
-    blocking(&c, move |c| c.delete_project(&name, q.files.unwrap_or(false))).await?;
+    blocking(&c, move |c| {
+        c.delete_project(&name, q.files.unwrap_or(false))
+    })
+    .await?;
     c.notify_projects();
     ok(json!({"ok": true}))
 }

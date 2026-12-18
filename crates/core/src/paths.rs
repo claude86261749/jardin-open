@@ -12,18 +12,28 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Self {
-        let data = std::env::var_os("JARDIN_DATA").map(PathBuf::from).unwrap_or_else(|| {
-            let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into())).join(".local/share")
+        let data = std::env::var_os("JARDIN_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let base = std::env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
+                            .join(".local/share")
+                    });
+                base.join("jardin").join("server")
             });
-            base.join("jardin").join("server")
-        });
-        let tools = std::env::var_os("JARDIN_TOOLS").map(PathBuf::from).unwrap_or_else(|| data.join("tools"));
+        let tools = std::env::var_os("JARDIN_TOOLS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("tools"));
         Self { data, tools }
     }
 
     pub fn at(data: impl Into<PathBuf>) -> Self {
         let data = data.into();
-        Self { tools: data.join("tools"), data }
+        Self {
+            tools: data.join("tools"),
+            data,
+        }
     }
 }
