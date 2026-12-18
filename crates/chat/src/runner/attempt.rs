@@ -347,7 +347,10 @@ impl Runner {
         } else {
             let d = backoff(tries, &e.kind, cfg, self.random.uniform(0.8, 1.2));
             if failures as i64 >= cfg.reload_after_failures
-                && !matches!(e.kind, Kind::Config | Kind::Unreadable | Kind::Functions)
+                && !matches!(
+                    e.kind,
+                    Kind::Config | Kind::Unreadable | Kind::Functions | Kind::ModelSwitched
+                )
             {
                 // Reload the tab it failed in before its next run; other tabs are fine.
                 if let Some(s) = &slot {

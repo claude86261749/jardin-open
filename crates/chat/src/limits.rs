@@ -63,11 +63,12 @@ pub fn backoff(tries: i64, kind: &Kind, cfg: &RunnerSettings, jitter: f64) -> f6
     (cfg.backoff_max as f64).min(base * 2f64.powi(exp)) * jitter
 }
 
-/// How many tries a kind of failure gets: settings the site refuses, answers that can't be read
-/// and function loops fail at once; blocked answers get a second chance; the rest `max_tries`.
+/// How many tries a kind of failure gets: settings the site refuses, answers that can't be read,
+/// function loops and a model the site switched by itself fail at once; blocked answers get a
+/// second chance; the rest `max_tries`.
 pub fn try_limit(kind: &Kind, cfg: &RunnerSettings) -> i64 {
     match kind {
-        Kind::Config | Kind::Unreadable | Kind::Functions => 1,
+        Kind::Config | Kind::Unreadable | Kind::Functions | Kind::ModelSwitched => 1,
         Kind::Blocked => cfg.max_tries.min(2),
         _ => cfg.max_tries,
     }
@@ -417,6 +418,7 @@ mod tests {
         };
         assert_eq!(try_limit(&Kind::Config, &cfg), 1);
         assert_eq!(try_limit(&Kind::Unreadable, &cfg), 1);
+        assert_eq!(try_limit(&Kind::ModelSwitched, &cfg), 1);
         assert_eq!(try_limit(&Kind::Functions, &cfg), 1);
         assert_eq!(try_limit(&Kind::Blocked, &cfg), 2);
         assert_eq!(

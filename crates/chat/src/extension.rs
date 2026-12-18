@@ -76,6 +76,9 @@ pub enum Kind {
     Unreadable,
     /// The model kept calling functions.
     Functions,
+    /// The site switched to another model than the one picked, by itself: the answer wouldn't
+    /// be from the model asked for, so it is discarded and not retried.
+    ModelSwitched,
     Other(String),
 }
 
@@ -96,6 +99,7 @@ impl Kind {
             "timeout" => Self::Timeout,
             "unreadable" => Self::Unreadable,
             "functions" => Self::Functions,
+            "model_switched" => Self::ModelSwitched,
             other => Self::Other(other.to_string()),
         }
     }
@@ -116,6 +120,7 @@ impl Kind {
             Self::Timeout => "timeout",
             Self::Unreadable => "unreadable",
             Self::Functions => "functions",
+            Self::ModelSwitched => "model_switched",
             Self::Other(s) => s,
         }
     }
