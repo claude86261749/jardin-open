@@ -19,10 +19,11 @@ use crate::reading::{Answer, FunctionCall, Reading};
 use crate::text::{fence, norm, tidy};
 
 /// Never part of an answer: buttons and icons, the "Model" label and time, the run-time pill,
-/// the footer (with the feedback buttons), and the "Thinking" shimmer of a waiting turn.
+/// the footer (with the feedback buttons), the action strip under a turn (its buttons and time),
+/// and the "Thinking" shimmer of a waiting turn.
 const CHROME: &str = "button, mat-icon, .mat-icon, .material-symbols-outlined, .material-icons, svg, style, script, \
     .model-run-time-pill, .turn-footer, .actions, ms-chat-turn-options, .turn-options, .author-label, \
-    .timestamp, ms-chat-loading-indicator, .thinking-shimmer";
+    .timestamp, ms-chat-loading-indicator, .thinking-shimmer, .turn-action-strip, .initial-working-label";
 const TURN_ERRORS: &str =
     "[class*=error], [class*=Error], ms-callout, [role=alert], .warning, .model-error";
 const FN_ATTR: &str = "[class*=function-call], [class*=functionCall], [data-test-id*=function-call], \
@@ -85,7 +86,11 @@ pub(crate) struct AiStudio {
     text_chunk: Selector,
     cmark_node: Selector,
     loading: Selector,
+    working: Selector,
     run_time: Selector,
+    action_strip: Selector,
+    live_timer: Selector,
+    drawn: Selector,
     turn_content: Selector,
     virtual_scroll: Selector,
     header_title: Selector,
@@ -140,7 +145,11 @@ impl AiStudio {
             text_chunk: s("ms-text-chunk"),
             cmark_node: s("ms-cmark-node"),
             loading: s("ms-chat-loading-indicator"),
+            working: s(".initial-working-label"),
             run_time: s(".model-run-time-pill"),
+            action_strip: s(".turn-action-strip"),
+            live_timer: s("button.turn-action-strip-meta"),
+            drawn: s(".toggle-edit-button"),
             turn_content: s(".turn-content"),
             virtual_scroll: s(".virtual-scroll-container"),
             header_title: s(".header-title"),
@@ -350,16 +359,29 @@ impl AiStudio {
         Ok(norm(&self.md(turn, LeaveOut::Calls)?).chars().count())
     }
 
+    /// AI Studio's "Thinking" before anything else shows: ms-chat-loading-indicator, or (Dec
+    /// 2026) a shimmering .initial-working-label.
+    fn waiting(&self, turn: Node<'_>) -> bool {
+        turn.find(&self.loading).is_some() || turn.find(&self.working).is_some()
+    }
+
     fn queued(&self, turn: Node<'_>) -> Result<bool, PageError> {
-        Ok(turn.find(&self.loading).is_some()
+        Ok(self.waiting(turn)
             && self.thought_roots(turn).is_empty()
             && self.calls(turn).is_empty()
             && self.answer(turn)?.text.is_empty())
     }
 
+    /// A turn AI Studio is done with, text drawn. Dec 2026 (probe): the action strip under a turn
+    /// holds a counting timer (a button) while it runs; once the run ends it gets Rerun and the
+    /// feedback buttons and the time as plain text, and Edit last, when the text is drawn. The
+    /// run-time pill now counts while the turn runs, so it only says so where there's no strip.
     fn finished(&self, turn: Node<'_>) -> bool {
-        if turn.find(&self.loading).is_some() {
+        if self.waiting(turn) {
             return false;
+        }
+        if let Some(strip) = turn.find(&self.action_strip) {
+            return strip.find(&self.live_timer).is_none() && strip.find(&self.drawn).is_some();
         }
         turn.find(&self.run_time)
             .is_some_and(|pill| !norm(&pill.text()).is_empty())

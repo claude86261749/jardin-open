@@ -316,3 +316,90 @@ fn html_nested_too_deeply_is_an_error_not_a_crash() {
         .expect("reads");
     assert_eq!(r["text"], "x");
 }
+
+/// An AI Studio answer turn as the probe found it (Dec 2026), with its action strip: `strip`
+/// goes inside `div.turn-action-strip`.
+fn strip_turn(text: &str, strip: &str) -> String {
+    format!(
+        r#"<ms-chat-turn class="text-chunk-host agent-turn"><div class="chat-turn-container code-block-aligner model render"><div class="virtual-scroll-container model-prompt-container" data-turn-role="Model"><div class="turn-content"><ms-prompt-chunk class="text-chunk"><ms-text-chunk><ms-cmark-node>{text}</ms-cmark-node></ms-text-chunk></ms-prompt-chunk><div class="turn-information"></div></div></div><div role="toolbar" class="turn-action-strip pinned" aria-label="Response actions">{strip}</div></div></ms-chat-turn>"#
+    )
+}
+
+const LIVE_TIMER: &str = r#"<button class="xap-inline-dialog-click turn-action-strip-meta"><span>7:22 PM</span><span class="turn-action-strip-dot">·</span><span>12.5s</span></button>"#;
+const DONE_TIME: &str = r#"<span class="turn-action-strip-meta"><span>7:22 PM</span><span aria-hidden="true" class="turn-action-strip-dot">·</span><span>26.7s</span></span>"#;
+const EDIT: &str = r#"<button class="toggle-edit-button ms-button-borderless" aria-label="Edit"><span class="material-symbols-outlined">edit</span></button>"#;
+const AFTER_RUN: &str = r#"<button name="rerun-button" class="rerun-button" aria-label="Rerun this turn"><svg></svg></button><button class="copy-turn-button" aria-label="Copy"><span class="material-symbols-outlined">content_copy</span></button><span role="separator" class="turn-action-strip-divider"></span><span class="turn-action-strip-feedback"><button class="response-feedback-button" aria-label="Good response"><span class="material-symbols-outlined">thumb_up</span></button><button class="response-feedback-button" aria-label="Bad response"><span class="material-symbols-outlined">thumb_down</span></button></span>"#;
+
+#[test]
+fn ai_studio_turns_finish_by_their_action_strip() {
+    let read = |turns: &[String]| jardin_pages::read("aistudio", turns).expect("reads");
+    let mut c = Checks::default();
+
+    // Running: the strip has the counting timer, and the run-time pill counts too.
+    let running = strip_turn(
+        "Half an answ",
+        &format!("{LIVE_TIMER}<span class=\"model-run-time-pill\">12.5s</span>"),
+    );
+    let r = read(&[running]);
+    c.check(
+        "running: not finished",
+        r["finished"].as_bool(),
+        Some(false),
+    );
+    c.check(
+        "running: the text so far, without the time",
+        r["text"].as_str(),
+        Some("Half an answ"),
+    );
+
+    // The run has ended (Rerun, feedback, the time) but the text is still being drawn: no Edit.
+    let r = read(&[strip_turn(
+        "The whole answ",
+        &format!("{AFTER_RUN}{DONE_TIME}"),
+    )]);
+    c.check(
+        "drawing: not finished",
+        r["finished"].as_bool(),
+        Some(false),
+    );
+
+    // Done: Edit is there, the timer is plain text. The strip's words aren't part of the answer.
+    let r = read(&[strip_turn(
+        "The whole answer.",
+        &format!("{EDIT}{AFTER_RUN}{DONE_TIME}"),
+    )]);
+    c.check("done: finished", r["finished"].as_bool(), Some(true));
+    c.check(
+        "done: the answer alone",
+        r["text"].as_str(),
+        Some("The whole answer."),
+    );
+    c.check(
+        "done: no time in the count",
+        r["turnChars"].as_u64(),
+        Some(17),
+    );
+
+    // Waiting with the "Thinking" shimmer and nothing else: queued, not finished.
+    let waiting = r#"<ms-chat-turn class="agent-turn"><div class="chat-turn-container model render"><div class="turn-content"><span class="initial-working-label animate-shimmer">Thinking</span></div><div role="toolbar" class="turn-action-strip pinned">"#.to_string()
+        + LIVE_TIMER
+        + "</div></div></ms-chat-turn>";
+    let r = read(&[waiting]);
+    c.check("waiting: queued", r["queuedTurn"].as_bool(), Some(true));
+    c.check(
+        "waiting: not finished",
+        r["finished"].as_bool(),
+        Some(false),
+    );
+    c.check("waiting: no text", r["text"].as_str(), Some(""));
+
+    // A page from before the strip still finishes by its run-time pill.
+    let old = r#"<ms-chat-turn><div class="turn-content"><ms-cmark-node>Old page.</ms-cmark-node></div><div class="model-run-time-pill">2s</div></ms-chat-turn>"#;
+    let r = read(&[old.to_string()]);
+    c.check(
+        "old page: finished by the pill",
+        r["finished"].as_bool(),
+        Some(true),
+    );
+    c.done("AI Studio's action strip");
+}
