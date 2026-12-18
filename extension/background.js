@@ -1,20 +1,41 @@
-// Stateless bridge between the local server and the AI Studio tab.
+// Stateless bridge between Jardin (the local server) and the site tabs.
 // It holds only the WebSocket; the server picks the tab and owns all state.
 "use strict";
 
 const SERVER_URL = "ws://127.0.0.1:8787/ws/bridge";
+// A pairing token built into the extension, used until the app's page pairs it. Real installs
+// leave it empty; the end-to-end test's own copy gets one, since its Firefox can't open the
+// signed-in page.
+const PRESET_TOKEN = "";
+
+// The app connects only an extension that shows its pairing token: the app's page, opened in
+// this Firefox while signed in, hands it over (pair.js). Only the app's own address may: its
+// origin is the bridge's, as http.
+const APP_ORIGINS = (() => {
+  const u = new URL(SERVER_URL.replace(/^ws/, "http"));
+  const port = u.port ? `:${u.port}` : "";
+  return [`${u.protocol}//127.0.0.1${port}`, `${u.protocol}//localhost${port}`];
+})();
+// The server closes with this code when the token is missing or wrong.
+const UNPAIRED = 4401;
 
 // The sites the extension drives are whatever its content scripts match in manifest.json:
 // AI Studio and the Gemini app. Colab's script (colab.js) only reads your compute units: its
 // tabs are never offered to the server as chat tabs.
+// pair.js runs on the app's own page, which is never a chat tab either.
 const PATTERNS = browser.runtime.getManifest().content_scripts
-  .filter((cs) => !cs.js.includes("colab.js")).flatMap((cs) => cs.matches);
+  .filter((cs) => !cs.js.includes("colab.js") && !cs.js.includes("pair.js")).flatMap((cs) => cs.matches);
 
 function providerOf(url) {
   return /^https?:\/\/gemini\.google\.com\//.test(url || "") ? "gemini" : "aistudio";
 }
 
 let ws = null;
+let retry = null;
+// The pairing token (browser.storage.local, else PRESET_TOKEN), and whether this Firefox was
+// told it isn't paired since it last connected.
+let token = "";
+let toldUnpaired = false;
 // Selector overrides from the server (page-config.json), handed to every page script.
 let pageConfig = {};
 
@@ -103,18 +124,61 @@ async function handle({ id, action, args = {}, tabId = null }) {
   }
 }
 
+function bridgeUrl() {
+  return token ? `${SERVER_URL}?token=${encodeURIComponent(token)}` : SERVER_URL;
+}
+
 function connect() {
-  ws = new WebSocket(SERVER_URL);
-  ws.onopen = async () => send({ type: "hello", tabs: await aiStudioTabs() });
-  ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+  clearTimeout(retry);
+  const socket = new WebSocket(bridgeUrl());
+  ws = socket;
+  socket.onopen = async () => {
+    toldUnpaired = false;
+    send({ type: "hello", tabs: await aiStudioTabs() });
+  };
+  socket.onmessage = (e) => {
+    // Anything that isn't a command or the selector overrides is ignored, never fatal.
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "config") { setConfig(msg.config); return; }
+    if (typeof msg.action !== "string") return;
     handle(msg);
   };
-  ws.onclose = () => {
+  socket.onclose = (e) => {
+    if (ws !== socket) return; // replaced by a connection with a new token
     ws = null;
-    setTimeout(connect, 2000);
+    if ((!token || e.code === UNPAIRED) && !toldUnpaired) {
+      toldUnpaired = true;
+      console.warn(`Jardin Bridge isn't paired with Jardin: open Jardin's page (${APP_ORIGINS[0]}/) in this Firefox, signed in, to pair it. Trying again meanwhile.`);
+    }
+    retry = setTimeout(connect, 2000);
   };
+}
+
+// A new token: kept, and used at once.
+async function pair(next) {
+  if (!next || next === token) return;
+  token = next;
+  try { await browser.storage.local.set({ bridgeToken: token }); } catch { /* kept for this session */ }
+  toldUnpaired = false;
+  const old = ws;
+  ws = null;
+  if (old) { old.onclose = null; try { old.close(); } catch { /* already closed */ } }
+  connect();
+}
+
+async function loadToken() {
+  try {
+    const { bridgeToken } = await browser.storage.local.get("bridgeToken");
+    token = bridgeToken || PRESET_TOKEN;
+  } catch {
+    token = PRESET_TOKEN;
+  }
+}
+
+function originOf(url) {
+  try { return new URL(url).origin; } catch { return ""; }
 }
 
 async function setConfig(config) {
@@ -125,6 +189,11 @@ async function setConfig(config) {
 }
 
 browser.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type === "pair") {
+    // Only from the app's own page (pair.js), never from a site's script or another local page.
+    if (sender.tab && APP_ORIGINS.includes(originOf(sender.url)) && typeof msg.token === "string") pair(msg.token.trim());
+    return;
+  }
   if (msg?.type === "get-config") return Promise.resolve(pageConfig);
   if (msg?.type === "event" && sender.tab) {
     send({ type: "event", event: msg.event, tabId: sender.tab.id, data: msg.data });
@@ -135,4 +204,4 @@ browser.tabs.onRemoved.addListener((tabId) => {
   send({ type: "event", event: "tab_closed", tabId, data: {} });
 });
 
-connect();
+loadToken().then(connect);

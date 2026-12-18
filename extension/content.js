@@ -784,7 +784,7 @@ async function setSystem(text) {
     await sleep(300);
     const confirm = topDialog();
     if (confirm && confirm !== d) {
-      const yes = $$("button", confirm).find((b) => /delete|confirm|yes|continue|discard/.test(textOfButton(b)));
+      const yes = $$("button", confirm).find((b) => /\b(?:delete|confirm|yes|continue|discard)\b/.test(textOfButton(b)));
       if (yes) yes.click();
       await sleep(300);
     }
@@ -1200,7 +1200,7 @@ function submitFor(box) {
   for (let i = 0; p && i < 5; i++, p = p.parentElement) {
     const b = $$("button", p).find((x) => {
       const n = `${textOfButton(x)} ${namesOf(x, false)}`;
-      return visible(x) && /send|submit|respond|reply|save|done|\bok\b|\brun\b/.test(n) &&
+      return visible(x) && /\b(?:send|submit|respond|reply|save|done|ok|run)\b/.test(n) &&
         !/cancel|close|delete|remove|clear|copy|edit|expand|collapse/.test(n);
     });
     if (b) return b;
@@ -1221,7 +1221,7 @@ function typeInto(box, text) {
 }
 
 // How much visible text a turn has outside buttons and icons; tells "no answer"
-// apart from "an answer the plugin couldn't read". Function calls and their
+// apart from "an answer Jardin couldn't read". Function calls and their
 // responses (a browser page's text, say) aren't an answer, so they don't count.
 function turnTextLength(turn) {
   return turn ? norm(toMarkdown(turn, false, true, false)).length : 0;
@@ -1345,7 +1345,7 @@ const actions = {
       await sleep(500);
       const confirm = topDialog();
       if (confirm) {
-        const yes = $$("button", confirm).find((b) => /continue|discard|yes|ok|start/.test(textOfButton(b)));
+        const yes = $$("button", confirm).find((b) => /\b(?:continue|discard|yes|ok|start)\b/.test(textOfButton(b)));
         if (yes) yes.click();
         await sleep(400);
       }
@@ -1372,7 +1372,7 @@ const actions = {
     if (confirm) {
       // The dialog animates in: its buttons ("Go back", "Discard and continue") come a moment later.
       const scope = () => confirm.closest(S.dialog) || confirm;
-      const go = await until(() => $$("button", scope()).find((x) => /discard|continue/.test(textOfButton(x)) && visible(x)), 3000);
+      const go = await until(() => $$("button", scope()).find((x) => /\b(?:discard|continue)\b/.test(textOfButton(x)) && visible(x)), 3000);
       if (!go) throw pageError("the New chat confirmation has no Discard button");
       go.click();
     }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "AI Studio Bridge",
-  "version": "0.8.4",
-  "description": "Lets a local app on this computer drive Google AI Studio's and the Gemini app's chat pages in tabs, and read your Colab compute units.",
+  "name": "Jardin Bridge",
+  "version": "0.9.0",
+  "description": "Lets Jardin, an app on this computer, drive Google AI Studio's and the Gemini app's chat pages in tabs, and read your Colab compute units.",
   "browser_specific_settings": {
     "gecko": {
       "id": "aistudio-bridge@local",
@@ -16,6 +16,7 @@
   },
   "permissions": [
     "tabs",
+    "storage",
     "https://aistudio.google.com/*",
     "https://gemini.google.com/*",
     "https://colab.research.google.com/*"
@@ -51,6 +52,16 @@
       ],
       "js": [
         "colab.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "pair.js"
       ],
       "run_at": "document_idle"
     }
