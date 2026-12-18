@@ -711,7 +711,8 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .cc-live { padding: 0 24px; }
 .cc-live:empty { display: none; }
 .cc-live > * { max-width: var(--content-w); margin: 0 auto 10px; }
-.cc-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+/* Working or waiting, one height: the conversation above doesn't move when the agent starts or stops. */
+.cc-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; min-height: 30px; }
 .cc-status .grow { flex: 1; }
 .cc-card { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); padding: 12px 14px; box-shadow: var(--shadow-1); }
 .cc-ask { flex-direction: column; align-items: stretch; border-color: var(--warn); }

@@ -19,11 +19,18 @@ const CodeChat = (() => {
   const reasoningShown = () => store(REASONING) !== "folded";
 
   // ------------------------------------------------------------ state
-  // steps: id → entry; cache: key → {entry, node}; groups: first key → {el, sum, touched}
+  // steps: id → entry; cache: key → {obj, node}; groups: first key → {el, sum, list};
+  // replies and thinking: key → a node kept for good and updated in place (as it's written);
+  // after: what to do once a render's nodes are in the page; keep: the view's steady scroll.
   let X = null;
   function reset(sid, hooks) {
-    X = { sid, hooks, steps: new Map(), cache: new Map(), groups: new Map(), pending: [], state: null, running: false,
-      session: null, loaded: false, conversation: null, agent: null, opened: new Set(), collapsed: new Set() };
+    X?.keep?.stop();
+    X = { sid, hooks, steps: new Map(), cache: new Map(), groups: new Map(), replies: new Map(), thinking: new Map(), after: [],
+      pending: [], state: null, running: false, session: null, loaded: false, conversation: null, agent: null,
+      opened: new Set(), collapsed: new Set(), keep: null, live: null };
+  }
+  function forgetNodes() {
+    X.cache = new Map(); X.groups = new Map(); X.replies = new Map(); X.thinking = new Map();
   }
   const agent = () => X?.session?.agent || X?.agent || "agy";
 
@@ -32,8 +39,10 @@ const CodeChat = (() => {
     reset(sid, hooks);
     const steps = h("div", { class: "msgs-inner cc-steps" });
     const scroll = h("div", { class: "cc-scroll" }, steps);
-    const jump = h("button", { class: "jump", onclick: () => { scroll.scrollTop = scroll.scrollHeight; } }, icon("down"), "Latest");
-    scroll.addEventListener("scroll", () => jump.classList.toggle("show", !nearBottom(scroll, 200)), { passive: true });
+    const jump = h("button", { class: "jump", onclick: () => X.keep.toEnd() }, icon("down"), "Latest");
+    // New output pulls the view down only with "follow new output" on (Settings › UI); otherwise
+    // what you're reading stays where it is (steadyScroll, app.js).
+    X.keep = steadyScroll(scroll, steps, { follow: () => UI.get("codeFollow"), slack: 140, onNote: (end, far) => jump.classList.toggle("show", far) });
     return h("div", { class: "code-chat" }, h("div", { class: "cc-scroll-wrap" }, scroll, jump), h("div", { class: "cc-live" }), composer(sid));
   }
 
@@ -44,7 +53,7 @@ const CodeChat = (() => {
     const hint = h("span", { class: "hint" });
     const think = h("button", { class: "small cc-reasoning-toggle", onclick: () => {
       store(REASONING, reasoningShown() ? "folded" : null);
-      X.cache = new Map();
+      forgetNodes();
       render();
       refresh();
     } });
@@ -93,7 +102,7 @@ const CodeChat = (() => {
   // ------------------------------------------------------------ input from the session
   function onSteps(m) {
     if (!X) return;
-    if (m.reset) { X.steps = new Map(); X.cache = new Map(); X.groups = new Map(); }
+    if (m.reset) { X.steps = new Map(); forgetNodes(); }
     if (m.conversation) X.conversation = m.conversation;
     if (m.agent) X.agent = m.agent;
     for (const s of m.steps || []) {
@@ -129,9 +138,6 @@ const CodeChat = (() => {
   function render(toBottom = false) {
     const box = $(".cc-steps");
     if (!box || !X) return;
-    const scroll = box.parentElement;
-    // New output pulls the view down only with "follow new output" on (Settings › UI).
-    const stick = toBottom || (UI.get("codeFollow") && nearBottom(scroll, 140));
     const entries = [...X.steps.values()].sort((a, b) => a.seq - b.seq);
     const results = new Map();
     for (const e of entries) if (e.role === "toolResult" && e.toolCallId) results.set(e.toolCallId, e);
@@ -158,7 +164,7 @@ const CodeChat = (() => {
             else work({ key, kind: "thinking", entry: e, block: b });
           } else if (b.type === "text" && b.text) {
             flush();
-            nodes.push(cached(key, b, () => replyNode(e, b.text)));
+            nodes.push(replyNode(e, b.text, key));
           } else if (b.type === "toolCall") {
             work({ key, kind: "tool", entry: e, call: b, res: results.get(b.id) || null, last: e.seq === lastSeq });
           }
@@ -180,10 +186,11 @@ const CodeChat = (() => {
       nodes.push(h("div", { class: "cc-empty help" }, !X.loaded ? "Reading the conversation…"
         : X.running ? `Nothing yet. Write to ${agent()} below, or in the terminal.` : "No conversation in this session yet."));
     }
-    box.replaceChildren(...nodes);
-    if (stick) scroll.scrollTop = scroll.scrollHeight;
-    // Output below the view, without a scroll to say so: Latest shows.
-    scroll.parentElement.querySelector(".jump")?.classList.toggle("show", !nearBottom(scroll, 200));
+    // Only what changed moves: the rest stays in the page as it is (its scroll, what you
+    // selected, its images), and the view keeps what you're reading where it is.
+    patchChildren(box, nodes);
+    for (const f of X.after.splice(0)) f();
+    if (toBottom) X.keep.toEnd(); else X.keep.settle();
   }
 
   // A node made once per entry (or block) object: a new object (it changed) makes a new node.
@@ -220,45 +227,89 @@ const CodeChat = (() => {
   function userNode(e) {
     const text = textOf(e.content);
     const imgs = (e.content || []).filter((b) => b.type === "image");
-    return h("div", { class: "turn user", "data-id": e.id }, h("div", { class: "bubble" }, text,
+    return h("div", { class: "turn user", "data-id": e.id, "data-key": e.id }, h("div", { class: "bubble" }, text,
       imgs.length ? h("div", { class: "help" }, imgs.map((b) => `🖼 ${b.mime}, ${fmtBytes(b.bytes)}`).join(" · ")) : null, showAll(e)),
     h("div", { class: "actions" }, copyAction(text, "Copy"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null));
   }
 
-  function replyNode(e, raw) {
-    // Links to files in the sandbox: the file's name as code, not a link this browser can't open.
-    // (Images are shown: see image().)
-    const text = raw.replace(/(?<!!)\[([^\]\n]+)\]\(file:\/\/[^)\s]+\)/g, (_, t) => (/^`.*`$/.test(t) ? t : `\`${t}\``));
-    const md = renderMd(text, "md", false, { image });
-    images(md);
-    const who = [e.model, usageText(e.usage)].filter(Boolean).join(" · ");
-    return h("div", { class: "turn model cc-reply", "data-id": e.id },
-      h("div", { class: "body" }, md, showAll(e)),
-      h("div", { class: "actions" }, copyAction(raw, "Copy answer"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null,
+  // A reply: its node is kept while it's written, and only its changed end is drawn again
+  // (streamMd), so the paragraphs, code and images above stay as they are.
+  function replyNode(e, raw, key) {
+    let r = X.replies.get(key);
+    if (!r) {
+      const md = h("div", { class: "md" });
+      const body = h("div", { class: "body" }, md);
+      r = { node: h("div", { class: "turn model cc-reply", "data-id": e.id, "data-key": key }, body), body, md, raw: null, e: null, tail: null };
+      X.replies.set(key, r);
+    }
+    if (r.raw !== raw) {
+      // Links to files in the sandbox: the file's name as code, not a link this browser can't
+      // open. (Images are shown: see image().)
+      const text = raw.replace(/(?<!!)\[([^\]\n]+)\]\(file:\/\/[^)\s]+\)/g, (_, t) => (/^`.*`$/.test(t) ? t : `\`${t}\``));
+      streamMd(r.md, text, false, { image });
+      images(r.md);
+      r.raw = raw;
+    }
+    const writing = !!(e.busy && X.running);
+    const tail = `${raw.length}|${writing}|${e.cut || ""}|${e.at || ""}|${e.model || ""}|${JSON.stringify(e.usage || null)}`;
+    if (r.tail !== tail) {
+      r.more?.remove();
+      r.more = showAll(e);
+      if (r.more) r.body.append(r.more);
+      const who = [e.model, usageText(e.usage)].filter(Boolean).join(" · ");
+      const actions = h("div", { class: "actions" }, copyAction(raw, "Copy answer"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null,
         who ? h("span", { class: "meta", title: "The model, and the tokens of this reply (in · out, cached)" }, who) : null,
-        e.busy && X.running ? h("span", { class: "meta shimmer" }, "Writing…") : null));
+        writing ? h("span", { class: "meta shimmer" }, "Writing…") : null);
+      if (r.actions) r.actions.replaceWith(actions); else r.node.append(actions);
+      r.actions = actions;
+      r.tail = tail;
+    }
+    return r.node;
   }
 
   // The agent's reasoning, in the conversation: open as it comes in, collapsed by a click (and
   // stays as you leave it). A reasoning block that's empty (redacted, or not come yet) says so.
+  // Kept for good and updated in place: its text grows as it comes in, and its own scroll (a long
+  // reasoning scrolls inside it) stays as you left it.
   function thinkingNode(e, b, key, last) {
-    const busy = e.busy && X.running && last;
-    const open = !X.collapsed.has(key);
-    const secs = b.seconds ? ` for ${fmtSecs(b.seconds)}` : "";
-    const label = busy ? "Thinking…" : `Thought${secs}`;
-    const d = h("details", { class: `cc-thinking-block${busy ? " busy" : ""}`, "data-key": key },
-      h("summary", { title: open ? "Collapse this reasoning" : "Show this reasoning" },
-        busy ? h("span", { class: "spinner" }) : icon("spark"), h("span", { class: busy ? "shimmer" : "" }, label),
-        !open && b.text ? h("span", { class: "cc-target help" }, firstLine(b.text, 100)) : null),
-      b.text ? h("div", { class: "cc-thinking" }, b.text)
-        : h("div", { class: "help" }, b.redacted ? "The provider keeps this reasoning to itself (redacted)." : busy ? "" : "No reasoning text."),
-      b.text ? showAll(e) : null);
-    d.open = open;
-    d.addEventListener("toggle", () => {
-      if (d.open) X.collapsed.delete(key); else X.collapsed.add(key);
-      d.querySelector("summary").title = d.open ? "Collapse this reasoning" : "Show this reasoning";
-    });
-    return d;
+    const busy = !!(e.busy && X.running && last);
+    let t = X.thinking.get(key);
+    if (!t) {
+      const d = h("details", { class: "cc-thinking-block", "data-key": key });
+      t = { d, sum: h("summary"), body: null, sig: null, sumSig: null, b: null, busy: false };
+      d.append(t.sum);
+      d.open = !X.collapsed.has(key);
+      d.addEventListener("toggle", () => {
+        if (d.open) X.collapsed.delete(key); else X.collapsed.add(key);
+        paintThinkingSummary(t);
+      });
+      X.thinking.set(key, t);
+    }
+    t.b = b; t.busy = busy;
+    t.d.classList.toggle("busy", busy);
+    paintThinkingSummary(t);
+    const kind = b.text ? "text" : "none";
+    if (t.sig !== `${kind}|${b.redacted}|${busy}|${e.cut || ""}`) {
+      t.body?.remove(); t.more?.remove();
+      t.body = b.text ? h("div", { class: "cc-thinking" })
+        : h("div", { class: "help" }, b.redacted ? "The provider keeps this reasoning to itself (redacted)." : busy ? "" : "No reasoning text.");
+      t.more = b.text ? showAll(e) : null;
+      t.d.append(...[t.body, t.more].filter(Boolean));
+      t.sig = `${kind}|${b.redacted}|${busy}|${e.cut || ""}`;
+    }
+    if (b.text && t.body.textContent !== b.text) t.body.textContent = b.text;
+    return t.d;
+  }
+
+  function paintThinkingSummary(t) {
+    const { b, busy, d } = t;
+    const label = busy ? "Thinking…" : `Thought${b.seconds ? ` for ${fmtSecs(b.seconds)}` : ""}`;
+    const sig = `${label}|${busy}|${d.open}|${d.open ? "" : firstLine(b.text || "", 100)}`;
+    if (t.sumSig === sig) return;
+    t.sumSig = sig;
+    t.sum.title = d.open ? "Collapse this reasoning" : "Show this reasoning";
+    fill(t.sum, busy ? h("span", { class: "spinner" }) : icon("spark"), h("span", { class: busy ? "shimmer" : "" }, label),
+      !d.open && b.text ? h("span", { class: "cc-target help" }, firstLine(b.text, 100)) : null);
   }
 
   // An image in a reply (![alt](src)): a file in the session's workspace, from the server
@@ -288,17 +339,22 @@ const CodeChat = (() => {
     const first = items[0].key;
     let g = X.groups.get(first);
     if (!g) {
-      g = { el: h("details", { class: "cc-work" }), sum: h("summary", {}), list: h("div", { class: "cc-work-list" }), touched: false };
+      // Closed until you open it, and as you left it after: one that opened and closed by itself
+      // as the agent worked made the conversation's height jump.
+      g = { el: h("details", { class: "cc-work", "data-key": `g:${first}` }), sum: h("summary", {}), list: h("div", { class: "cc-work-list" }), sig: null };
       g.el.append(g.sum, g.list);
-      g.sum.addEventListener("click", () => { g.touched = true; });
       X.groups.set(first, g);
     }
     const busy = X.running && (items.some(itemBusy) || (X.state?.state === "working" && items.some((i) => i.last)));
     const failed = items.filter(itemFailed).length;
-    fill(g.sum, busy ? h("span", { class: "spinner" }) : icon("code"), h("span", { class: "cc-work-text" }, workSummary(items)),
-      failed ? h("span", { class: "cc-bad" }, `· ${failed} failed`) : null);
-    fill(g.list, ...items.map(itemNode));
-    if (!g.touched) g.el.open = busy;
+    const text = workSummary(items);
+    const sig = `${busy}|${text}|${failed}`;
+    if (g.sig !== sig) {
+      fill(g.sum, busy ? h("span", { class: "spinner" }) : icon("code"), h("span", { class: "cc-work-text" }, text),
+        failed ? h("span", { class: "cc-bad" }, `· ${failed} failed`) : null);
+      g.sig = sig;
+    }
+    patchChildren(g.list, items.map(itemNode));
     return g.el;
   }
 
@@ -343,6 +399,7 @@ const CodeChat = (() => {
     const obj = i.kind === "tool" ? (i.res || i.call) : i.kind === "thinking" ? i.block : i.entry;
     const c = X.cache.get(key);
     if (c && c.obj === obj && c.busy === itemBusy(i) && c.running === X.running) return c.node;
+    const old = c?.node;
     let n;
     const e = i.entry;
     if (i.kind === "tool") n = toolRow(i);
@@ -363,6 +420,15 @@ const CodeChat = (() => {
       n = row(e.id, false, "code", "Step", `something this view can't read yet (${e.role})`, null);
     }
     X.cache.set(key, { obj, node: n, busy: itemBusy(i), running: X.running });
+    if (old?.open && n.build) {
+      n.open = true;
+      n.build();
+      const scrolls = [...old.querySelectorAll(".cc-pre, .diff-body")].map((p) => ({ top: p.scrollTop, end: nearBottom(p, 4) && p.scrollTop > 0 }));
+      X.after.push(() => [...n.querySelectorAll(".cc-pre, .diff-body")].forEach((p, j) => {
+        const s = scrolls[j];
+        if (s) p.scrollTop = s.end ? p.scrollHeight : s.top;
+      }));
+    }
     return n;
   }
 
@@ -375,7 +441,8 @@ const CodeChat = (() => {
     const d = h("details", { class: `cc-step ${cls} ${busy ? "busy" : ""}`, "data-id": id }, sum);
     if (!body) { d.classList.add("plain"); return d; }
     let built = false;
-    d.addEventListener("toggle", () => { if (d.open && !built) { built = true; d.append(h("div", { class: "cc-detail" }, body())); } });
+    d.build = () => { if (!built) { built = true; d.append(h("div", { class: "cc-detail" }, body())); } };
+    d.addEventListener("toggle", () => { if (d.open) d.build(); });
     if (X.opened.has(id)) d.open = true;  // shown in full: stays open
     return d;
   }
@@ -495,6 +562,11 @@ const CodeChat = (() => {
     if (!box || !X) return;
     const st = X.state || {};
     const a = agent();
+    // Drawn again only when what it shows changes (the state comes in often).
+    const sig = JSON.stringify([X.running, st.state, st.detail, st.model, st.question, st.options, st.selected,
+      X.running ? null : [X.session?.detail, X.session?.guard?.violation, X.session?.conversation]]);
+    if (X.live === sig && box.childElementCount) return;
+    X.live = sig;
     const kids = [];
     if (!X.running) {
       const s = X.session || {};
@@ -530,6 +602,10 @@ const CodeChat = (() => {
         h("button", { class: "small primary", onclick: () => X.hooks.showTerminal() }, icon("code"), "Open the terminal")));
     } else if (st.detail) {
       kids.push(h("div", { class: "cc-status" }, h("span", { class: "help" }, "⚠ ", st.detail)));
+    } else {
+      // Running and waiting for you: a quiet line as tall as "Working", so the conversation's
+      // height doesn't change each time the agent starts and stops.
+      kids.push(h("div", { class: "cc-status cc-idle" }, h("span", { class: "help" }, `${a} is waiting for you`)));
     }
     fill(box, ...kids);
     // The work line that is running opens and shows its spinner.

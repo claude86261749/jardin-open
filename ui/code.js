@@ -61,8 +61,9 @@ const Code = (() => {
       C.sessions.set(e.session.id, e.session);
       if (mode() === "code") renderSidebar();
       if (S.view.kind === "code" && S.view.id === e.session.id) {
-        renderTopbar();
-        renderSettings();
+        // The top bar and the panel only when what they show changed (a running session's
+        // events come often: its screen).
+        if (!old || chromeOf(old) !== chromeOf(e.session)) { renderTopbar(); renderSettings(); }
         if (old?.running && !e.session.running) showStopped(e.session);
         if (e.session.running) CodeChat.onState(e.session.screen || C.termState, true, e.session);
         if (!old?.running && e.session.running && !C.ws) mountTerminal(e.session.id);
@@ -90,6 +91,12 @@ const Code = (() => {
       }
       reloadSoon();
     }
+  }
+
+  // What a session's top bar and panel show.
+  function chromeOf(s) {
+    return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available,
+      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail]);
   }
 
   // ------------------------------------------------------------ sidebar
