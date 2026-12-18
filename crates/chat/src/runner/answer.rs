@@ -51,6 +51,9 @@ pub struct Start {
     pub before: i64,
     pub pre_errors: Vec<String>,
     pub errors: Vec<String>,
+    /// The mode the run was sent in, as the page names it, where the site may switch it by
+    /// itself: each poll must still name it.
+    pub mode: Option<String>,
 }
 
 impl Start {
@@ -68,8 +71,22 @@ impl Start {
             before: v.get("before").and_then(py::py_int).unwrap_or(0),
             pre_errors: strings("preErrors"),
             errors: strings("errors"),
+            mode: None,
         }
     }
+
+    pub fn with_mode(mut self, mode: Option<String>) -> Self {
+        self.mode = mode;
+        self
+    }
+}
+
+/// A poll that shows another mode than the run was sent in: the site switched the model during
+/// the answer. A poll that can't read the mode (None) shows no switch.
+pub fn mode_switch(start: &Start, poll: &Map<String, Value>) -> Option<String> {
+    let want = start.mode.as_deref()?;
+    let now = poll.get("mode")?.as_str().filter(|m| !m.is_empty())?;
+    (now != want).then(|| now.to_string())
 }
 
 /// How long to wait between polls: 0.6 s, longer as the answer grows (up to 4 s from 700,000
@@ -262,6 +279,17 @@ impl Runner {
                 return Err(RunError::new(
                     Kind::Network,
                     format!("The {} page reloaded during the run", p.noun()),
+                ));
+            }
+            if let Some(now) = mode_switch(start, pm) {
+                self.try_stop(tid).await;
+                return Err(RunError::new(
+                    Kind::ModelSwitched,
+                    format!(
+                        "{} switched from {} to {now} during the answer, so the answer was discarded and the run stopped",
+                        capitalized(p.label()),
+                        start.mode.as_deref().unwrap_or("")
+                    ),
                 ));
             }
             let turn_error = get("turnError").filter(|v| truthy(Some(v))).map(py::py_str);

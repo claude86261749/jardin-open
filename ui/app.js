@@ -1262,6 +1262,7 @@ const KIND_HINT = {
   offline: "Waiting for the Firefox extension.",
   config: "A setting couldn't be applied; retrying won't help until it's changed.",
   unreadable: "The answer is on the page but couldn't be read; it wasn't retried, to save quota.",
+  model_switched: "The site switched to another model than the one picked, by itself. The answer was discarded and not retried; send it again, or pick the mode the site went to.",
   functions: "The model kept calling functions. Raise \"Function call rounds per answer\" in Settings › Runner, or change the prompt.",
   busy: "The site was busy with another run.",
   limit: "Your plan's usage limit on this site. It waits for the reset without using up tries; the other site keeps running.",

@@ -145,7 +145,7 @@ function waitFor(fn, limit = 3000) {
   });
 }
 
-const report = { probe: "gemini-mode-probe", version: 2, at: new Date().toISOString(), url: redact(location.href),
+const report = { probe: "gemini-mode-probe", version: 3, at: new Date().toISOString(), url: redact(location.href),
   title: trim(document.title), userAgent: navigator.userAgent, viewport: [innerWidth, innerHeight],
   reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches, steps: [], notes: [] };
 const step = (what, data = {}) => { const s = { at: ms(), what, ...data }; report.steps.push(s); console.log("[probe]", what, data); return s; };
@@ -162,9 +162,18 @@ function save() {
 
 // ---------------------------------------------------------------- the page
 
-const menuItems = () => all(ITEM).filter(visible).filter((e) => !e.closest(`${OLD.modelTurn}, ${OLD.userTurn}`));
+// Drawn with a size, in a menu drawn with a size: the app keeps closed menus in the page, in a box
+// of no width (the upload menu, Dec 2026).
+const drawn = (el) => { const r = el?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; };
+const menuItems = () => all(ITEM).filter((e) => drawn(e) && !e.closest(`${OLD.modelTurn}, ${OLD.userTurn}`) &&
+  drawn(e.closest("[role=menu], [role=listbox], .cdk-overlay-pane, mat-action-list") || e));
+// Opens a submenu, by its own account: aria-haspopup "false" or "dialog" doesn't.
+const opensMenu = (e) => /^(true|menu|listbox)$/i.test(e.getAttribute("aria-haspopup") || "");
+// A choice: clicking it changes a setting. The read-only pass never clicks one.
+const isChoice = (e) => /^(menuitemradio|menuitemcheckbox|option|radio|switch|checkbox)$/.test(e.getAttribute("role") || "") ||
+  e.tagName.toLowerCase() === "mat-option";
 const overlayPanes = () => all(".cdk-overlay-pane, [role=menu], [role=listbox], [role=dialog], mat-bottom-sheet-container, .mat-mdc-menu-panel")
-  .filter(visible).filter((e) => !e.closest(`${OLD.modelTurn}, ${OLD.userTurn}`));
+  .filter(drawn).filter((e) => !e.closest(`${OLD.modelTurn}, ${OLD.userTurn}`));
 const safe = (el) => !NEVER.test(`${el.getAttribute("aria-label") || ""} ${el.getAttribute("data-test-id") || ""} ${norm(el.innerText).slice(0, 60)}`) &&
   !el.closest(`${OLD.modelTurn}, ${OLD.userTurn}, message-actions, .response-footer`);
 
@@ -239,13 +248,13 @@ function pointerClick(el) {
 
 // Closes every open menu and reports how: Escape, then a click on the backdrop.
 async function closeAll(why) {
-  if (!menuItems().length && !all(OLD.backdrop).some(visible)) return { closed: true, by: "nothing open", ms: 0 };
+  if (!menuItems().length && !all(OLD.backdrop).some(drawn)) return { closed: true, by: "nothing open", ms: 0 };
   await press("Escape");
-  let [gone, t] = await waitFor(() => !menuItems().length && !all(OLD.backdrop).some(visible), 1500);
+  let [gone, t] = await waitFor(() => !menuItems().length && !all(OLD.backdrop).some(drawn), 1500);
   if (gone) return step(`closed (${why})`, { by: "Escape", ms: t });
   const [gone1] = await waitFor(() => !menuItems().length, 800);
   if (gone1) return step(`closed (${why})`, { by: "Escape (backdrop lingered)", ms: t });
-  const b = all(OLD.backdrop).filter(visible).pop();
+  const b = all(OLD.backdrop).filter(drawn).pop();
   if (b) b.click();
   [gone, t] = await waitFor(() => !menuItems().length, 1500);
   return step(`closed (${why})`, { by: gone ? "backdrop click" : "still open", ms: t });
@@ -319,19 +328,18 @@ async function run() {
     tree: overlayPanes().map((p) => shape(p, 0, 12)),
   };
 
-  // Submenus: anything that says it opens one, or names a level. Hover first, then click only
-  // what says it opens a menu (a click on a radio or a switch would change a setting).
+  // Submenus: what says it opens one, or names a level, and isn't a choice. Hover first, then
+  // click only what says it opens a menu.
   report.submenus = [];
-  const triggers = menuItems().filter((e) => safe(e) && (e.hasAttribute("aria-haspopup") || e.hasAttribute("aria-expanded") ||
-    /thinking|level|more|reasoning|effort/i.test(norm(e.innerText))));
+  const triggers = menuItems().filter((e) => safe(e) && !isChoice(e) && (opensMenu(e) ||
+    /thinking|level|reasoning|effort/i.test(norm(e.innerText))));
   for (const trig of triggers.slice(0, 4)) {
     const label = trim(trig.innerText, 80);
     const before = new Set(menuItems());
     hover(trig);
     let [fresh, t] = await waitFor(() => { const f = menuItems().filter((e) => !before.has(e)); return f.length && f; }, 1200);
     let how = "hover";
-    const opensMenu = trig.hasAttribute("aria-haspopup") || trig.hasAttribute("aria-expanded") || /menu-trigger|submenu/i.test(trig.className);
-    if (!fresh && opensMenu) {
+    if (!fresh && opensMenu(trig)) {
       how = "click";
       trig.click();
       [fresh, t] = await waitFor(() => { const f = menuItems().filter((e) => !before.has(e)); return f.length && f; }, 2000);
@@ -361,7 +369,7 @@ async function run() {
 
 // ---------------------------------------------------------------- opt-in: switching
 
-// Only choices: never a switch or a checkbox, which a click would flip.
+// Only choices of one among several: never a switch or a checkbox, which a click would flip.
 const choice = (e) => /^(menuitemradio|option|radio)$/.test(e.getAttribute("role") || "") || e.tagName.toLowerCase() === "mat-option";
 const isOn = (e) => /true/.test(e.getAttribute("aria-checked") || e.getAttribute("aria-selected") || "");
 const LEVEL_MENU = /thinking|level|reasoning|effort/i;
@@ -371,13 +379,13 @@ async function choices(button, level) {
   await closeAll("before opening");
   await openPicker(button);
   if (!level) return menuItems().filter((e) => safe(e) && choice(e));
-  const trig = menuItems().find((e) => safe(e) && LEVEL_MENU.test(norm(e.innerText)) && !choice(e));
+  const trig = menuItems().find((e) => safe(e) && LEVEL_MENU.test(norm(e.innerText)) && !isChoice(e));
   if (!trig) return null;
   const before = new Set(menuItems());
   const fresh = () => { const f = menuItems().filter((e) => !before.has(e)); return f.length && f; };
   hover(trig);
   let [sub] = await waitFor(fresh, 1200);
-  if (!sub && (trig.hasAttribute("aria-haspopup") || trig.hasAttribute("aria-expanded"))) { trig.click(); [sub] = await waitFor(fresh, 2000); }
+  if (!sub && opensMenu(trig)) { trig.click(); [sub] = await waitFor(fresh, 2000); }
   return (sub || []).filter((e) => safe(e) && choice(e));
 }
 

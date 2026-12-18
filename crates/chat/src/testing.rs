@@ -100,6 +100,9 @@ pub struct FakeTab {
     /// Function calls shown and not answered yet; the answers typed in so far.
     pub calls: Vec<serde_json::Value>,
     pub responses: Vec<serde_json::Value>,
+    /// What a Gemini app tab's mode button says. A message with "#switch-before" in it makes
+    /// the app switch it before the message is sent, "#switch-during" while it answers.
+    pub mode: String,
 }
 
 impl FakeSites {
@@ -195,6 +198,7 @@ impl crate::extension::Extension for FakeSites {
                 last_text: String::new(),
                 calls: vec![],
                 responses: vec![],
+                mode: "Auto".into(),
             });
             return Ok(json!({"id": id, "windowId": 1}));
         }
@@ -239,11 +243,32 @@ impl crate::extension::Extension for FakeSites {
             }
             "activate" | "stop" | "focus" => json!(true),
             "ensureTemporary" => json!({"state": "on"}),
+            "apply" if provider_of(&t.url) == "gemini" => {
+                if let Some(m) = args["model"].as_str() {
+                    t.mode = m.to_string();
+                }
+                json!({"warnings": [], "model": t.mode, "mode": t.mode})
+            }
             "apply" => json!({"warnings": []}),
             "peek" => return Err(BridgeError::new("page", "no token count on this page")),
             "startRun" => {
                 let before = t.model_turns;
-                t.last_text = args["text"].as_str().unwrap_or("").to_string();
+                let text = args["text"].as_str().unwrap_or("");
+                if text.contains("#switch-before") {
+                    t.mode = "Helium".into();
+                }
+                if let Some(want) = args["expect"].as_str() {
+                    if want != t.mode {
+                        return Err(BridgeError::new(
+                            "model_switched",
+                            format!(
+                                "the Gemini app switched from {want} to {} before the message was sent; nothing was sent",
+                                t.mode
+                            ),
+                        ));
+                    }
+                }
+                t.last_text = text.to_string();
                 t.model_turns += 1;
                 t.responses.clear();
                 if t.last_text.contains("#fnbad") {
@@ -267,6 +292,18 @@ impl crate::extension::Extension for FakeSites {
                     vec![]
                 };
                 json!({"started": true, "modelTurns": t.model_turns})
+            }
+            "poll" if provider_of(&t.url) == "gemini" && t.last_text.contains("#switch-during") => {
+                t.mode = "Helium".into();
+                json!({"pageId": t.page, "running": true, "text": "Half an answ", "plain": "Half an answ",
+                       "turnError": null, "errors": [], "calls": [], "hasTurn": true,
+                       "modelTurns": t.model_turns, "finished": false, "mode": t.mode})
+            }
+            "poll" if provider_of(&t.url) == "gemini" && !fails && t.calls.is_empty() => {
+                let text = format!("Echo: {}", t.last_text.lines().last().unwrap_or(""));
+                json!({"pageId": t.page, "running": false, "text": text, "plain": text, "turnError": null,
+                       "errors": [], "calls": [], "hasTurn": true, "modelTurns": t.model_turns,
+                       "finished": true, "mode": t.mode})
             }
             "poll" => {
                 // A call stays on the page once answered; the page lists them all.

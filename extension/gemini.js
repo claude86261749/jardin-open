@@ -8,9 +8,14 @@
 // - Temporary chat: temp-chat-button ("Turn on/off temporary chat"); a temporary
 //   conversation's chat-window has the class is-temporary-chat. A new chat starts with it
 //   off again, and starting one asks "Create a new chat and delete this one?"
-// - the mode picker (data-test-id=bard-mode-menu-button) lists gem-menu-item[role=menuitemradio]
-//   "Auto", "Everyday help 4 Hydrogen", "Deeper analysis 4 Neon", "Code & complex work
-//   4 Carbon" (an upsell on Pro), and a "Thinking level" submenu: Low, Medium, High
+// - the mode picker: a button (data-test-id=bard-mode-menu-button, "Open mode picker, currently
+//   Auto") opens gem-menu[data-test-id=gem-mode-menu] at once, with no animation. Its modes are
+//   gem-menu-item[role=menuitemradio][data-mode-id], each a .label and a .sublabel: "Auto" (Adapts
+//   to your needs), "Everyday help" (Helium), "Deeper analysis" (Neon), "Code & complex work"
+//   (Carbon; data-mode-id upsell_… with a lock icon where the plan doesn't have it). The app may
+//   switch the mode by itself, so the server applies it before every turn and checks it (modeMark)
+//   before sending and while the answer is written. A "Thinking level" submenu (Low, Medium,
+//   High) is used where a mode has one; in Dec 2026 none had.
 // - thoughts aren't shown; answers carry source chips (sources-carousel-inline)
 //
 // Never clicks feedback (thumbs) or anything in a response's action bar: feedback sends the
@@ -30,6 +35,8 @@ const G = {
   tempButton: "temp-chat-button button",
   chatWindow: "chat-window",
   modeButton: "[data-test-id=bard-mode-menu-button]",
+  modeMenu: "[data-test-id=gem-mode-menu], gem-menu[role=menu]",
+  modeItem: "gem-menu-item[role=menuitemradio], [data-test-id^=bard-mode-option-]",
   menuItem: "[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]",
   uploadButton: 'button[aria-label="Upload & tools"]',
   fileInput: "input.hidden-file-input",
@@ -52,6 +59,8 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
 const lower = (s) => norm(s).toLowerCase();
 const visible = (el) => !!el && el.getClientRects().length > 0;
+// Drawn with a size: the app keeps closed menus in the page with no width.
+const shown = (el) => { const r = el?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; };
 
 class DriverError extends Error {
   constructor(kind, message) { super(`[${kind}] ${message}`); }
@@ -59,18 +68,36 @@ class DriverError extends Error {
 const pageError = (m) => new DriverError("page", m);
 const configError = (m) => new DriverError("config", m);
 
-async function until(fn, ms, onTimeout) {
-  const end = Date.now() + ms;
-  for (;;) {
-    let v;
-    try { v = await fn(); } catch { v = null; }
-    if (v) return v;
-    if (Date.now() > end) {
-      if (onTimeout) throw onTimeout();
-      return null;
-    }
-    await sleep(100);
-  }
+// Waits until fn() returns something truthy, checking on every change to the page (and every
+// 100 ms, for what changes without one), for up to `ms`. Returns its value, or null (or throws
+// onTimeout()) when the time is up.
+function until(fn, ms, onTimeout) {
+  return new Promise((resolve, reject) => {
+    const end = Date.now() + ms;
+    let done = false, busy = false, again = false;
+    const finish = (v, err) => {
+      done = true;
+      obs.disconnect();
+      clearInterval(tick);
+      if (err) reject(err); else resolve(v);
+    };
+    const check = async () => {
+      if (done) return;
+      if (busy) { again = true; return; }
+      busy = true;
+      let v;
+      try { v = await fn(); } catch { v = null; }
+      busy = false;
+      if (done) return;
+      if (v) return finish(v);
+      if (Date.now() > end) return onTimeout ? finish(null, onTimeout()) : finish(null);
+      if (again) { again = false; check(); }
+    };
+    const obs = new MutationObserver(() => { check(); });
+    obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    const tick = setInterval(check, 100);
+    check();
+  });
 }
 
 function slotMark() {
@@ -136,11 +163,18 @@ function turnError(turn) {
   return null;
 }
 
-// Mode button: "Open mode picker, currently Neon High".
+// Mode button: "Open mode picker, currently Neon" (a level after the name where a mode has one:
+// "Neon High").
 function modeLabel() {
   const b = $(G.modeButton);
   const m = (b?.getAttribute("aria-label") || "").match(/currently\s+(.*)$/i);
   return norm(m ? m[1] : b?.innerText);
+}
+
+// What the mode button says, for the server to compare: it changes whenever the mode or its
+// level does. Null when there's no button to read.
+function modeMark() {
+  return modeLabel() || null;
 }
 
 const THINKING = ["Low", "Medium", "High"];
@@ -153,60 +187,104 @@ function currentMode() {
   return { id: modeId(name), name, thinking };
 }
 
-// "Deeper analysis 4 Neon" / "Neon" -> gemini-4-neon; "Auto" -> auto.
+// "Neon" -> gemini-neon; "4 Neon" or "Deeper analysis 4 Neon" -> gemini-4-neon; "Auto" -> auto.
 function modeId(text) {
   const t = lower(text);
   if (!t) return null;
   if (/^auto\b/.test(t)) return "auto";
-  const m = t.match(/(\d+(?:\.\d+)?)\s+([a-z]+)\s*$/) || t.match(/^([a-z]+)$/);
-  if (!m) return t.replace(/[^a-z0-9]+/g, "-");
-  return m.length === 3 ? `gemini-${m[1]}-${m[2]}` : `gemini-4-${m[1]}`;
+  const m = t.match(/(\d+(?:\.\d+)?)\s+([a-z]+)\s*$/);
+  if (m) return `gemini-${m[1]}-${m[2]}`;
+  return /^[a-z]+$/.test(t) ? `gemini-${t}` : t.replace(/[^a-z0-9]+/g, "-");
 }
+
+// The same mode, with or without a version: chats from when the app showed "4 Neon" ask for
+// gemini-4-neon, which is gemini-neon now.
+const bareMode = (id) => String(id || "").replace(/^gemini-\d+(?:\.\d+)?-/, "gemini-");
+const sameMode = (a, b) => !!a && !!b && (a === b || bareMode(a) === bareMode(b));
 
 // ------------------------------------------------------------------ menus
 
 function menuItems() {
-  return $$(G.menuItem).filter(visible);
+  return $$(G.menuItem).filter(shown);
 }
 
-// Menus animate open and closed; a click while one is still closing can close the next one,
-// so every open waits for the last menu to be gone and checks that its own menu appeared.
+const modeButtonOpen = () => $(G.modeButton)?.getAttribute("aria-expanded") === "true";
+// Open menus, by the buttons that opened them. Item counts can't tell: the upload menu's items
+// stay in the page, drawn in a box of no width, while it is closed.
+const openTriggers = () => $$('[aria-expanded="true"]').filter((b) => /^(true|menu|listbox)$/i.test(b.getAttribute("aria-haspopup") || "") &&
+  !b.closest(`${G.modelTurn}, ${G.userTurn}`));
+const anyMenuOpen = () => openTriggers().length > 0 || $$(G.backdrop).some(shown) || modeItems().length > 0;
+
+// Closes whatever menu is open: Escape, then a click on its backdrop, then the mode button
+// again. Each step waits for the menu to be gone (button collapsed, no items drawn), so a click
+// that follows can't land on a menu that is still closing. Nothing open: returns at once.
 async function closeMenus() {
-  for (let i = 0; i < 4 && (menuItems().length || $$(G.backdrop).length); i++) {
-    const b = $$(G.backdrop).pop();
-    if (b) b.click();
-    else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await until(() => !menuItems().length && !$$(G.backdrop).length, 800);
+  if (!anyMenuOpen()) return;
+  const click = (el) => { el?.click(); return !!el; };
+  const escape = () => {
+    (document.activeElement || document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    return true;
+  };
+  const tries = [escape, () => click($$(G.backdrop).filter(shown).pop()), () => click(openTriggers().pop())];
+  for (const tryClose of tries) {
+    if (tryClose() && await until(() => !anyMenuOpen(), 600)) return;
   }
-  await sleep(150);
+  throw pageError("a menu in the Gemini app doesn't close");
+}
+
+function modeItems() {
+  return $$(G.modeItem).filter(shown);
+}
+
+// The modes, once the menu shows them with one of them checked.
+function modeMenuReady() {
+  const items = modeItems();
+  return items.length && items.some((i) => i.getAttribute("aria-checked") === "true") && items;
 }
 
 async function openModeMenu() {
   const b = $(G.modeButton);
   if (!b) throw pageError("the mode picker isn't on the page");
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await closeMenus();
+  const open = modeButtonOpen() && modeMenuReady();
+  if (open) return open;
+  await closeMenus();
+  for (let attempt = 0; attempt < 2; attempt++) {
     b.click();
-    const items = await until(() => {
-      const i = menuItems().filter((x) => x.getAttribute("role") === "menuitemradio" && !THINKING.some((t) => lower(x.innerText).startsWith(lower(t))));
-      return i.length && menuItems();
-    }, 2500);
+    const items = await until(modeMenuReady, 1500);
     if (items) return items;
+    await closeMenus();
   }
   throw pageError("the mode picker didn't open");
 }
 
 function modeOptions(items) {
-  return items.filter((i) => i.getAttribute("role") === "menuitemradio" && !THINKING.some((t) => lower(i.innerText).startsWith(lower(t))))
-    .map((el) => {
-      const text = norm(el.innerText);
-      const lines = (el.innerText || "").split("\n").map(norm).filter(Boolean);
-      const id = modeId(text);
-      const name = id === "auto" ? "Auto" : lines.length > 1 ? `${lines.at(-1)} (${lines[0]})` : text;
-      return { el, id, name,
-        checked: el.getAttribute("aria-checked") === "true",
-        locked: /upsell/i.test(el.getAttribute("data-test-id") || "") || el.getAttribute("aria-disabled") === "true" };
-    });
+  return items.map((el) => {
+    const label = norm($(".label", el)?.innerText);
+    const sub = norm($(".sublabel", el)?.innerText);
+    const lines = (el.innerText || "").split("\n").map(norm).filter(Boolean);
+    const [main, detail] = label ? [label, sub] : [lines[0] || "", lines[1] || ""];
+    const auto = /^auto$/i.test(main);
+    // The mode is its sublabel ("Neon"); a sublabel that is a description belongs to Auto.
+    const id = auto ? "auto" : modeId(detail || main);
+    const name = auto ? "Auto" : detail ? `${detail} (${main})` : main;
+    const ident = `${el.getAttribute("data-mode-id") || ""} ${el.getAttribute("data-test-id") || ""}`;
+    return { el, id, name,
+      checked: el.getAttribute("aria-checked") === "true",
+      locked: /upsell/i.test(ident) || el.getAttribute("aria-disabled") === "true" ||
+        !!$("[fonticon=lock], [data-mat-icon-name=lock]", el) };
+  });
+}
+
+function findMode(opts, id) {
+  return opts.find((o) => o.id === id) || opts.find((o) => sameMode(o.id, id));
+}
+
+// A submenu trigger in the open mode menu whose text says "Thinking level".
+function thinkingTrigger() {
+  const menu = $$(G.modeMenu).find(shown);
+  return menu && $$(G.menuItem, menu).filter(shown).find((i) => /thinking level/i.test(i.innerText) &&
+    !/^(false|dialog)$/i.test(i.getAttribute("aria-haspopup") || ""));
 }
 
 function thinkingItems() {
@@ -214,26 +292,29 @@ function thinkingItems() {
   return s.length && s;
 }
 
+// Opens the mode menu and its thinking level submenu; null when this mode has none.
 async function openThinkingMenu() {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const items = await openModeMenu();
-    const t = items.find((i) => /thinking level/i.test(i.innerText));
-    if (!t) { await closeMenus(); return null; }  // this mode has no thinking level
-    for (const ev of ["pointerenter", "mouseenter", "mouseover", "mousemove"]) t.dispatchEvent(new MouseEvent(ev, { bubbles: true }));
-    let sub = await until(thinkingItems, 1200);
-    if (!sub && t.getAttribute("aria-expanded") !== "true") {
-      t.click();
-      sub = await until(thinkingItems, 2000);
-    }
-    if (sub) return sub;
+  await openModeMenu();
+  const t = thinkingTrigger();
+  if (!t) return null;
+  if (thinkingItems()) return thinkingItems();
+  for (const ev of ["pointerenter", "mouseenter", "mouseover", "mousemove"]) t.dispatchEvent(new MouseEvent(ev, { bubbles: true }));
+  let sub = await until(thinkingItems, 800);
+  if (!sub) {
+    t.click();
+    sub = await until(thinkingItems, 1500);
   }
-  throw pageError("the thinking level menu didn't open");
+  if (!sub) throw pageError("the thinking level menu didn't open");
+  return sub;
 }
 
+const levelOf = (item) => THINKING.find((t) => lower(item.innerText).startsWith(lower(t))) || null;
+
+// Picks a mode. Done once the button names it; the menu closes by itself or is closed.
 async function setMode(id) {
-  if (!id || currentMode().id === id) return false;
+  if (!id || sameMode(currentMode().id, id)) return false;
   const opts = modeOptions(await openModeMenu());
-  const o = opts.find((x) => x.id === id);
+  const o = findMode(opts, id);
   if (!o) {
     await closeMenus();
     throw configError(`the Gemini app has no mode ${id} (it offers ${opts.map((x) => x.id).join(", ")})`);
@@ -243,35 +324,36 @@ async function setMode(id) {
     throw configError(`${o.name} isn't included in your plan in the Gemini app`);
   }
   o.el.click();
-  await sleep(400);
+  const ok = await until(() => sameMode(currentMode().id, o.id), 2500);
   await closeMenus();
-  await until(() => currentMode().id === id, 4000, () => pageError(`the mode didn't change to ${id}`));
+  if (!ok) throw pageError(`the mode didn't change to ${o.name} (the button says ${modeLabel() || "nothing"})`);
   return true;
 }
 
-// The mode button names the level only when it isn't the lowest ("Neon High", but just
-// "Neon" for Low), so the level is read from the submenu's checked item.
-async function thinkingLevel() {
-  const sub = await openThinkingMenu();
-  if (!sub) return null;
-  const on = sub.find((i) => i.getAttribute("aria-checked") === "true");
-  await closeMenus();
-  return on ? THINKING.find((t) => lower(on.innerText).startsWith(lower(t))) : null;
-}
-
+// The button names a level only when it isn't the lowest ("Neon High", but just "Neon" for
+// Low), so a level the button doesn't show is read from the submenu's checked item.
 async function setThinking(level) {
   const want = THINKING.find((t) => lower(t) === lower(level));
   if (!want) throw configError(`thinking level "${level}" isn't one of ${THINKING.join(", ")}`);
-  const shown = currentMode().thinking;
-  if (shown === want || (!shown && await thinkingLevel() === want)) return false;
+  if (currentMode().thinking === want) return false;
   const sub = await openThinkingMenu();
-  if (!sub) throw configError("this mode has no thinking level");
-  const o = sub.find((i) => lower(i.innerText).startsWith(lower(want)));
+  if (!sub) { await closeMenus(); throw configError("this mode has no thinking level"); }
+  const on = sub.find((i) => i.getAttribute("aria-checked") === "true");
+  if (on && levelOf(on) === want) { await closeMenus(); return false; }
+  const o = sub.find((i) => levelOf(i) === want);
   if (!o) { await closeMenus(); throw configError(`thinking level ${want} isn't offered`); }
+  const before = modeMark();
   o.click();
-  await sleep(400);
+  // The button changes with the level, except to and from the lowest, which it doesn't name.
+  await until(() => modeMark() !== before || !thinkingItems(), 1500);
   await closeMenus();
-  if (await thinkingLevel() !== want) throw pageError(`thinking level didn't change to ${want}`);
+  const shownLevel = currentMode().thinking;
+  if (shownLevel === want) return true;
+  if (shownLevel) throw pageError(`thinking level didn't change to ${want} (the button says ${modeLabel()})`);
+  const check = await openThinkingMenu();
+  const now = check?.find((i) => i.getAttribute("aria-checked") === "true");
+  await closeMenus();
+  if (!now || levelOf(now) !== want) throw pageError(`thinking level didn't change to ${want}`);
   return true;
 }
 
@@ -504,13 +586,13 @@ const actions = {
     return opts.filter((o) => !o.locked).map((o) => ({ id: o.id, name: o.name }));
   },
 
+  // One menu session: the modes, then the thinking level submenu if this mode has one.
   async scan() {
     const opts = modeOptions(await openModeMenu());
-    await closeMenus();
     const sub = await openThinkingMenu();
-    const levels = (sub || []).map((i) => THINKING.find((t) => lower(i.innerText).startsWith(lower(t)))).filter(Boolean);
+    const levels = (sub || []).map(levelOf).filter(Boolean);
     const checkedLevel = (sub || []).find((i) => i.getAttribute("aria-checked") === "true");
-    const checkedName = checkedLevel ? THINKING.find((t) => lower(checkedLevel.innerText).startsWith(lower(t))) : null;
+    const checkedName = checkedLevel ? levelOf(checkedLevel) : null;
     await closeMenus();
     const mode = currentMode();
     const level = checkedName || mode.thinking;
@@ -521,6 +603,9 @@ const actions = {
       warnings: locked.length ? [`Not in your plan here: ${locked.join(", ")}`] : [] };
   },
 
+  // Sets the mode and its level; quick when they're already set (the button says so). A level
+  // the mode doesn't have is a warning; anything that doesn't take is an error. Returns the
+  // button's words (mode), which startRun and poll are then compared with.
   async apply(settings) {
     await closeMenus();
     if (running()) throw new DriverError("busy", "Gemini is answering; can't change settings now");
@@ -530,12 +615,21 @@ const actions = {
       if (v === null || v === undefined) continue;
       if (k === "select:Thinking level") {
         try { if (await setThinking(v)) changed.push("Thinking level"); }
-        catch (e) { warnings.push(e.message.replace(/^\[\w+\]\s*/, "")); }
+        catch (e) {
+          if (!/^\[config\]/.test(e.message)) throw e;
+          warnings.push(e.message.replace(/^\[\w+\]\s*/, ""));
+        }
       } else {
         warnings.push(`"${k.split(":").slice(1).join(":")}" isn't a setting in the Gemini app`);
       }
     }
-    return { warnings, changed, model: currentMode().id };
+    // A mode set and then switched by the app while the level was set: that's a switch too.
+    if (settings.model && !sameMode(currentMode().id, settings.model)) {
+      throw new DriverError("model_switched", `the Gemini app switched to ${modeLabel() || "another mode"} right after ${settings.model} was picked`);
+    }
+    const mode = modeMark();
+    if (!mode) throw pageError("the mode picker doesn't say which mode is on");
+    return { warnings, changed, model: currentMode().id, mode };
   },
 
   async ensureTemporary({ click = true } = {}) {
@@ -574,7 +668,8 @@ const actions = {
     return true;
   },
 
-  async startRun({ text, files = [] }) {
+  // `expect`: the mode apply left on (its `mode`). If the app has switched since, nothing is sent.
+  async startRun({ text, files = [], expect = null }) {
     await closeMenus();
     if (running()) throw new DriverError("busy", "Gemini is already answering");
     await clearComposer();
@@ -587,12 +682,16 @@ const actions = {
     const preErrors = visibleErrors();
     const before = modelTurns().length;
     const userBefore = $$(G.userTurn).length;
+    if (expect !== null && modeMark() !== expect) {
+      throw new DriverError("model_switched", `the Gemini app switched from ${expect} to ${modeMark() || "an unknown mode"} before the message was sent; nothing was sent`);
+    }
     send.click();
     const started = await until(() => running() || modelTurns().length > before || $$(G.userTurn).length > userBefore ||
       visibleErrors().some((e) => !preErrors.includes(e)), 20000);
     const errors = visibleErrors().filter((e) => !preErrors.includes(e));
     if (!started) throw pageError("Gemini didn't start answering within 20 seconds");
-    return { pageId: PAGE_ID, before, preErrors, started: running() || modelTurns().length > before || $$(G.userTurn).length > userBefore, errors };
+    return { pageId: PAGE_ID, before, preErrors, started: running() || modelTurns().length > before || $$(G.userTurn).length > userBefore,
+      errors, mode: modeMark() };
   },
 
   poll({ before }) {
@@ -610,7 +709,7 @@ const actions = {
       plain: answers.length === 1 ? answers[0].plain : text, via: answers.map((a) => a.via).join("+") || null,
       turnError: err, calls: [], awaitingResponse: false,
       turnChars: reads.reduce((n, r) => n + r.chars, 0), thoughtChars: 0,
-      errors: visibleErrors(), hidden: document.hidden,
+      errors: visibleErrors(), hidden: document.hidden, mode: modeMark(),
       finished: !!last && turnComplete(last), runTimes: false, queued: false,
       sources: last ? sourcesOf(last) : [],
       // The server reads the answer from these (server/pages.py); the fields above are a fallback.
@@ -716,7 +815,7 @@ const actions = {
     return {
       url: location.href, pageId: PAGE_ID, provider: "gemini",
       counts: Object.fromEntries(Object.entries(G).map(([k, v]) => [k, $$(v).length])),
-      temporary: (({ el, ...r }) => r)(temporaryState()), mode: currentMode(), errors: visibleErrors(),
+      temporary: (({ el, ...r }) => r)(temporaryState()), mode: currentMode(), modeMark: modeMark(), errors: visibleErrors(),
       buttons: $$("button").filter(visible).filter((b) => !b.closest(G.modelTurn)).slice(0, 60).map(d),
       lastTurnHTML: modelTurns().at(-1)?.outerHTML.slice(0, 6000) || null,
     };

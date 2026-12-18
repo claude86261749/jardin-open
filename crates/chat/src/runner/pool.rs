@@ -763,31 +763,55 @@ impl Runner {
     }
 
     /// Applies a chat's settings in the tab. A fresh Temporary chat always gets the full pass,
-    /// so nothing the site reset slips through; a continued chat only when its settings changed.
+    /// so nothing the site reset slips through; a continued chat only when its settings changed,
+    /// except on a site that switches the model by itself, where every turn gets it and the
+    /// page says which mode it left on.
     pub(crate) async fn apply_settings(
         &self,
         s: &SlotRef,
         settings: &Map<String, Value>,
         fresh: bool,
         cfg: &RunnerSettings,
-    ) -> RunResult<Vec<String>> {
+    ) -> RunResult<Applied> {
         let (tid, provider) = {
             let g = lk(s);
             (g.tab_id, g.provider.clone())
         };
         let p = self.provider(&provider);
+        let every_turn = p.features().switches_model;
         let rs = p.run_settings(settings, cfg, &*self.functions)?;
         let hash = hex::encode(Sha256::digest(py::dumps_sorted(&rs.payload).as_bytes()));
         {
             let g = lk(s);
             if !fresh
+                && !every_turn
                 && g.settings_hash.as_deref() == Some(hash.as_str())
                 && g.settings_page == g.page_id
             {
-                return Ok(rs.warnings);
+                return Ok(Applied {
+                    warnings: rs.warnings,
+                    mode: None,
+                });
             }
         }
         let r = self.cmd("apply", rs.payload, 180.0, Some(tid)).await?;
+        let mode = match r
+            .get("mode")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+        {
+            Some(m) => Some(m.to_string()),
+            None if every_turn => {
+                return Err(RunError::new(
+                    Kind::Page,
+                    format!(
+                        "The {} tab didn't say which mode it is in, so a switch couldn't be noticed",
+                        p.noun()
+                    ),
+                ));
+            }
+            None => None,
+        };
         {
             let mut g = lk(s);
             g.settings_hash = Some(hash);
@@ -801,8 +825,15 @@ impl Runner {
                 .flatten()
                 .map(py::py_str),
         );
-        Ok(warnings)
+        Ok(Applied { warnings, mode })
     }
+}
+
+/// What applying a chat's settings left: warnings for the answer and, on a site that switches
+/// the model by itself, the mode as its page names it, which the run is checked against.
+pub(crate) struct Applied {
+    pub warnings: Vec<String>,
+    pub mode: Option<String>,
 }
 
 /// Seconds as Python's `{s:g}`: 60 -> "60", 2.5 -> "2.5".

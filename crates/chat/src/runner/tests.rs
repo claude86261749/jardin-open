@@ -345,3 +345,101 @@ async fn function_calls_are_answered_here() {
     );
     assert!(m.error.unwrap().contains("still more after 3 rounds"));
 }
+
+/// A Gemini app chat with a mode picked, and its first message.
+fn gemini_chat(e: &Env, mode: &str, text: &str) -> (String, String) {
+    let mut s = Map::new();
+    s.insert("provider".into(), json!("gemini"));
+    s.insert("model".into(), json!(mode));
+    let c = e.store.chat_create("c", &s, None, None, 0).unwrap();
+    (c.id.clone(), add_turn(e, &c.id, text))
+}
+
+fn add_turn(e: &Env, chat: &str, text: &str) -> String {
+    e.store
+        .message_add(chat, Role::User, text, &[], Status::Sent, &Map::new())
+        .unwrap();
+    let id = e
+        .store
+        .message_add(chat, Role::Model, "", &[], Status::Queued, &Map::new())
+        .unwrap()
+        .id;
+    e.clock.advance(1.0);
+    id
+}
+
+fn applies(e: &Env, tab: i64) -> usize {
+    e.sites
+        .sent_to(tab)
+        .iter()
+        .filter(|a| *a == "apply")
+        .count()
+}
+
+#[tokio::test]
+async fn the_gemini_mode_is_applied_and_checked_every_turn() {
+    let e = env(quiet());
+    let (chat, first) = gemini_chat(&e, "gemini-neon", "first");
+    e.runner.tick().await.unwrap();
+    assert_eq!(e.message(&first).status, Status::Done);
+    let tab = e.sites.tab_of("gemini.google.com").unwrap();
+    assert_eq!(applies(&e, tab), 1);
+
+    // A continued chat with the same settings: applied again all the same, and sent with the
+    // mode it left on to compare with.
+    let second = add_turn(&e, &chat, "second");
+    e.runner.tick().await.unwrap();
+    assert_eq!(e.message(&second).status, Status::Done);
+    assert_eq!(applies(&e, tab), 2);
+    let log = e.sites.state.lock().unwrap().log.clone();
+    let start = log.iter().rev().find(|(a, _, _)| a == "startRun").unwrap();
+    assert_eq!(start.2["expect"], "gemini-neon");
+}
+
+#[tokio::test]
+async fn a_gemini_switch_before_sending_fails_at_once() {
+    let e = env(quiet());
+    let (_, id) = gemini_chat(&e, "gemini-neon", "please #switch-before");
+    e.runner.tick().await.unwrap();
+    let m = e.message(&id);
+    assert_eq!(
+        (m.status, m.error_kind.as_deref(), m.tries),
+        (Status::Failed, Some("model_switched"), 1)
+    );
+    assert!(m.error.unwrap().contains("nothing was sent"));
+}
+
+#[tokio::test]
+async fn a_gemini_switch_during_the_answer_fails_it() {
+    let e = env(quiet());
+    let (_, id) = gemini_chat(&e, "gemini-neon", "please #switch-during");
+    e.runner.tick().await.unwrap();
+    let m = e.message(&id);
+    assert_eq!(
+        (m.status, m.error_kind.as_deref(), m.tries),
+        (Status::Failed, Some("model_switched"), 1)
+    );
+    assert_eq!(
+        m.error.as_deref(),
+        Some(
+            "The Gemini app switched from gemini-neon to Helium during the answer, so the answer was discarded and the run stopped"
+        )
+    );
+    // The half-written answer isn't kept, and the run was stopped in the tab.
+    assert_eq!(m.text, "");
+    let tab = e.sites.tab_of("gemini.google.com").unwrap();
+    assert!(e.sites.sent_to(tab).contains(&"stop".to_string()));
+}
+
+#[tokio::test]
+async fn ai_studio_settings_are_still_applied_only_when_they_change() {
+    let e = env(quiet());
+    let first = e.ask("aistudio", "first");
+    e.runner.tick().await.unwrap();
+    let chat = e.message(&first).chat_id;
+    let second = add_turn(&e, &chat, "second");
+    e.runner.tick().await.unwrap();
+    assert_eq!(e.message(&second).status, Status::Done);
+    let tab = e.sites.tab_of("aistudio.google.com").unwrap();
+    assert_eq!(applies(&e, tab), 1);
+}
