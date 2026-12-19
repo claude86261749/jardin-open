@@ -96,7 +96,7 @@ const Code = (() => {
   // What a session's top bar and panel show.
   function chromeOf(s) {
     return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available,
-      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail]);
+      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms]);
   }
 
   // ------------------------------------------------------------ sidebar
@@ -242,6 +242,59 @@ const Code = (() => {
     }
   }
 
+  // Alarms (alarms.rs): a message of yours the agent gets at the times you choose, while the
+  // session runs. Setting one is your input, sent like a message (the terminal WebSocket); what
+  // you're writing survives the panel being drawn again (C.alarmDraft).
+  function alarmsCard(s, field) {
+    const d = (C.alarmDraft ||= { text: "", minutes: "30", repeat: true });
+    const list = (s.alarms || []).filter((a) => a.state === "on" || a.note || a.fired || Date.now() / 1000 - a.created < 3600);
+    const text = h("textarea", { rows: 2, "data-key": "alarm-text", placeholder: `What ${agentOf(s)} gets`, "aria-label": "The alarm's message",
+      value: d.text, oninput: (e) => { d.text = e.target.value; } });
+    const minutes = h("input", { type: "number", min: "1", max: "10080", step: "1", "data-key": "alarm-minutes", "aria-label": "Minutes",
+      value: d.minutes, oninput: (e) => { d.minutes = e.target.value; } });
+    const repeat = h("input", { type: "checkbox", "data-key": "alarm-repeat", checked: d.repeat || null, onchange: (e) => { d.repeat = e.target.checked; } });
+    const set = h("button", { class: "small primary", disabled: !s.running || null, onclick: async (ev) => {
+      const btn = ev.currentTarget;
+      const n = Number(d.minutes);
+      btn.disabled = true;
+      try {
+        await request({ type: "alarm", text: d.text, minutes: n, recurring: d.repeat });
+        d.text = "";
+        toast(d.repeat ? `Alarm set: every ${fmtMinutes(n * 60)}` : `Alarm set: once, in ${fmtMinutes(n * 60)}`);
+      } catch (e) { fail(e); } finally { btn.disabled = false; }
+    } }, icon("alarm"), "Set alarm");
+    return h("div", { class: "card alarms" },
+      field("Alarms"),
+      h("p", { class: "help", style: "margin:0 0 8px" }, `A message of yours ${agentOf(s)} gets after the minutes you set, and again each time if it repeats, while the session runs (even while it works). It starts with “[Automatic alarm from Jardin, set by the user …; not typed just now]”, and the input log has it as an alarm you set.`),
+      list.length ? h("ul", { class: "alarm-list" }, list.map((a) => alarmRow(s, a))) : null,
+      text,
+      h("div", { class: "alarm-when" },
+        h("label", {}, "After", minutes, "min"),
+        h("label", { class: "alarm-repeat" }, repeat, "Repeat"),
+        h("span", { class: "grow" }), set),
+      s.running ? null : h("p", { class: "help", style: "margin:6px 0 0" }, "Start the session to set one."));
+  }
+
+  function alarmRow(s, a) {
+    const at = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const state = a.state === "on" ? (a.next_at ? `next at ${at(a.next_at)}` : "on")
+      : { off: "turned off", done: "sent", missed: "missed", refused: "turned off" }[a.state] || a.state;
+    return h("li", { class: `alarm ${a.state}` },
+      h("div", { class: "alarm-text" }, icon("alarm"), h("span", {}, a.text)),
+      h("div", { class: "help" }, [a.recurring ? `every ${fmtMinutes(a.every)}` : `once, ${fmtMinutes(a.every)} after it was set`, state,
+        a.fired ? `sent ${a.fired}×${a.last_at ? `, last at ${at(a.last_at)}` : ""}` : null].filter(Boolean).join(" · ")),
+      a.note ? h("div", { class: "help alarm-note" }, a.note) : null,
+      a.state === "on" ? h("button", { class: "small", onclick: async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { C.sessions.set(s.id, await api("DELETE", `/api/code/sessions/${s.id}/alarms/${a.id}`)); renderSettings(); } catch (e) { fail(e); }
+      } }, "Turn off") : null);
+  }
+
+  function fmtMinutes(secs) {
+    const m = Math.round(secs / 60);
+    return m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`;
+  }
+
   // Chat or terminal (setPane).
   function paneSeg(s) {
     return h("div", { class: "seg usage-seg small pane-seg", role: "radiogroup", "aria-label": "Show the session as" },
@@ -294,6 +347,7 @@ const Code = (() => {
           s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
           h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository")),
         prs.length ? [field("Pull requests"), chips(prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)))] : null),
+      alarmsCard(s, field),
       h("div", { class: "card" },
         field("Runs with"),
         h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
@@ -982,7 +1036,7 @@ const Code = (() => {
 
   // The input log: everything the app sent to the agent (newest first), and on top, anything the
   // agent received that the app didn't send.
-  const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply" };
+  const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply", alarm_set: "Alarm set", alarm: "Alarm" };
   async function inputLog(s) {
     let d;
     try { d = await api("GET", `/api/code/sessions/${s.id}/inputs?limit=200`); } catch (e) { return fail(e); }
@@ -991,7 +1045,7 @@ const Code = (() => {
     const unmatched = [...(d.unmatched || [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "");
     modal("Input log", h("div", { class: "input-log" },
-      h("p", { class: "help", style: "margin-top:0" }, `Everything this app sent to ${agent}, newest first: what you typed or pasted in the terminal, sent from the chat, or chose. Each is kept with its length and a SHA-256 hash.`),
+      h("p", { class: "help", style: "margin-top:0" }, `Everything this app sent to ${agent}, newest first: what you typed or pasted in the terminal, sent from the chat, or chose, the alarms you set, and what each of them sent (pointing back to where you set it). Each is kept with its length and a SHA-256 hash.`),
       unmatched.length || s.unmatched_inputs ? h("div", { class: "unmatched" },
         unmatched.length ? unmatched.map((u) => h("div", { class: "notice warn" },
           h("b", {}, `${agent} received this, but it wasn't sent from this app`), h("div", { class: "help" }, when(u.at)),

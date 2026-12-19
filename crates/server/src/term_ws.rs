@@ -2,15 +2,18 @@
 //!
 //! **This is the only place a [`HumanInput`] is made.** The process's one [`IntentMinter`] lives
 //! in [`TermWs`], which only this handler gets. Every frame a signed-in browser sends (keys
-//! from xterm.js, a message from the chat view's Send, a click on an option) becomes one input
-//! for this session, and the session writes it to the agent's terminal and records it. Nothing
-//! else in the server can type into an agent: there is no other minter, and the session types
-//! nothing without an input. A test in this crate checks that no other file mints.
+//! from xterm.js, a message from the chat view's Send, a click on an option, an alarm set in
+//! the session's panel) becomes one input for this session, and the session writes it to the
+//! agent's terminal and records it (an alarm: records it, and later types what it recorded, at
+//! its times). Nothing else in the server can type into an agent: there is no other minter, and
+//! the session types nothing without an input. A test in this crate checks that no other file
+//! mints.
 //!
 //! Frames, as the old server had them: output as binary frames (the scrollback first);
 //! `{"type":"input","data"}` keys, `{"type":"resize","cols","rows"}`, and for the chat view
 //! `{"type":"message","text","id"}` and `{"type":"choose","index","question","label","id"}`,
-//! each answered `{"type":"done"|"refused","id",...}`. The session's own messages (`state`,
+//! and for the panel `{"type":"alarm","text","minutes","recurring","id"}`, each answered
+//! `{"type":"done"|"refused","id",...}`. The session's own messages (`state`,
 //! `steps`, `guard`, `exit`) come as JSON.
 
 use std::sync::Arc;
@@ -133,6 +136,23 @@ impl TermWs {
                     let input = self.mint(&sid, InputClass::Message, text.into_bytes(), &client);
                     match self.code.send_message(input).await {
                         Ok(()) => send(json!({"type": "done", "id": id})),
+                        Err(e) => send(json!({"type": "refused", "id": id, "error": e.detail})),
+                    }
+                }
+                Some("alarm") => {
+                    let text = msg
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let minutes = msg.get("minutes").and_then(Value::as_f64).unwrap_or(0.0);
+                    let recurring = msg
+                        .get("recurring")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let input = self.mint(&sid, InputClass::AlarmSet, text.into_bytes(), &client);
+                    match self.code.set_alarm(input, minutes * 60.0, recurring) {
+                        Ok(a) => send(json!({"type": "done", "id": id, "alarm": a})),
                         Err(e) => send(json!({"type": "refused", "id": id, "error": e.detail})),
                     }
                 }

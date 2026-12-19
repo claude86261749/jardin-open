@@ -1023,6 +1023,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "chrono",
  "futures",
  "hex",
  "jardin-agents",
@@ -1160,6 +1161,7 @@ name = "jardin-provenance"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "hex",
  "jardin-core",
  "serde",
