@@ -108,7 +108,7 @@ const Code = (() => {
 
   // What a session's top bar and panel show.
   function chromeOf(s) {
-    return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available, s.drive, s.google,
+    return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available, s.drive, s.google, s.links, s.wake_paused,
       s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms]);
   }
 
@@ -362,6 +362,7 @@ const Code = (() => {
           h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository")),
         prs.length ? [field("Pull requests"), chips(prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)))] : null),
       alarmsCard(s, field),
+      pi ? linksCard(s, field) : null,
       h("div", { class: "card" },
         field("Runs with"),
         h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
@@ -1149,6 +1150,73 @@ const Code = (() => {
     input.addEventListener("blur", () => finish(true));
   }
 
+  // ------------------------------------------------------------ connected sessions (pi)
+  // Only you connect sessions; both agents can then message each other, while they run (a stopped
+  // one gets its messages when it starts). A message reaches the other agent by itself.
+  function linksCard(s, field) {
+    const links = s.links || [];
+    return h("div", { class: "card links-card" },
+      field("Connected sessions"),
+      links.length ? h("ul", { class: "links-list" }, links.map((l) => h("li", {},
+        h("a", { href: `#code/${l.id}`, class: "link-name", title: `Session ${l.id}${l.project ? ` in ${l.project}` : ""}` },
+          h("span", { class: `code-dot ${l.running ? "idle" : "stopped"}` }), l.title),
+        h("span", { class: "help" }, [l.waiting_out ? `${l.waiting_out} waiting for it` : null, l.waiting_in ? `${l.waiting_in} waiting from it` : null,
+          l.running ? null : "stopped"].filter(Boolean).join(" · ")),
+        h("span", { class: "link-actions" },
+          h("button", { class: "small", onclick: () => showMessages(s, l) }, "Messages"),
+          h("button", { class: "small", onclick: () => disconnectSessions(s, l) }, "Disconnect")))))
+        : h("p", { class: "help", style: "margin:0 0 8px" }, "Connect another pi session, and the two agents can message each other: a message reaches the other agent by itself, even while both run."),
+      s.wake_paused ? h("div", { class: "notice warn", style: "margin:6px 0" }, "Messages from connected sessions no longer wake it: too many came since you last wrote to it. They still arrive, for its next turn; write to it, and they wake it again.") : null,
+      h("div", { class: "set-chips" }, h("button", { class: "chip", onclick: () => connectSession(s) }, icon("plus"), "Connect…")));
+  }
+
+  async function connectSession(s) {
+    const linked = new Set((s.links || []).map((l) => l.id));
+    const others = [...C.sessions.values()].filter((x) => agentOf(x) === "pi" && x.id !== s.id && !linked.has(x.id))
+      .sort((a, b) => Number(b.running) - Number(a.running) || b.updated - a.updated);
+    if (!others.length) return toast("There's no other pi session to connect: start one first", { ms: 5000 });
+    const sel = h("select", { "aria-label": "Session" }, others.map((x) => h("option", { value: x.id },
+      `${x.title}${x.project ? ` · ${x.project}` : ""}${x.running ? " · running" : ""}`)));
+    modal(`Connect “${s.title}” to`, [
+      sel,
+      h("p", { class: "help" }, "The two agents can message each other from now on, while they run (a stopped one gets its messages when it starts). ",
+        "A message reaches the other agent by itself, labelled with the session it came from, not as yours: it starts a turn if that agent is idle. ",
+        "Disconnect ends it, and deletes their messages."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const fresh = await api("POST", `api/code/sessions/${s.id}/links`, { session: sel.value });
+        C.sessions.set(s.id, fresh);
+        close();
+        toast("Connected");
+        renderSettings();
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Connect")]);
+  }
+
+  async function disconnectSessions(s, l) {
+    if (!await confirmDialog(`Disconnect “${s.title}” and “${l.title}”?`, "Their agents can't message each other any more, and the messages between them are deleted here (each conversation keeps what it got).", "Disconnect", true)) return;
+    try {
+      const fresh = await api("DELETE", `api/code/sessions/${s.id}/links/${l.id}`);
+      C.sessions.set(s.id, fresh);
+      toast("Disconnected");
+      renderSettings();
+    } catch (e) { fail(e); }
+  }
+
+  async function showMessages(s, l) {
+    let d;
+    try { d = await api("GET", `api/code/sessions/${s.id}/messages?with=${l.id}`); } catch (e) { return fail(e); }
+    const name = (sid) => (sid === s.id ? s.title : l.title);
+    modal(`Messages: “${s.title}” and “${l.title}”`, h("div", { class: "session-messages" },
+      d.messages.length ? d.messages.map((m) => h("div", { class: `session-message${m.from_sid === s.id ? " out" : ""}` },
+        h("div", { class: "help" }, `${name(m.from_sid)} → ${name(m.to_sid)} · ${new Date(m.created * 1000).toLocaleString()}`,
+          m.delivered_at ? "" : " · not taken yet"),
+        h("pre", { class: "cc-pre" }, m.text)))
+        : h("p", { class: "help" }, "No messages between them yet.")),
+    (close) => [h("button", { class: "primary", onclick: close }, "Close")], true);
+  }
+
   // Colab (agy: its credential file; pi: Google's MCP) or Drive (pi), on or off from the next start.
   async function toggleGoogle(s, key) {
     try {
@@ -1219,6 +1287,8 @@ const Code = (() => {
         ? { ic: "folder", text: `Google Drive: Jardin's tools, with access tokens from Jardin (${DRIVE_ACCESS[x.access] || "no sign-in for it now"})` }
         : { ic: "colab", text: "Colab: Google's MCP server, with access tokens from Jardin" }),
       agent === "pi" && !(d.google || []).length ? { ic: "shield", text: "No Google access" } : null,
+      d.socket ? { ic: "chat", text: (d.connected || []).length ? ["Can message the sessions you connected it to: ", (d.connected || []).map((c) => `“${c.title}”`).join(", ")]
+        : "Can message the sessions you connect it to (none yet)" } : null,
       d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
     ].filter(Boolean);
   }

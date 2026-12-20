@@ -954,3 +954,12 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .google-services { margin-top: 12px; }
 .google-services label.check { display: flex; align-items: baseline; gap: 6px; margin: 4px 0; }
 .google-use label.check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+/* A pi session's connected sessions, and the messages between two. */
+.links-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.links-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.links-list .link-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: inherit; }
+.links-list .link-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.session-messages { display: grid; gap: 10px; max-height: 60vh; overflow: auto; }
+.session-message.out { padding-left: 24px; }
+.session-message .cc-pre { margin: 2px 0 0; white-space: pre-wrap; }

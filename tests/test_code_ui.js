@@ -1,11 +1,14 @@
-// Google sign-ins in the UI (Settings › Accounts › Google) and a pi session's Drive and Colab
-// chips, in headless Chromium against the server with a stand-in for Google's token endpoint:
-// connecting a sign-in through the form leaves no token in the page or the browser's storage,
-// what it allows shows, the access token for you shows once and goes, the services pick their
-// sign-ins, new pi sessions get the defaults, and a session's chips switch Drive and Colab.
+// A code session's Google access and connected sessions in the UI, in headless Chromium against
+// the server with a stand-in for Google's token endpoint:
+// - Settings › Accounts › Google: connecting a sign-in through the form leaves no token in the
+//   page or the browser's storage, what it allows shows, the access token for you shows once and
+//   goes, the services pick their sign-ins, new pi sessions get the defaults, and a session's chips
+//   switch Drive and Colab;
+// - Connected sessions: you connect two pi sessions from one's panel, see what's between them, and
+//   disconnect them.
 //
 //   nix develop -c cargo build -p jardin-server
-//   nix develop -c node tests/test_google_ui.js target/debug/jardin [screenshots-folder]
+//   nix develop -c node tests/test_code_ui.js target/debug/jardin [screenshots-folder]
 //
 // Drives Chromium over the DevTools protocol (no Playwright needed).
 "use strict";
@@ -18,7 +21,7 @@ const { spawn, execFileSync } = require("child_process");
 
 const BIN = process.argv[2];
 const SHOTS = process.argv[3] || null;
-if (!BIN) { console.error("usage: node tests/test_google_ui.js <jardin> [screenshots-folder]"); process.exit(2); }
+if (!BIN) { console.error("usage: node tests/test_code_ui.js <jardin> [screenshots-folder]"); process.exit(2); }
 const PORT = 8900 + Math.floor(Math.random() * 100);
 const BASE = `http://127.0.0.1:${PORT}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jardin-google-ui-"));
@@ -262,13 +265,38 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
       await page.until(`document.querySelector(".chip.google.warn")?.textContent.includes("Colab: on")`, "the warning");
     });
 
+    await check("connecting two pi sessions from one's panel, and disconnecting them", async () => {
+      const other = await api(key, "POST", "/api/code/sessions", { title: "Other", repos: [], project: "p", agent: "pi", start: false });
+      await page.until(`[...document.querySelectorAll(".links-card .chip")].some((b) => b.textContent.includes("Connect"))`, "the card");
+      assert.match(await page.eval(`document.querySelector(".runs-list").textContent`), /Can message the sessions you connect it to \(none yet\)/);
+      await page.eval(`[...document.querySelectorAll(".links-card .chip")].find((b) => b.textContent.includes("Connect")).click()`);
+      await page.until(`[...${TOP}.querySelectorAll("option")].some((o) => o.value === ${JSON.stringify(other.id)})`, "the picker");
+      await page.eval(`(() => { const s = ${TOP}.querySelector("select"); s.value = ${JSON.stringify(other.id)}; })()`);
+      await page.eval(`${topButton("Connect")}.click()`);
+      await page.until(`document.querySelector(".links-list")?.textContent.includes("Other")`, "the connection");
+      assert.match(await page.eval(`document.querySelector(".runs-list").textContent`), /Can message the sessions you connected it to: “Other”/);
+      const s = await api(key, "GET", `/api/code/sessions/${sess.id}`);
+      assert.deepStrictEqual(s.links.map((l) => l.id), [other.id]);
+      const o = await api(key, "GET", `/api/code/sessions/${other.id}`);
+      assert.deepStrictEqual(o.links.map((l) => l.id), [sess.id], "both ways");
+      await page.shot("6-connected");
+      await page.eval(`${button(".links-list", "Messages")}.click()`);
+      await page.until(`${TOP}.textContent.includes("No messages between them yet")`, "the messages");
+      await page.eval(`${topButton("Close")}.click()`);
+      await page.eval(`${button(".links-list", "Disconnect")}.click()`);
+      await page.until(`${TOP}?.textContent.includes("can't message each other any more")`, "the question");
+      await page.eval(`${topButton("Disconnect")}.click()`);
+      await page.until(`!document.querySelector(".links-list")`, "no connection");
+      assert.deepStrictEqual((await api(key, "GET", `/api/code/sessions/${other.id}`)).links, []);
+    });
+
     await check("New session offers Drive and Colab for pi, as the settings say", async () => {
       await page.eval(`Code.newSession()`);
       await page.until(`[...document.querySelectorAll(".modal select")].some((s) => [...s.options].some((o) => o.value === "pi"))`, "the dialog");
       await page.eval(`(() => { const s = [...document.querySelectorAll(".modal select")].find((s) => [...s.options].some((o) => o.value === "pi")); s.value = "pi"; s.dispatchEvent(new Event("change")); })()`);
       const boxes = await page.eval(`[...document.querySelectorAll(".modal label.check")].filter((l) => l.offsetParent && /^(Google Drive|Colab)/.test(l.textContent)).map((l) => [l.textContent.split(/\\s{2,}|Jardin|Google's|no sign/)[0].trim(), l.querySelector("input").checked, l.querySelector("input").disabled])`);
       assert.deepStrictEqual(boxes, [["Google Drive", true, false], ["Colab", false, true]]);
-      await page.shot("6-new-session");
+      await page.shot("7-new-session");
     });
 
     await check("no errors in the page", async () => assert.deepStrictEqual(page.errors, []));
