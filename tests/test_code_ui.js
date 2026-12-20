@@ -10,11 +10,16 @@
 //   nix develop -c cargo build -p jardin-server
 //   nix develop -c node tests/test_code_ui.js target/debug/jardin [screenshots-folder]
 //
+// With JARDIN_UI_UNDER=/studio/, the browser reaches Jardin under that path, through a proxy that
+// takes the path off as nixbox's gateway does (WebSockets too), and answers 404 to anything outside
+// it: the same checks, and that the page asked for nothing outside its path.
+//
 // Drives Chromium over the DevTools protocol (no Playwright needed).
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
 const http = require("http");
+const net = require("net");
 const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
@@ -29,6 +34,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DRIVE_REFRESH = "1//0gUiDriveRefresh";
 const COLAB_REFRESH = "1//0gUiColabRefresh";
 const COLAB_SECRET = "GOCSPX-ui-colab-secret";
+const UNDER = process.env.JARDIN_UI_UNDER || null;
+if (UNDER && !/^\/[^/]+(\/[^/]+)*\/$/.test(UNDER)) { console.error("JARDIN_UI_UNDER: a path such as /studio/"); process.exit(2); }
+
+// ------------------------------------------------------------ Jardin under a path (JARDIN_UI_UNDER)
+// As nixbox's gateway: the path taken off, the rest passed on (WebSockets too), a redirect to a path
+// of Jardin's kept under it; anything outside it is refused, and noted.
+const outside = [];
+function underPath(port) {
+  const strip = (url) => (url.startsWith(UNDER) ? "/" + url.slice(UNDER.length) : null);
+  const proxy = http.createServer((req, res) => {
+    const target = strip(req.url);
+    if (target === null) { outside.push(`${req.method} ${req.url}`); res.writeHead(404); return res.end(); }
+    const up = http.request({ host: "127.0.0.1", port, method: req.method, path: target, headers: req.headers }, (r) => {
+      const headers = { ...r.headers };
+      if (headers.location?.startsWith("/")) headers.location = UNDER.slice(0, -1) + headers.location;
+      res.writeHead(r.statusCode, headers);
+      r.pipe(res);
+    });
+    up.on("error", () => { res.writeHead(502); res.end(); });
+    req.pipe(up);
+  });
+  proxy.on("upgrade", (req, sock, head) => {
+    const target = strip(req.url);
+    if (target === null) { outside.push(`${req.method} ${req.url}`); return sock.destroy(); }
+    const up = net.connect(port, "127.0.0.1", () => {
+      let lines = `${req.method} ${target} HTTP/1.1\r\n`;
+      for (let i = 0; i < req.rawHeaders.length; i += 2) lines += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+      up.write(lines + "\r\n");
+      up.write(head);
+      sock.pipe(up);
+      up.pipe(sock);
+    });
+    up.on("error", () => sock.destroy());
+    sock.on("error", () => up.destroy());
+  });
+  return proxy;
+}
 
 // ------------------------------------------------------------ Google's token endpoint
 let minted = 0;
@@ -145,7 +187,7 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
     try { await fn(); console.log(`ok   ${name}`); }
     catch (e) { failures++; console.log(`FAIL ${name}\n     ${e.stack || e.message}`); }
   };
-  let browser;
+  let browser, proxy;
   try {
     let key = null;
     for (let i = 0; i < 160 && !key; i++) {
@@ -154,9 +196,17 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
     assert.ok(key, `the server wrote its sign-in link\n${serverLog.slice(-2000)}`);
     for (let i = 0; i < 60; i++) { try { await api(key, "GET", "/api/google"); break; } catch { await sleep(250); } }
 
+    // Where the browser finds Jardin: at the root, or under JARDIN_UI_UNDER through the proxy.
+    let site = BASE;
+    if (UNDER) {
+      proxy = underPath(PORT);
+      await new Promise((ok) => proxy.listen(0, "127.0.0.1", ok));
+      site = `http://127.0.0.1:${proxy.address().port}${UNDER.slice(0, -1)}`;
+      console.log(`note the browser reaches Jardin under ${UNDER}`);
+    }
     browser = await chromium();
     const page = browser.page;
-    await page.goto(`${BASE}/?key=${key}`);
+    await page.goto(`${site}/?key=${key}`);
     await page.until(`typeof Code !== "undefined" && typeof openPrefs === "function" && !!document.querySelector("#app")`, "the app");
     await sleep(500);
 
@@ -300,11 +350,18 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
     });
 
     await check("no errors in the page", async () => assert.deepStrictEqual(page.errors, []));
+    if (UNDER) {
+      await check(`the page asked for nothing outside ${UNDER}`, async () => {
+        assert.match(await page.eval("location.pathname"), new RegExp(`^${UNDER}`));
+        assert.deepStrictEqual(outside, []);
+      });
+    }
   } catch (e) {
     failures++;
     console.log(`FAIL ${e.stack || e.message}\n${serverLog.slice(-3000)}`);
   } finally {
     browser?.close();
+    proxy?.close();
     server.kill("SIGTERM");
     google.close();
     await sleep(300);

@@ -221,4 +221,5 @@ nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in
 nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected sessions' messages in real pi: woken, labelled, replied to
 nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"   # two live pi sessions ping and pong, nothing typed but your message
 nix develop -c node tests/test_code_ui.js target/debug/jardin      # Settings › Accounts › Google, a session's chips, connecting sessions, in headless Chromium
+JARDIN_UI_UNDER=/studio/ nix develop -c node tests/test_code_ui.js target/debug/jardin   # the same under a path, as nixbox serves it
 ```
