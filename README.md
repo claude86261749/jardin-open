@@ -50,7 +50,9 @@ from `./dist`. `nix run .#lint` runs AMO's checks.
 A code session runs agy (Google's Antigravity CLI) or pi in a terminal of its own. The app
 **never types into it on its own**: it never sends a prompt, never answers a question for you,
 never starts or resumes a session, and never retries one. The one exception is an **alarm you
-set**: your message, pasted at the times you chose, behind a preamble that says so.
+set**: your message, pasted at the times you chose, behind a preamble that says so. (And pi
+sessions you connect to each other message each other by themselves: see *Connected pi sessions*.
+Their messages don't go through the terminal and are never taken for yours.)
 
 - **Only your input reaches the agent.** The agent's terminal accepts one kind of value,
   `HumanInput` (crates/provenance), which can't be built, copied or read from JSON anywhere in
@@ -81,6 +83,8 @@ set**: your message, pasted at the times you chose, behind a preamble that says 
   the ports it may reach, whether it may use this computer's Nix, its MCP servers.
 - **An agent's merge waits for you.** `pr merge` from the sandbox doesn't merge: the pull request
   shows what the agent quoted you saying, with **Merge** and **Decline**.
+- **Only you connect sessions.** pi sessions talk to each other only over connections you made in
+  the app, and only while you keep them (below).
 
 What this can't promise: that the person at the browser isn't a script of your own.
 
@@ -140,6 +144,36 @@ new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com
 - Removing a sign-in here doesn't revoke it at Google: rclone, or wherever it came from, keeps
   working.
 
+### Connected pi sessions
+
+pi sessions you connect can message each other, so agents working on different parts of a
+project can ask and answer each other.
+
+- **Only you connect them**, in a session's panel (*Connected sessions* › *Connect…*), whether they
+  run or not; a connection works both ways and takes effect at once, also for sessions that
+  already run. An agent only ever learns of the sessions you connected to its own. *Disconnect*
+  ends it, and deletes the messages between them.
+- **A message reaches the other agent by itself.** Each running pi session has a socket to this
+  server of its own (mode 0600, mounted read-only only in its sandbox, at
+  `/run/jardin/jardin.sock`, closed when it stops): it answers only for that session, only over
+  its connections (and Google's tokens, above). pi's extension for it (`agents/pi_sessions.ts`,
+  read-only) waits there and adds each message to the conversation as a message from that
+  session, never as yours: it starts a turn if the agent is idle, and arrives at its next step if
+  it's working. A stopped session gets its messages when it starts. Replies go with the agent's
+  `session_send` tool; `session_peers` lists the connected sessions; both are on only while there
+  is a connection, and the system prompt names the connected sessions.
+- **They're messages from another agent, and say so**: labelled with the session they came from,
+  kept by pi as messages of that extension (not as user messages, so the input check above never
+  takes them for yours), shown in the chat view as *Message from “…”*, and the agent is told to
+  weigh them as a colleague's and to ask you before doing anything one asks that you wouldn't
+  expect.
+- **Two agents can't keep each other running without you.** A session is woken by at most 25
+  deliveries since your last input to it (a message, a key, an alarm of yours); after that its
+  messages still arrive, for its next turn, and its panel says so until you write to it.
+- **Bounded**: a message is at most 32 KB, without control characters; a session sends at most 30
+  a minute, and at most 200 wait undelivered for another. You read everything between two
+  sessions in the app (*Messages*), with whether each was taken.
+
 ## The rest
 
 The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
@@ -156,7 +190,7 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/core` | Errors as the API answers them, ids, time, the UI event hub, the seams between crates |
 | `crates/store` | SQLite: one connection, versioned migrations per module that accept the old schema |
 | `crates/provenance` | `HumanInput`, the input ledger, the check of what an agent received |
-| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, pull request intake |
+| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, pull request intake, a pi session's socket, connected sessions |
 | `crates/guard` | agy's guard: the egress proxy, its policy per verified agy build (`policies/`) |
 | `crates/agents` | Reading agy's log, screen and conversation file, pi's session and live files |
 | `crates/git` | Repositories, branches, pull requests, session bundles |
@@ -165,11 +199,11 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/bridge` | The extension's WebSocket protocol |
 | `crates/tools` | Function calling: tool files, the shell sandbox, the browser |
 | `crates/colab` | Colab's compute units and runtimes |
-| `crates/google` | Google sign-ins, access tokens made from them, a pi session's token socket |
+| `crates/google` | Google sign-ins, access tokens made from them, what a pi session's socket answers about them |
 | `crates/dither` | The UI's 1-bit dithered art |
 | `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
 | `sandbox/` | The sandbox launchers (built by the flake) and the agent's `pr` tool |
-| `extension/`, `ui/`, `agents/pi_live.ts`, `agents/pi_google.ts` | The Firefox extension, the web UI, pi's live extension, pi's Google Drive and Colab |
+| `extension/`, `ui/`, `agents/pi_*.ts` | The Firefox extension, the web UI, pi's extensions: what pi is doing (`pi_live`), connected sessions (`pi_sessions`), Google Drive and Colab (`pi_google`) |
 
 ```bash
 nix develop -c cargo test --workspace
@@ -178,5 +212,6 @@ node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a co
 node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
 nix develop -c node tests/test_pi_google.js "$JARDIN_PI"           # pi's Google extension in real pi, against stand-ins for Drive and Colab
 nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in the real sandbox: what an agent there can see and do
-nix develop -c node tests/test_google_ui.js target/debug/jardin    # Settings › Accounts › Google and a session's chips, in headless Chromium
+nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected sessions' messages in real pi: woken, labelled, replied to
+nix develop -c node tests/test_code_ui.js target/debug/jardin      # Settings › Accounts › Google, a session's chips, connecting sessions, in headless Chromium
 ```
