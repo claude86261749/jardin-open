@@ -806,33 +806,33 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 #scene { position: fixed; left: 0; right: 0; bottom: 0; height: 224px; z-index: 0; pointer-events: none; user-select: none; }
 #scene > i { position: absolute; inset: 0; image-rendering: pixelated; }
 #scene > i.blue { background: var(--land-blue);
-  mask: url(/static/art/land-left-blue.png) left bottom / 440px 224px no-repeat,
-    url(/static/art/land-blue.png) left bottom / 1120px 224px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat;
+  mask: url(art/land-left-blue.png) left bottom / 440px 224px no-repeat,
+    url(art/land-blue.png) left bottom / 1120px 224px repeat-x,
+    url(art/land-left-shape.png) left bottom / 440px 224px no-repeat;
   mask-composite: add, subtract; }
 #scene > i.green { background: var(--land-green);
-  mask: url(/static/art/land-left-green.png) left bottom / 440px 224px no-repeat,
-    url(/static/art/land-green.png) left bottom / 1120px 224px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat;
+  mask: url(art/land-left-green.png) left bottom / 440px 224px no-repeat,
+    url(art/land-green.png) left bottom / 1120px 224px repeat-x,
+    url(art/land-left-shape.png) left bottom / 440px 224px no-repeat;
   mask-composite: add, subtract; }
 /* By night the same picture, shaded so the light still comes from the left (light pixels on a
    dark page: the lit side is the denser one there). */
 [data-theme="dark"] #scene > i.blue {
-  mask: url(/static/art/land-left-night-blue.png) left bottom / 440px 224px no-repeat,
-    url(/static/art/land-night-blue.png) left bottom / 1120px 224px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat;
+  mask: url(art/land-left-night-blue.png) left bottom / 440px 224px no-repeat,
+    url(art/land-night-blue.png) left bottom / 1120px 224px repeat-x,
+    url(art/land-left-shape.png) left bottom / 440px 224px no-repeat;
   mask-composite: add, subtract; }
 [data-theme="dark"] #scene > i.green {
-  mask: url(/static/art/land-left-night-green.png) left bottom / 440px 224px no-repeat,
-    url(/static/art/land-night-green.png) left bottom / 1120px 224px repeat-x,
-    url(/static/art/land-left-shape.png) left bottom / 440px 224px no-repeat;
+  mask: url(art/land-left-night-green.png) left bottom / 440px 224px no-repeat,
+    url(art/land-night-green.png) left bottom / 1120px 224px repeat-x,
+    url(art/land-left-shape.png) left bottom / 440px 224px no-repeat;
   mask-composite: add, subtract; }
 /* Too narrow for the cypresses: the middle alone. */
 @media (max-width: 959px) {
-  #scene > i.blue { mask: url(/static/art/land-blue.png) left bottom / 1120px 224px repeat-x; }
-  #scene > i.green { mask: url(/static/art/land-green.png) left bottom / 1120px 224px repeat-x; }
-  [data-theme="dark"] #scene > i.blue { mask: url(/static/art/land-night-blue.png) left bottom / 1120px 224px repeat-x; }
-  [data-theme="dark"] #scene > i.green { mask: url(/static/art/land-night-green.png) left bottom / 1120px 224px repeat-x; }
+  #scene > i.blue { mask: url(art/land-blue.png) left bottom / 1120px 224px repeat-x; }
+  #scene > i.green { mask: url(art/land-green.png) left bottom / 1120px 224px repeat-x; }
+  [data-theme="dark"] #scene > i.blue { mask: url(art/land-night-blue.png) left bottom / 1120px 224px repeat-x; }
+  [data-theme="dark"] #scene > i.green { mask: url(art/land-night-green.png) left bottom / 1120px 224px repeat-x; }
 }
 
 /* The columns let it show; their hairlines fade out just before the bottom. */

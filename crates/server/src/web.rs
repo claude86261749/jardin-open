@@ -106,7 +106,9 @@ struct KeyQuery {
 async fn index(State(w): State<Web>, Query(q): Query<KeyQuery>, h: HeaderMap) -> Response {
     if let Some(k) = q.key {
         if w.keys.check_login(&k) {
-            let mut r = Redirect::to("/").into_response();
+            // Relative, like every URL of the app: behind a proxy that serves it under a path of
+            // its own, the browser stays under that path.
+            let mut r = Redirect::to("./").into_response();
             r.headers_mut()
                 .insert(header::SET_COOKIE, w.keys.set_cookie());
             return r;

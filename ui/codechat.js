@@ -126,7 +126,7 @@ const CodeChat = (() => {
 
   async function loadStopped(sid) {
     try {
-      const r = await api("GET", `/api/code/sessions/${sid}/chat`);
+      const r = await api("GET", `api/code/sessions/${sid}/chat`);
       if (X?.sid === sid) onSteps({ reset: true, steps: r.steps, conversation: r.conversation, agent: r.agent });
     } catch (e) { fail(e); }
   }
@@ -210,7 +210,7 @@ const CodeChat = (() => {
       b.disabled = true;
       const sid = X.sid;
       try {
-        const full = await api("GET", `/api/code/sessions/${encodeURIComponent(sid)}/chat/${encodeURIComponent(e.id)}`);
+        const full = await api("GET", `api/code/sessions/${encodeURIComponent(sid)}/chat/${encodeURIComponent(e.id)}`);
         if (X?.sid !== sid) return;
         X.opened.add(e.id);
         X.steps.set(e.id, full);
@@ -325,7 +325,7 @@ const CodeChat = (() => {
   function image(src, alt) {
     if (/^https?:\/\//i.test(src)) return `<a href="${MD.esc(src)}" target="_blank" rel="noopener noreferrer">${MD.esc(alt || src)}</a>`;
     if (/^[a-z][\w+.-]*:/i.test(src) && !/^file:/i.test(src)) return null;
-    const url = `/api/code/sessions/${encodeURIComponent(X.sid)}/image?path=${encodeURIComponent(src)}`;
+    const url = `api/code/sessions/${encodeURIComponent(X.sid)}/image?path=${encodeURIComponent(src)}`;
     return `<a class="md-img-link" href="${MD.esc(url)}" target="_blank" rel="noopener" title="${MD.esc(src)}">`
       + `<img class="md-img" src="${MD.esc(url)}" alt="${MD.esc(alt || "")}" loading="lazy" data-path="${MD.esc(src)}"></a>`;
   }
@@ -527,7 +527,7 @@ const CodeChat = (() => {
     b.addEventListener("click", async () => {
       b.disabled = true;
       try {
-        const full = await api("GET", `/api/code/sessions/${encodeURIComponent(X.sid)}/chat/${encodeURIComponent(res.id)}`);
+        const full = await api("GET", `api/code/sessions/${encodeURIComponent(X.sid)}/chat/${encodeURIComponent(res.id)}`);
         X.opened.add(res.id);
         X.steps.set(res.id, full);
         render();

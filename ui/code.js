@@ -45,7 +45,7 @@ const Code = (() => {
   }
 
   async function load() {
-    const [ov, prs, colab] = await Promise.all([api("GET", "/api/code"), api("GET", "/api/prs"), api("GET", "/api/colab")]);
+    const [ov, prs, colab] = await Promise.all([api("GET", "api/code"), api("GET", "api/prs"), api("GET", "api/colab")]);
     C.overview = ov;
     C.colab = colab;
     C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
@@ -286,7 +286,7 @@ const Code = (() => {
       a.note ? h("div", { class: "help alarm-note" }, a.note) : null,
       a.state === "on" ? h("button", { class: "small", onclick: async (ev) => {
         ev.currentTarget.disabled = true;
-        try { C.sessions.set(s.id, await api("DELETE", `/api/code/sessions/${s.id}/alarms/${a.id}`)); renderSettings(); } catch (e) { fail(e); }
+        try { C.sessions.set(s.id, await api("DELETE", `api/code/sessions/${s.id}/alarms/${a.id}`)); renderSettings(); } catch (e) { fail(e); }
       } }, "Turn off") : null);
   }
 
@@ -404,7 +404,7 @@ const Code = (() => {
       const copy = async (into) => {
         try {
           store("code:signinFrom", folder.value.trim());
-          const r = await api("POST", "/api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim() });
+          const r = await api("POST", "api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim() });
           toast(`Sign-in copied${r.email ? `: ${r.email}` : ""}`);
           await load();
           showPrefsTab("accounts");
@@ -422,7 +422,7 @@ const Code = (() => {
           h("p", { class: "help" }, "For this account's sessions with Colab access: its own Colab-only credential file (agy-example-flake's colab-login). Empty: the one in Settings › Code."),
         ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
           close();
-          act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value, colab_credentials: colab.value }, "Saved");
+          act("PATCH", `api/code/accounts/${a.id}`, { label: inp.value, colab_credentials: colab.value }, "Saved");
         } }, "Save")]);
       };
       fill(panel,
@@ -439,13 +439,13 @@ const Code = (() => {
             h("td", {}, a.sessions || "—"),
             h("td", {}, a.at ? since(a.at) : "—"),
             h("td", { class: "row-actions" },
-              a.present && !a.default ? h("button", { class: "small", title: "New sessions start as this account", onclick: () => act("PATCH", `/api/code/accounts/${a.id}`, { default: true }, `New sessions start as ${accountName(a)}`) }, "Make default") : null,
+              a.present && !a.default ? h("button", { class: "small", title: "New sessions start as this account", onclick: () => act("PATCH", `api/code/accounts/${a.id}`, { default: true }, `New sessions start as ${accountName(a)}`) }, "Make default") : null,
               h("button", { class: "small", onclick: () => rename(a) }, "Edit"),
               h("button", { class: "small", title: "agy for this account, in a terminal: sign in again, or switch telemetry off in /config", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
               h("button", { class: "small", title: "Copy the sign-in from the folder below (Add an account) into this account", onclick: () => copy(a.id) }, "Copy sign-in into it"),
               h("button", { class: "small danger", onclick: async () => {
                 if (!await confirmDialog(`Remove ${accountName(a)}?`, `Its sign-in is deleted here. ${a.sessions ? `The ${a.sessions} session${a.sessions > 1 ? "s" : ""} that started from it keep their own copy and still run; change them to another account to sign them in as someone else.` : ""}`, "Remove", true)) return;
-                act("DELETE", `/api/code/accounts/${a.id}`, null, "Removed");
+                act("DELETE", `api/code/accounts/${a.id}`, null, "Removed");
               } }, "Remove")))))) : h("p", { class: "help" }, "No agy account yet: sign in once, and every session gets a copy."),
         h("h4", {}, "Add an account"),
         h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:6px" },
@@ -478,7 +478,7 @@ const Code = (() => {
     const copy = async (into) => {
       try {
         store("code:piFrom", folder.value.trim());
-        const r = await api("POST", "/api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim(), kind: "pi" });
+        const r = await api("POST", "api/code/accounts/import", { folder: folder.value.trim(), account: into || null, label: label.value.trim(), kind: "pi" });
         toast(`Configuration copied${r.providers?.length ? `: ${r.providers.join(", ")}` : ""}`);
         await load();
         showPrefsTab("accounts");
@@ -501,8 +501,8 @@ const Code = (() => {
         const parsed = parsePorts(ports.value);
         if (parsed.error) { err.textContent = parsed.error; ports.focus(); return; }
         close();
-        if (inp.value !== (a.label || "")) await act("PATCH", `/api/code/accounts/${a.id}`, { label: inp.value }, parsed.ports.join(", ") === was ? "Saved" : null);
-        if (parsed.ports.join(", ") !== was) act("PATCH", `/api/code/accounts/${a.id}`, { local_ports: parsed.ports }, "Saved");
+        if (inp.value !== (a.label || "")) await act("PATCH", `api/code/accounts/${a.id}`, { label: inp.value }, parsed.ports.join(", ") === was ? "Saved" : null);
+        if (parsed.ports.join(", ") !== was) act("PATCH", `api/code/accounts/${a.id}`, { local_ports: parsed.ports }, "Saved");
       } }, "Save")]);
     };
     const problem = agentProblem("pi");
@@ -521,13 +521,13 @@ const Code = (() => {
           h("td", {}, a.sessions || "—"),
           h("td", {}, a.at ? since(a.at) : "—"),
           h("td", { class: "row-actions" },
-            a.present && !a.default ? h("button", { class: "small", title: "New pi sessions use this account", onclick: () => act("PATCH", `/api/code/accounts/${a.id}`, { default: true }, `New pi sessions use ${accountName(a)}`) }, "Make default") : null,
+            a.present && !a.default ? h("button", { class: "small", title: "New pi sessions use this account", onclick: () => act("PATCH", `api/code/accounts/${a.id}`, { default: true }, `New pi sessions use ${accountName(a)}`) }, "Make default") : null,
             h("button", { class: "small", onclick: () => edit(a) }, "Edit"),
             h("button", { class: "small", title: "pi with this configuration, in a terminal: /login, /model, /settings", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
             h("button", { class: "small", title: "Replace this configuration with the one in the folder below", onclick: () => copy(a.id) }, "Copy configuration into it"),
             h("button", { class: "small danger", onclick: async () => {
               if (!await confirmDialog(`Remove ${accountName(a)}?`, `Its configuration (sign-ins, models, settings) is deleted here.${a.sessions ? ` Its ${a.sessions} session${a.sessions > 1 ? "s" : ""} need another pi account to run again; their conversations stay.` : ""}`, "Remove", true)) return;
-              act("DELETE", `/api/code/accounts/${a.id}`, null, "Removed");
+              act("DELETE", `api/code/accounts/${a.id}`, null, "Removed");
             } }, "Remove")))))) : h("p", { class: "help" }, "No pi account yet: set one up once, and every pi session uses it."),
       h("h4", {}, "Add a pi account"),
       h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:6px" },
@@ -627,14 +627,14 @@ const Code = (() => {
         h("button", { class: "small primary", disabled: !!problem || (aid && !a) || null, onclick: async () => {
           const size = termSize($(".term-box"));
           try {
-            const r = await api("POST", "/api/code/signin/start", { account: aid || null, ...size });
+            const r = await api("POST", "api/code/signin/start", { account: aid || null, ...size });
             C.signin = r.account;
             mountTerminal("account");
           } catch (e) { fail(e); }
         } }, "Start agy for the sign-in"),
         h("button", { class: "small", onclick: async () => {
           try {
-            const r = await api("POST", "/api/code/signin/stop");
+            const r = await api("POST", "api/code/signin/stop");
             closeTerminal();
             await load();
             toast(!r.account?.present ? "Not signed in: nothing saved"
@@ -663,14 +663,14 @@ const Code = (() => {
         h("button", { class: "small primary", disabled: !!problem || (aid && !a) || null, onclick: async () => {
           const size = termSize($(".term-box"));
           try {
-            const r = await api("POST", "/api/code/signin/start", { account: aid || null, kind: "pi", ...size });
+            const r = await api("POST", "api/code/signin/start", { account: aid || null, kind: "pi", ...size });
             C.signin = r.account;
             mountTerminal("account");
           } catch (e) { fail(e); }
         } }, "Start pi"),
         h("button", { class: "small", onclick: async () => {
           try {
-            const r = await api("POST", "/api/code/signin/stop");
+            const r = await api("POST", "api/code/signin/stop");
             closeTerminal();
             await load();
             toast(!r.account ? "Closed" : !r.account.present ? "No provider set up yet: open its terminal again and /login"
@@ -700,7 +700,7 @@ const Code = (() => {
 
   async function newProject(after) {
     let repos = [];
-    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
     const desc = h("input", { type: "text", placeholder: "Optional: what it is" });
     const pick = repoPicker(repos, []);
@@ -712,7 +712,7 @@ const Code = (() => {
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
-        const p = await api("POST", "/api/code/projects", { name: name.value.trim(), description: desc.value, repos: pick.value() });
+        const p = await api("POST", "api/code/projects", { name: name.value.trim(), description: desc.value, repos: pick.value() });
         close();
         await load();
         if (after) after(p);
@@ -723,7 +723,7 @@ const Code = (() => {
 
   async function editProject(p) {
     let repos = [];
-    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     const desc = h("input", { type: "text", value: p.description || "" });
     const pick = repoPicker(repos, p.repos);
     modal(`Project ${p.name}`, [
@@ -731,7 +731,7 @@ const Code = (() => {
       h("label", { class: "field" }, "Repositories for new sessions"), pick,
       h("p", { class: "help" }, "Sessions already made keep theirs; attach more on a session's page."),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-      try { await api("PATCH", `/api/code/projects/${encodeURIComponent(p.name)}`, { description: desc.value, repos: pick.value() }); close(); await load(); rerender(); } catch (e) { fail(e); }
+      try { await api("PATCH", `api/code/projects/${encodeURIComponent(p.name)}`, { description: desc.value, repos: pick.value() }); close(); await load(); rerender(); } catch (e) { fail(e); }
     } }, "Save")]);
   }
 
@@ -743,14 +743,14 @@ const Code = (() => {
       h("p", { class: "help mono" }, p.path),
       h("label", { class: "check" }, files, h("span", {}, "Also delete its folder and everything in it")),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "danger", onclick: async () => {
-      try { await api("DELETE", `/api/code/projects/${encodeURIComponent(p.name)}?files=${files.checked ? 1 : 0}`); close(); await load(); location.hash = "#code"; } catch (e) { fail(e); }
+      try { await api("DELETE", `api/code/projects/${encodeURIComponent(p.name)}?files=${files.checked ? 1 : 0}`); close(); await load(); location.hash = "#code"; } catch (e) { fail(e); }
     } }, "Delete")]);
   }
 
   async function viewProject(name) {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let p;
-    try { p = await api("GET", `/api/code/projects/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+    try { p = await api("GET", `api/code/projects/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
     if (S.view.kind !== "project" || S.view.id !== name) return;
     const problem = agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : null;
     const sessions = [...C.sessions.values()].filter((s) => s.project === name).sort((a, b) => b.updated - a.updated);
@@ -795,7 +795,7 @@ const Code = (() => {
     }
     if (!projectList().length) return newProject((p) => newSession(p.name));
     let repos = [];
-    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     const projects = projectList();
     const current = projectName || (S.view.kind === "project" ? S.view.id : null) || store("code:lastProject") || projects[0].name;
     const proj = h("select", {}, projects.map((p) => h("option", { value: p.name, selected: p.name === current || null }, p.name)));
@@ -856,7 +856,7 @@ const Code = (() => {
         try {
           store("code:lastProject", proj.value);
           store("code:lastAgent", agentSel.value);
-          const s = await api("POST", "/api/code/sessions", {
+          const s = await api("POST", "api/code/sessions", {
             title: title.value, colab: agentSel.value === "agy" && colab.checked && !colab.disabled, start: true, ...termSize(),
             project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
           C.sessions.set(s.id, s);
@@ -884,8 +884,8 @@ const Code = (() => {
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
-        if (s.running) await api("POST", `/api/code/sessions/${s.id}/stop`);
-        const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { account: sel.value });
+        if (s.running) await api("POST", `api/code/sessions/${s.id}/stop`);
+        const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { account: sel.value });
         C.sessions.set(s.id, fresh);
         close();
         toast(`${pi ? "Uses" : "Signs in as"} ${accountName(accountOf(fresh.account))} from now on`);
@@ -950,21 +950,21 @@ const Code = (() => {
 
   async function startSession(s) {
     try {
-      await api("POST", `/api/code/sessions/${s.id}/start`, termSize($(".term-box")));
-      const fresh = await api("GET", `/api/code/sessions/${s.id}`);
+      await api("POST", `api/code/sessions/${s.id}/start`, termSize($(".term-box")));
+      const fresh = await api("GET", `api/code/sessions/${s.id}`);
       C.sessions.set(s.id, fresh);
       if (S.view.kind === "code" && S.view.id === s.id) { renderTopbar(); renderSettings(); fill($(".term-box")); mountTerminal(s.id); }
     } catch (e) { fail(e); }
   }
 
   async function stopSession(s) {
-    try { await api("POST", `/api/code/sessions/${s.id}/stop`); } catch (e) { fail(e); }
+    try { await api("POST", `api/code/sessions/${s.id}/stop`); } catch (e) { fail(e); }
   }
 
   async function deleteSession(s) {
     const ok = await confirmDialog("Delete this session?", `“${s.title}”, its workspace and ${agentOf(s)}'s state for it (its conversations) are deleted. Its pull requests and the branches already handed back stay.`, "Delete", true);
     if (!ok) return;
-    try { await api("DELETE", `/api/code/sessions/${s.id}`); location.hash = "#code"; } catch (e) { fail(e); }
+    try { await api("DELETE", `api/code/sessions/${s.id}`); location.hash = "#code"; } catch (e) { fail(e); }
   }
 
   async function rename(s, el) {
@@ -975,7 +975,7 @@ const Code = (() => {
     const finish = async (save) => {
       if (done) return; done = true;
       if (save && input.value.trim() && input.value.trim() !== s.title) {
-        try { C.sessions.set(s.id, await api("PATCH", `/api/code/sessions/${s.id}`, { title: input.value.trim() })); } catch (e) { fail(e); }
+        try { C.sessions.set(s.id, await api("PATCH", `api/code/sessions/${s.id}`, { title: input.value.trim() })); } catch (e) { fail(e); }
       }
       renderTopbar(); renderSidebar();
     };
@@ -985,7 +985,7 @@ const Code = (() => {
 
   async function toggleColab(s) {
     try {
-      const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { colab: !s.colab });
+      const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { colab: !s.colab });
       C.sessions.set(s.id, fresh);
       renderTopbar();
       renderSettings();
@@ -995,7 +995,7 @@ const Code = (() => {
 
   async function attachRepo(s) {
     let repos = [];
-    try { repos = (await api("GET", "/api/repos")).filter((r) => !s.repos.some((x) => x.name === r.name)); } catch (e) { return fail(e); }
+    try { repos = (await api("GET", "api/repos")).filter((r) => !s.repos.some((x) => x.name === r.name)); } catch (e) { return fail(e); }
     if (!repos.length) return toast("No other repositories: add one under Repositories");
     const sel = h("select", {}, repos.map((r) => h("option", { value: r.name }, r.name)));
     const base = h("input", { type: "text", placeholder: "its default branch" });
@@ -1005,7 +1005,7 @@ const Code = (() => {
       h("p", { class: "help" }, s.project ? `It's cloned for the session on a branch of its own and mounted in the project folder as ${s.project}/<name>/${s.running ? ", from the session's next start (Stop, then Resume): a running sandbox's mounts are fixed" : ""}. Tell the agent it's there.`
         : "It's cloned into the workspace on a branch of this session's own. Tell the agent it's there."),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-      try { C.sessions.set(s.id, await api("POST", `/api/code/sessions/${s.id}/repos`, { name: sel.value, base: base.value.trim() })); close(); rerender(); } catch (e) { fail(e); }
+      try { C.sessions.set(s.id, await api("POST", `api/code/sessions/${s.id}/repos`, { name: sel.value, base: base.value.trim() })); close(); rerender(); } catch (e) { fail(e); }
     } }, "Attach")]);
   }
 
@@ -1039,7 +1039,7 @@ const Code = (() => {
   const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply", alarm_set: "Alarm set", alarm: "Alarm" };
   async function inputLog(s) {
     let d;
-    try { d = await api("GET", `/api/code/sessions/${s.id}/inputs?limit=200`); } catch (e) { return fail(e); }
+    try { d = await api("GET", `api/code/sessions/${s.id}/inputs?limit=200`); } catch (e) { return fail(e); }
     const agent = agentOf(s);
     const entries = [...(d.entries || [])].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || (b.at ?? 0) - (a.at ?? 0));
     const unmatched = [...(d.unmatched || [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
@@ -1067,7 +1067,7 @@ const Code = (() => {
 
   async function guardLog(s) {
     let d;
-    try { d = await api("GET", `/api/code/sessions/${s.id}/guard?limit=400`); } catch (e) { return fail(e); }
+    try { d = await api("GET", `api/code/sessions/${s.id}/guard?limit=400`); } catch (e) { return fail(e); }
     const st = d.state || {};
     const rows = d.log.filter((r) => r.ev === "request").reverse();
     const events = d.log.filter((r) => r.ev !== "request").reverse();
@@ -1143,7 +1143,7 @@ const Code = (() => {
       term.write("\x1b[2mStart agy for the sign-in to see it here.\x1b[0m\r\n");
       return;
     }
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/term/${sid}`);
+    const ws = new WebSocket(wsUrl(`ws/term/${sid}`));
     ws.binaryType = "arraybuffer";
     C.ws = ws;
     ws.onopen = () => sendSize();
@@ -1164,7 +1164,7 @@ const Code = (() => {
       if (m.type === "exit") {
         C.exit = m;
         term.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
-        if (sid !== "account") api("GET", `/api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s); }).catch(() => {});
+        if (sid !== "account") api("GET", `api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s); }).catch(() => {});
       }
     };
     ws.onclose = () => {
@@ -1209,7 +1209,7 @@ const Code = (() => {
   async function viewRepos() {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let repos;
-    try { repos = await api("GET", "/api/repos"); } catch (e) { return fail(e); }
+    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     C.repos = repos;
     page(
       h("div", { class: "page-head" }, h("h1", {}, "Repositories"),
@@ -1239,11 +1239,11 @@ const Code = (() => {
       try {
         let r;
         if (bundle.files[0]) {
-          const res = await fetch(`/api/repos/bundle?name=${encodeURIComponent(name.value.trim())}&description=${encodeURIComponent(desc.value)}`,
+          const res = await fetch(`api/repos/bundle?name=${encodeURIComponent(name.value.trim())}&description=${encodeURIComponent(desc.value)}`,
             { method: "POST", body: bundle.files[0], headers: { "Content-Type": "application/octet-stream" } });
           r = await res.json();
           if (!res.ok) throw new Error(r.detail || res.statusText);
-        } else r = await api("POST", "/api/repos", { name: name.value.trim(), description: desc.value, folder: folder.value.trim() });
+        } else r = await api("POST", "api/repos", { name: name.value.trim(), description: desc.value, folder: folder.value.trim() });
         close();
         location.hash = `#repo/${encodeURIComponent(r.name)}`;
       } catch (e) { ev.target.disabled = false; fail(e); }
@@ -1253,7 +1253,7 @@ const Code = (() => {
   async function viewRepo(name) {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let r;
-    try { r = await api("GET", `/api/repos/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+    try { r = await api("GET", `api/repos/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
     const act = async (method, path, body) => { try { await api(method, path, body); viewRepo(name); } catch (e) { fail(e); } };
     page(
       h("div", { class: "page-head" }, h("h1", {}, r.name),
@@ -1261,7 +1261,7 @@ const Code = (() => {
         h("button", { class: "small", onclick: () => newPR(r) }, icon("pr"), "New pull request"),
         h("button", { class: "small danger", onclick: async () => {
           if (!await confirmDialog(`Delete ${r.name}?`, "The repository and its pull requests are deleted here. Sessions' own clones stay until the sessions are deleted.", "Delete", true)) return;
-          act("DELETE", `/api/repos/${encodeURIComponent(name)}`).then(() => { location.hash = "#repos"; });
+          act("DELETE", `api/repos/${encodeURIComponent(name)}`).then(() => { location.hash = "#repos"; });
         } }, "Delete")),
       r.description ? h("p", { class: "help" }, r.description) : null,
       h("h3", {}, "Remote"),
@@ -1274,9 +1274,9 @@ const Code = (() => {
           h("td", {}, b.subject, h("div", { class: "help" }, `${b.sha.slice(0, 8)} · ${since(b.when)}`)),
           h("td", {}, b.default ? "—" : `${b.ahead} ahead · ${b.behind} behind`),
           h("td", { class: "row-actions" }, r.origin ? h("button", { class: "small", title: `Push ${b.name} to origin`, onclick: (ev) => remoteRun(r, "push", { branches: [b.name] }, ev.target) }, "Push") : null, b.default ? null : [
-            h("button", { class: "small", title: "Make this the default branch", onclick: () => act("PUT", `/api/repos/${encodeURIComponent(name)}/default`, { branch: b.name }) }, "Default"),
+            h("button", { class: "small", title: "Make this the default branch", onclick: () => act("PUT", `api/repos/${encodeURIComponent(name)}/default`, { branch: b.name }) }, "Default"),
             h("button", { class: "small danger", title: "Delete branch", onclick: async () => {
-              if (await confirmDialog(`Delete ${b.name}?`, "Its commits stay only if another branch has them.", "Delete", true)) act("DELETE", `/api/repos/${encodeURIComponent(name)}/branches?branch=${encodeURIComponent(b.name)}`);
+              if (await confirmDialog(`Delete ${b.name}?`, "Its commits stay only if another branch has them.", "Delete", true)) act("DELETE", `api/repos/${encodeURIComponent(name)}/branches?branch=${encodeURIComponent(b.name)}`);
             } }, "Delete")]))))),
       h("h3", {}, "Pull requests"),
       prTable(r.prs));
@@ -1288,7 +1288,7 @@ const Code = (() => {
     const label = btn?.textContent;
     if (btn) { btn.disabled = true; btn.textContent = action === "push" ? "Pushing…" : "Pulling…"; }
     let res, err;
-    try { res = await api("POST", `/api/repos/${encodeURIComponent(r.name)}/${action}`, body); } catch (e) { err = e; }
+    try { res = await api("POST", `api/repos/${encodeURIComponent(r.name)}/${action}`, body); } catch (e) { err = e; }
     if (btn) { btn.disabled = false; btn.textContent = label; }
     remoteOut = { ok: !err, text: err ? (err.message || String(err)) : `${action === "push" ? "Pushed" : "Pulled"} ${res.branches.join(", ")}.\n${res.output || ""}`.trim() };
     if (location.hash === `#repo/${encodeURIComponent(r.name)}`) viewRepo(r.name);
@@ -1297,7 +1297,7 @@ const Code = (() => {
   function remoteBox(r) {
     const url = h("input", { type: "text", value: r.origin || "", placeholder: "https://github.com/you/project.git or git@github.com:you/project.git", style: "flex:1" });
     const save = async () => {
-      try { await api("PUT", `/api/repos/${encodeURIComponent(r.name)}/origin`, { url: url.value.trim() }); remoteOut = null; viewRepo(r.name); } catch (e) { fail(e); }
+      try { await api("PUT", `api/repos/${encodeURIComponent(r.name)}/origin`, { url: url.value.trim() }); remoteOut = null; viewRepo(r.name); } catch (e) { fail(e); }
     };
     url.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
     const out = remoteOut;
@@ -1320,7 +1320,7 @@ const Code = (() => {
     const from = h("input", { type: "text", value: r.default });
     modal("New branch", [h("label", { class: "field" }, "Name"), name, h("label", { class: "field" }, "From (branch or commit)"), from],
       (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-        try { await api("POST", `/api/repos/${encodeURIComponent(r.name)}/branches`, { name: name.value.trim(), start: from.value.trim() }); close(); viewRepo(r.name); } catch (e) { fail(e); }
+        try { await api("POST", `api/repos/${encodeURIComponent(r.name)}/branches`, { name: name.value.trim(), start: from.value.trim() }); close(); viewRepo(r.name); } catch (e) { fail(e); }
       } }, "Create")]);
   }
 
@@ -1333,7 +1333,7 @@ const Code = (() => {
     modal("New pull request", [h("label", { class: "field" }, "From"), src, h("label", { class: "field" }, "Into"), tgt,
       h("label", { class: "field" }, "Title"), title, h("label", { class: "field" }, "Description"), body],
     (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-      try { const p = await api("POST", "/api/prs", { repo: r.name, source: src.value, target: tgt.value, title: title.value, body: body.value }); close(); location.hash = `#pr/${p.id}`; } catch (e) { fail(e); }
+      try { const p = await api("POST", "api/prs", { repo: r.name, source: src.value, target: tgt.value, title: title.value, body: body.value }); close(); location.hash = `#pr/${p.id}`; } catch (e) { fail(e); }
     } }, "Open")]);
   }
 
@@ -1353,12 +1353,12 @@ const Code = (() => {
   async function stopRuntime(r) {
     const ok = await confirmDialog("End this Colab runtime?", `${runtimeName(r)}, running since ${new Date(r.first_seen * 1000).toLocaleString()}. Whatever is running on it, and its files, are gone. It may be a notebook of yours in the browser, not a code session's.`, "End runtime", true);
     if (!ok) return;
-    try { C.colab = await api("POST", `/api/colab/runtimes/${encodeURIComponent(r.endpoint)}/stop`); toast("Runtime ended"); viewColab(); renderSidebar(); } catch (e) { fail(e); }
+    try { C.colab = await api("POST", `api/colab/runtimes/${encodeURIComponent(r.endpoint)}/stop`); toast("Runtime ended"); viewColab(); renderSidebar(); } catch (e) { fail(e); }
   }
 
   async function refreshColab(btn) {
     if (btn) btn.disabled = true;
-    try { C.colab = await api("POST", "/api/colab/refresh"); } catch (e) { fail(e); }
+    try { C.colab = await api("POST", "api/colab/refresh"); } catch (e) { fail(e); }
     if (S.view.kind === "colab") viewColab();
   }
 
@@ -1439,7 +1439,7 @@ const Code = (() => {
   }
 
   async function viewPRs() {
-    try { C.prs = await api("GET", "/api/prs"); } catch (e) { return fail(e); }
+    try { C.prs = await api("GET", "api/prs"); } catch (e) { return fail(e); }
     const f = C.prFilter;
     const seg = h("div", { class: "seg usage-seg", role: "radiogroup" }, ["open", "merged", "closed", "all"].map((k) =>
       h("button", { class: f === k ? "on" : "", onclick: () => { C.prFilter = k; store("code:prFilter", k); viewPRs(); } }, k[0].toUpperCase() + k.slice(1))));
@@ -1455,9 +1455,9 @@ const Code = (() => {
   async function viewPR(pid) {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let p;
-    try { p = await api("GET", `/api/prs/${pid}`); } catch (e) { return fail(e); }
+    try { p = await api("GET", `api/prs/${pid}`); } catch (e) { return fail(e); }
     const act = async (a) => {
-      try { await api("POST", `/api/prs/${pid}/${a}`); toast(a === "merge" ? `Merged into ${p.target}` : a === "close" ? "Closed" : "Reopened"); viewPR(pid); load(); } catch (e) { fail(e); }
+      try { await api("POST", `api/prs/${pid}/${a}`); toast(a === "merge" ? `Merged into ${p.target}` : a === "close" ? "Closed" : "Reopened"); viewPR(pid); load(); } catch (e) { fail(e); }
     };
     const m = p.mergeable;
     const files = (p.stat || "").split("\n").filter(Boolean).map((l) => { const [a, d, ...f] = l.split("\t"); return { add: a, del: d, file: f.join("\t") }; });
@@ -1505,7 +1505,7 @@ const Code = (() => {
     const at = r.at ? new Date(r.at * 1000) : null;
     const decline = async (ev) => {
       ev.target.disabled = true;
-      try { await api("POST", `/api/prs/${pid}/merge-request/decline`); toast("Declined: the pull request stays open"); viewPR(pid); load(); }
+      try { await api("POST", `api/prs/${pid}/merge-request/decline`); toast("Declined: the pull request stays open"); viewPR(pid); load(); }
       catch (e) { ev.target.disabled = false; fail(e); }
     };
     return h("div", { class: "card merge-ask", role: "region", "aria-label": "Merge request from the agent" },
@@ -1582,7 +1582,7 @@ const Code = (() => {
   }
 
   async function saveRunner(key, value) {
-    try { S.runner = await api("PUT", "/api/runner-settings", { ...S.runner, [key]: value }); toast("Saved"); } catch (e) { fail(e); }
+    try { S.runner = await api("PUT", "api/runner-settings", { ...S.runner, [key]: value }); toast("Saved"); } catch (e) { fail(e); }
   }
 
   return { VIEWS, mode, setMode, route, onEvent, renderSidebar: renderSidebarCode, topbar, topbarEnd, sessionPanel, newSession, settingsPanel, accountsPanel, closeTerminal, load, retheme };

@@ -69,6 +69,16 @@ function iconButton(name, title, onclick, cls = "") {
   return h("button", { class: `icon ${cls}`, title, "aria-label": title, onclick }, icon(name));
 }
 
+// Every URL of the app is relative to the page (api/..., static/..., ws/...), never to the
+// site's root: so the app works the same at http://127.0.0.1:8787/ and behind a proxy that
+// serves it under a path of its own, such as https://example.com/studio/.
+function wsUrl(path) {
+  const u = new URL(path, location.href);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  u.hash = "";
+  return u.href;
+}
+
 async function api(method, path, body, raw = false) {
   const opts = { method, headers: {} };
   if (body !== undefined) {
@@ -202,14 +212,14 @@ function applyBootstrap(b) {
 }
 
 async function boot() {
-  applyBootstrap(await api("GET", "/api/bootstrap"));
+  applyBootstrap(await api("GET", "api/bootstrap"));
   renderSidebar();
   await route();
 }
 
 // After the connection comes back: refresh everything, but keep what's on screen (and typed).
 async function refresh() {
-  applyBootstrap(await api("GET", "/api/bootstrap"));
+  applyBootstrap(await api("GET", "api/bootstrap"));
   renderSidebar();
   renderTopbar();
   renderSettings();
@@ -218,7 +228,7 @@ async function refresh() {
 
 let wsDown = false;
 function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/ui`);
+  const ws = new WebSocket(wsUrl("ws/ui"));
   ws.onopen = () => {
     if (wsDown) { wsDown = false; S.status = { ...S.status, serverDown: false }; refresh().catch(fail); }
   };
@@ -526,7 +536,7 @@ function renderTopbar() {
     h("span", { class: "lamp" }), i.text));
   if (v === "chat" && S.chat) {
     if (hotTabs()[S.chat.id] !== undefined) {
-      nodes.push(iconButton("tab", "Show the tab holding this chat", () => api("POST", `/api/tab/focus?chat=${S.chat.id}`).catch(fail)));
+      nodes.push(iconButton("tab", "Show the tab holding this chat", () => api("POST", `api/tab/focus?chat=${S.chat.id}`).catch(fail)));
     }
     nodes.push(iconButton("article", "Copy the conversation as Markdown", copyConversation));
     nodes.push(iconButton("trash", "Delete chat", deleteChat));
@@ -585,7 +595,7 @@ function accountLabel(a) {
 
 async function setChatAccount(n) {
   try {
-    S.runner = await api("PUT", "/api/runner-settings", { chat_account: n });
+    S.runner = await api("PUT", "api/runner-settings", { chat_account: n });
     const a = (S.runner.chat_accounts || []).find((x) => x.n === n);
     toast(a ? `Chats run as ${a.label} now` : "Chats run on the addresses in Settings › Runner now");
     updateStatusPill();
@@ -629,7 +639,7 @@ function chatAccountsPanel() {
         h("span", { class: "grow" }),
         h("button", { class: "primary small", onclick: async () => {
           try {
-            S.runner = await api("PUT", "/api/runner-settings", { chat_accounts: rows.map((r) => ({ n: r.n, label: (r.label || "").trim() })), chat_account: active });
+            S.runner = await api("PUT", "api/runner-settings", { chat_accounts: rows.map((r) => ({ n: r.n, label: (r.label || "").trim() })), chat_account: active });
             rows = S.runner.chat_accounts.map((a) => ({ ...a }));
             active = S.runner.chat_account;
             toast("Google accounts saved");
@@ -654,7 +664,7 @@ function limitNotices() {
     rows.push(h("div", { class: "notice warn", style: "margin:8px 0 0;padding:8px 10px" },
       h("b", {}, `${PROVIDER_LABEL[p]}: usage limit reached`), h("div", { class: "help" }, `Resets ${l.when}. Its messages wait until then; the other site keeps running.`),
       h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "small", onclick: async () => {
-        try { await api("POST", `/api/limits/${p}/clear`); toast("Cleared; waiting messages run now"); } catch (e) { fail(e); }
+        try { await api("POST", `api/limits/${p}/clear`); toast("Cleared; waiting messages run now"); } catch (e) { fail(e); }
       } }, "Try now anyway"))));
   }
   return rows.length ? h("div", { style: "margin-top:12px" }, rows) : null;
@@ -677,7 +687,7 @@ function geminiMeters() {
 async function refreshUsage() {
   toast("Reading the Gemini app's usage…");
   try {
-    const r = await api("GET", "/api/usage?refresh=1");
+    const r = await api("GET", "api/usage?refresh=1");
     S.status = { ...S.status, usage: { gemini: r.gemini }, limits: r.limits, accounts: r.accounts || S.status?.accounts };
     updateStatusPill();
     renderSettings();
@@ -686,7 +696,7 @@ async function refreshUsage() {
 }
 
 async function togglePause() {
-  try { S.runner = await api("PUT", "/api/runner-settings", { paused: !S.status.paused }); } catch (e) { fail(e); }
+  try { S.runner = await api("PUT", "api/runner-settings", { paused: !S.status.paused }); } catch (e) { fail(e); }
 }
 
 function toggleSettings(show) {
@@ -705,7 +715,7 @@ function renameChat(title) {
     const t = input.value.trim();
     if (t && t !== S.chat.title) {
       S.chat.title = t;
-      try { await api("PATCH", `/api/chats/${S.chat.id}`, { title: t }); } catch (e) { fail(e); }
+      try { await api("PATCH", `api/chats/${S.chat.id}`, { title: t }); } catch (e) { fail(e); }
     }
     renderTopbar();
   };
@@ -746,7 +756,7 @@ async function copyConversation() {
 async function deleteChat() {
   const c = S.chat;
   if (!await confirmDialog("Delete this chat?", `“${c.title}” and its messages are deleted from this computer. This can't be undone.`, "Delete", true)) return;
-  try { await api("DELETE", `/api/chats/${c.id}`); location.hash = "#new"; toast("Chat deleted"); } catch (e) { fail(e); }
+  try { await api("DELETE", `api/chats/${c.id}`); location.hash = "#new"; toast("Chat deleted"); } catch (e) { fail(e); }
 }
 
 // ------------------------------------------------------------------ conversation view
@@ -799,7 +809,7 @@ async function openChat(id) {
 
 async function loadChat(id, scroll = false) {
   let chat;
-  try { chat = await api("GET", `/api/chats/${id}`); }
+  try { chat = await api("GET", `api/chats/${id}`); }
   catch (e) {
     if (/no such chat/i.test(e.message)) { S.cache.delete(id); location.hash = "#new"; toast("That chat no longer exists"); return; }
     throw e;
@@ -1271,7 +1281,7 @@ function fileChips(files, remove, cls = "") {
     : f.forgotten
     ? h("span", { class: "file-chip forgotten", title: `${f.name} was forgotten: it's no longer on this computer` }, icon("file"), h("span", {}, f.name),
       remove ? h("button", { title: "Remove", "aria-label": `Remove ${f.name}`, onclick: () => remove(f) }, icon("close")) : null)
-    : h("a", { class: "file-chip", href: `/api/files/${f.id}`, target: "_blank", title: `${f.name} · ${fmtSize(f.size)}` },
+    : h("a", { class: "file-chip", href: `api/files/${f.id}`, target: "_blank", title: `${f.name} · ${fmtSize(f.size)}` },
       icon("file"), h("span", {}, f.name),
       remove ? h("button", { title: "Remove", "aria-label": `Remove ${f.name}`, onclick: (e) => { e.preventDefault(); remove(f); } }, icon("close")) : null)));
 }
@@ -1304,7 +1314,7 @@ function userTurn(m) {
 async function forkAt(m) {
   try {
     saveDraftSoon.flush();
-    const r = await api("POST", `/api/messages/${m.id}/fork`);
+    const r = await api("POST", `api/messages/${m.id}/fork`);
     if (!r.chat) {  // the first message: a new chat, created when it's sent
       store("newSettings", r.settings);
       Drafts.set("new", r.draft);
@@ -1337,7 +1347,7 @@ function editBox(m) {
     if (!ta.value.trim() && !m.attachments?.length) return toast("The message is empty", { bad: true });
     btn.disabled = true;
     try {
-      await api("POST", `/api/messages/${m.id}/edit`, { text: ta.value, attachments: m.attachments });
+      await api("POST", `api/messages/${m.id}/edit`, { text: ta.value, attachments: m.attachments });
       store(key, null);
       S.editing = null;
       await loadChat(S.chat.id);
@@ -1418,7 +1428,7 @@ function modelTurn(m, isLast) {
     const rest = (m.outputs || []).filter((f) => !shown.has(f.id) && !/^image\//.test(f.type || ""));
     if (rest.length) body.append(h("div", { class: "outputs" }, h("span", { class: "help" }, "Files from this answer, also in the attach menu:"), fileChips(rest, null, "left")));
     fill(actions, copyAction(m.text, "Copy answer"),
-      isLast ? iconButton("refresh", "Regenerate", () => act(`/api/messages/${m.id}/regenerate`)) : null,
+      isLast ? iconButton("refresh", "Regenerate", () => act(`api/messages/${m.id}/regenerate`)) : null,
       iconButton("fork", "Fork: continue from here in a new chat", () => forkAt(m)),
       readerButton(m),
       h("span", { class: "meta" }, bits.join(" · ")));
@@ -1434,7 +1444,7 @@ function modelTurn(m, isLast) {
         m.status === "running" ? h("span", { "data-elapsed": m.updated }, ago(m.updated)) : null,
         m.tries > 1 ? h("span", {}, `· try ${m.tries}`) : null));
     if (partial) streamMd($("[data-partial]", body), partial);
-    const stopBtn = h("button", { class: "small", onclick: () => { stopBtn.disabled = true; fill(stopBtn, h("span", { class: "spinner" }), "Stopping…"); act(`/api/messages/${m.id}/cancel`); } },
+    const stopBtn = h("button", { class: "small", onclick: () => { stopBtn.disabled = true; fill(stopBtn, h("span", { class: "spinner" }), "Stopping…"); act(`api/messages/${m.id}/cancel`); } },
       icon("stop"), m.status === "queued" ? "Cancel" : "Stop");
     fill(actions, stopBtn,
       queuedAtSite ? h("span", { class: "meta" }, "AI Studio shows “Thinking” while a request waits in its queue") : null);
@@ -1447,19 +1457,19 @@ function modelTurn(m, isLast) {
       h("div", { class: "help" }, KIND_HINT[m.error_kind] || "", " ",
         h("span", { "data-until": m.next_try_at }, m.next_try_at ? `Trying again in ${Math.max(0, Math.round(m.next_try_at - Date.now() / 1000))} s.` : "")),
       h("div", { class: "row" },
-        h("button", { class: "small tonal", onclick: () => act(`/api/messages/${m.id}/retry`) }, "Retry now"),
-        h("button", { class: "small", onclick: () => act(`/api/messages/${m.id}/cancel`) }, "Cancel")),
+        h("button", { class: "small tonal", onclick: () => act(`api/messages/${m.id}/retry`) }, "Retry now"),
+        h("button", { class: "small", onclick: () => act(`api/messages/${m.id}/cancel`) }, "Cancel")),
       attemptsList(m)));
   } else if (m.status === "cancelled" && m.text) {
     fill(body, renderMd(m.text), h("div", { class: "notice", style: "margin-top:12px" }, h("b", {}, "Stopped"),
-      h("div", { class: "row" }, h("button", { class: "small tonal", onclick: () => act(`/api/messages/${m.id}/retry`) }, icon("refresh"), "Try again"))));
+      h("div", { class: "row" }, h("button", { class: "small tonal", onclick: () => act(`api/messages/${m.id}/retry`) }, icon("refresh"), "Try again"))));
     fill(actions, copyAction(m.text, "Copy answer"), iconButton("fork", "Fork: continue from here in a new chat", () => forkAt(m)), readerButton(m));
   } else {
     const cancelled = m.status === "cancelled";
     fill(body, h("div", { class: `notice ${cancelled ? "" : "bad"}` },
       h("div", {}, h("b", {}, cancelled ? "Stopped" : `Failed after ${m.tries} ${m.tries === 1 ? "try" : "tries"}: `), cancelled ? "" : m.error),
       !cancelled ? h("div", { class: "help" }, KIND_HINT[m.error_kind] || "") : null,
-      h("div", { class: "row" }, h("button", { class: "small tonal", onclick: () => act(`/api/messages/${m.id}/retry`) }, icon("refresh"), "Try again")),
+      h("div", { class: "row" }, h("button", { class: "small tonal", onclick: () => act(`api/messages/${m.id}/retry`) }, icon("refresh"), "Try again")),
       attemptsList(m)));
   }
   if ((meta.warnings || []).length) {
@@ -1476,8 +1486,8 @@ function linkOutputs(md, outputs) {
   // Generated images take the place of their "[Generated image]" marks, in order.
   const images = outputs.filter((f) => /^image\//.test(f.type || "") && !f.forgotten);
   const marks = $$("p", md).filter((p) => p.textContent.trim() === "[Generated image]");
-  const pictures = images.map((f) => h("a", { class: "gen-image", href: `/api/files/${f.id}`, target: "_blank", title: f.name },
-    h("img", { src: `/api/files/${f.id}`, alt: "Generated image", loading: "lazy" })));
+  const pictures = images.map((f) => h("a", { class: "gen-image", href: `api/files/${f.id}`, target: "_blank", title: f.name },
+    h("img", { src: `api/files/${f.id}`, alt: "Generated image", loading: "lazy" })));
   marks.forEach((p, i) => { if (pictures[i]) p.replaceWith(pictures[i]); });
   if (pictures.length > marks.length) md.append(h("div", { class: "gen-images" }, pictures.slice(marks.length)));
   // File cards get the saved file: Download from here, and Open for a web page or SVG.
@@ -1493,9 +1503,9 @@ function linkOutputs(md, outputs) {
       continue;
     }
     dl.dataset.saved = "1";
-    dl.href = `/api/files/${f.id}?download=1`;
+    dl.href = `api/files/${f.id}?download=1`;
     if (["html", "htm", "svg"].includes(card.dataset.ext)) {
-      $("[data-role=open]", card).replaceWith(h("a", { class: "button small", href: `/api/files/${f.id}`, target: "_blank", rel: "noopener",
+      $("[data-role=open]", card).replaceWith(h("a", { class: "button small", href: `api/files/${f.id}`, target: "_blank", rel: "noopener",
         title: "Open in a new tab. It runs sandboxed: it can't reach this app or your login." }, icon("tab"), "Open"));
     }
   }
@@ -1579,7 +1589,7 @@ function buildComposer() {
       uploading.push(u);
       refresh();
       try {
-        const res = await fetch("/api/files", { method: "POST", body: file,
+        const res = await fetch("api/files", { method: "POST", body: file,
           headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name) } });
         if (!res.ok) throw new Error(`Uploading ${file.name} failed`);
         draft.files.push(await res.json());
@@ -1601,9 +1611,9 @@ function buildComposer() {
         // A new chat exists on the server only from its first message.
         saveSettingsSoon.flush();
         const first = text.trim().split("\n")[0] || files[0]?.name || "New chat";
-        const c = await api("POST", "/api/chats", { title: first.length > 60 ? `${first.slice(0, 60)}…` : first, settings: S.chat.settings });
+        const c = await api("POST", "api/chats", { title: first.length > 60 ? `${first.slice(0, 60)}…` : first, settings: S.chat.settings });
         chatId = c.id;
-        const r = await api("POST", `/api/chats/${chatId}/messages`, body);
+        const r = await api("POST", `api/chats/${chatId}/messages`, body);
         S.cache.set(chatId, { ...c, title: r.user.text ? c.title : c.title, messages: [r.user, r.answer] });
         // Live updates may have arrived first (it may be running already): never overwrite them.
         if (!S.chats.has(chatId)) S.chats.set(chatId, { ...c, provider: providerOf(c.settings), state: "queued", count: 2 });
@@ -1613,7 +1623,7 @@ function buildComposer() {
         location.hash = `#chat/${chatId}`;
         return;
       }
-      const r = await api("POST", `/api/chats/${chatId}/messages`, body);
+      const r = await api("POST", `api/chats/${chatId}/messages`, body);
       for (const m of [r.user, r.answer]) {
         if (!S.chat.messages.some((x) => x.id === m.id)) S.chat.messages.push(m);
       }
@@ -1692,16 +1702,16 @@ async function showAttachMenu(anchor, upload, pick) {
       h("button", { class: "pick", title: `Attach ${f.name}`, onclick: () => { pick(f); closePopover(); } },
         icon("file"), h("span", { class: "name" }, f.name),
         h("span", { class: "sub" }, [f.origin === "output" ? "from an answer" : "uploaded", fmtSize(f.size), since(f.used || f.created)].join(" · "))),
-      h("a", { class: "icon button", href: `/api/files/${f.id}`, target: "_blank", title: "Open", "aria-label": `Open ${f.name}` }, icon("tab")),
+      h("a", { class: "icon button", href: `api/files/${f.id}`, target: "_blank", title: "Open", "aria-label": `Open ${f.name}` }, icon("tab")),
       iconButton("trash", "Forget: delete it from this computer", async () => {
         if (!await confirmDialog("Forget this file?", `${f.name} is deleted from this computer. Chats that had it show it as forgotten, and it can't be sent again.`, "Forget", true)) return;
-        try { await api("DELETE", `/api/files/${f.id}`); S.recentFiles = S.recentFiles.filter((x) => x.id !== f.id); draw(); toast(`Forgot ${f.name}`); }
+        try { await api("DELETE", `api/files/${f.id}`); S.recentFiles = S.recentFiles.filter((x) => x.id !== f.id); draw(); toast(`Forgot ${f.name}`); }
         catch (e) { fail(e); }
       })))
       : h("div", { class: "help" }, q ? "No file matches." : "Files you upload and files answers write show up here."));
   };
   search.addEventListener("input", draw);
-  try { S.recentFiles = await api("GET", "/api/files"); } catch (e) { fail(e); S.recentFiles = []; }
+  try { S.recentFiles = await api("GET", "api/files"); } catch (e) { fail(e); S.recentFiles = []; }
   draw();
   search.focus();
 }
@@ -1730,13 +1740,13 @@ function askLongPaste(text) {
 // ------------------------------------------------------------------ settings panel
 
 const saveSettingsSoon = debounce(async (chatId, settings) => {
-  try { await api("PATCH", `/api/chats/${chatId}`, { settings }); } catch (e) { fail(e); }
+  try { await api("PATCH", `api/chats/${chatId}`, { settings }); } catch (e) { fail(e); }
 }, 400);
 const saveBatchSoon = debounce(async (bid, settings) => {
-  try { await api("PATCH", `/api/batches/${bid}`, { settings }); } catch (e) { fail(e); }
+  try { await api("PATCH", `api/batches/${bid}`, { settings }); } catch (e) { fail(e); }
 }, 400);
 const saveDefaultsSoon = debounce(async (settings) => {
-  try { await api("PUT", "/api/defaults", settings); } catch (e) { fail(e); }
+  try { await api("PUT", "api/defaults", settings); } catch (e) { fail(e); }
 }, 400);
 
 function settingsTarget() {
@@ -1897,7 +1907,7 @@ function settingsNodes(open) {
   if (t.kind === "chat" || t.kind === "new") {
     nodes.push(h("div", { class: "set-actions" },
       h("button", { class: "small", onclick: async () => {
-        try { await api("PUT", "/api/defaults", { ...s, provider: p }); toast(`Saved as the default for new ${PROVIDER_LABEL[p]} chats`); } catch (e) { fail(e); }
+        try { await api("PUT", "api/defaults", { ...s, provider: p }); toast(`Saved as the default for new ${PROVIDER_LABEL[p]} chats`); } catch (e) { fail(e); }
       } }, "Save as default"),
       h("button", { class: "small", onclick: () => {
         if (!defaultsOf(p)) return toast("No defaults yet");
@@ -1929,10 +1939,10 @@ function skillsCard(t, s) {
     upload.value = "";
     if (!f) return;
     try {
-      const res = await fetch("/api/skills", { method: "POST", body: f, headers: { "Content-Type": "text/markdown", "X-Filename": encodeURIComponent(f.name) } });
+      const res = await fetch("api/skills", { method: "POST", body: f, headers: { "Content-Type": "text/markdown", "X-Filename": encodeURIComponent(f.name) } });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Adding the skill failed");
-      S.skills = await api("GET", "/api/skills");
+      S.skills = await api("GET", "api/skills");
       changeSetting((x) => { x.skills = [...new Set([...(x.skills || []).map(skillId), data.id])]; }, true);
       toast(`Added the skill ${data.name}`);
     } catch (e) { fail(e); }
@@ -1948,7 +1958,7 @@ function skillsCard(t, s) {
       h("div", { class: "skill-text" }, h("div", { class: "skill-name" }, k.name), k.description ? h("div", { class: "help skill-desc", title: k.description }, k.description) : null),
       iconButton("trash", `Delete the skill ${k.name}`, async () => {
         if (!await confirmDialog("Delete this skill?", `${k.name} is deleted from this computer. Chats that started with it keep their copy.`, "Delete", true)) return;
-        try { await api("DELETE", `/api/skills/${k.id}`); S.skills = S.skills.filter((x) => x.id !== k.id); changeSetting((x) => { x.skills = (x.skills || []).map(skillId).filter((i) => i !== k.id); }, true); }
+        try { await api("DELETE", `api/skills/${k.id}`); S.skills = S.skills.filter((x) => x.id !== k.id); changeSetting((x) => { x.skills = (x.skills || []).map(skillId).filter((i) => i !== k.id); }, true); }
         catch (e) { fail(e); }
       })))
       : h("p", { class: "help", style: "margin:0" }, "No skills yet."),
@@ -2031,7 +2041,7 @@ function controlInput(c, s) {
 async function scan(provider, model, models) {
   toast(model ? `Reading ${PROVIDER_LABEL[provider]}'s options for ${model}…` : `Reading ${PROVIDER_LABEL[provider]}'s options…`);
   try {
-    const r = await api("POST", "/api/scan", { provider, model: model || null, models: !!models });
+    const r = await api("POST", "api/scan", { provider, model: model || null, models: !!models });
     if (r.providers) S.providers = r.providers;
     const t = settingsTarget();
     if (t && providerOf(t.settings) === provider && !t.settings.model && r.defaults?.model && t.kind === "new") {
@@ -2047,7 +2057,7 @@ async function scan(provider, model, models) {
 // ------------------------------------------------------------------ tools view
 
 async function reloadTools() {
-  S.functions = await api("GET", "/api/tools");
+  S.functions = await api("GET", "api/tools");
   renderTools();
 }
 
@@ -2063,7 +2073,7 @@ function exampleArgs(f) {
 }
 
 async function saveToolConfig(patch) {
-  try { S.functions = await api("PUT", "/api/tools/config", patch); renderTools(); } catch (e) { fail(e); renderTools(); }
+  try { S.functions = await api("PUT", "api/tools/config", patch); renderTools(); } catch (e) { fail(e); renderTools(); }
 }
 
 function settingInput(t, spec) {
@@ -2096,8 +2106,8 @@ function responseView(resp) {
 function filesBlock(files) {
   if (!files?.length) return null;
   return h("div", { class: "call-files" }, files.map((f) => (f.type || "").startsWith("image/")
-    ? h("a", { href: `/api/files/${f.id}`, target: "_blank", title: f.name }, h("img", { src: `/api/files/${f.id}`, alt: f.name, loading: "lazy" }))
-    : h("a", { class: "file-chip", href: `/api/files/${f.id}`, target: "_blank" }, f.name)));
+    ? h("a", { href: `api/files/${f.id}`, target: "_blank", title: f.name }, h("img", { src: `api/files/${f.id}`, alt: f.name, loading: "lazy" }))
+    : h("a", { class: "file-chip", href: `api/files/${f.id}`, target: "_blank" }, f.name)));
 }
 
 function toolTest(f) {
@@ -2108,7 +2118,7 @@ function toolTest(f) {
     let args;
     try { args = st.args.trim() ? JSON.parse(st.args) : {}; } catch (e) { st.result = { error: `The arguments aren't valid JSON: ${e.message}` }; renderTools(); return; }
     st.running = true; renderTools();
-    try { st.result = await api("POST", "/api/tools/test", { name: f.name, args }); } catch (e) { st.result = { error: e.message }; }
+    try { st.result = await api("POST", "api/tools/test", { name: f.name, args }); } catch (e) { st.result = { error: e.message }; }
     st.running = false; renderTools();
   };
   const r = st.result;
@@ -2143,7 +2153,7 @@ function renderTools() {
         !t.builtin ? h("button", { class: "small", onclick: () => editToolFile(t.title) }, "Edit") : null,
         !t.builtin ? h("button", { class: "small danger", onclick: async () => {
           if (!await confirmDialog(`Delete ${t.title}?`, "Its functions go away for every chat.", "Delete", true)) return;
-          try { S.functions = await api("DELETE", `/api/tools/files/${encodeURIComponent(t.title)}`); renderTools(); } catch (e) { fail(e); }
+          try { S.functions = await api("DELETE", `api/tools/files/${encodeURIComponent(t.title)}`); renderTools(); } catch (e) { fail(e); }
         } }, "Delete") : null),
       t.description ? h("p", { class: "help" }, t.description) : null,
       t.status ? h("p", { class: "help" }, t.status.detail) : null,
@@ -2182,8 +2192,8 @@ async function newToolFile() {
   if (!name) return;
   name = name.trim().replace(/\.py$/, "") + ".py";
   try {
-    await api("PUT", `/api/tools/files/${encodeURIComponent(name)}`, {});
-    S.functions = await api("GET", "/api/tools");
+    await api("PUT", `api/tools/files/${encodeURIComponent(name)}`, {});
+    S.functions = await api("GET", "api/tools");
     renderTools();
     editToolFile(name);
   } catch (e) { fail(e); }
@@ -2191,12 +2201,12 @@ async function newToolFile() {
 
 async function editToolFile(name) {
   let file;
-  try { file = await api("GET", `/api/tools/files/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+  try { file = await api("GET", `api/tools/files/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
   const ta = h("textarea", { class: "mono code-editor", rows: 28, value: file.source, spellcheck: "false", "aria-label": `Source of ${name}` });
   const out = h("div", { class: "help" });
   const save = async (closeAfter) => {
     try {
-      const r = await api("PUT", `/api/tools/files/${encodeURIComponent(name)}`, { source: ta.value });
+      const r = await api("PUT", `api/tools/files/${encodeURIComponent(name)}`, { source: ta.value });
       S.functions = r.tools;
       renderTools();
       if (r.error) { out.textContent = `Saved, but it doesn't load: ${r.error}`; out.style.color = "var(--bad)"; return; }
@@ -2239,7 +2249,7 @@ async function openUsage() {
 }
 
 async function loadUsage() {
-  S.usage = await api("GET", `/api/stats?days=${store("usageDays") || 7}`);
+  S.usage = await api("GET", `api/stats?days=${store("usageDays") || 7}`);
   S.status = { ...S.status, usage: S.usage.usage, limits: S.usage.limits };
   renderUsage();
 }
@@ -2342,7 +2352,7 @@ function renderUsage() {
 const refreshBatchSoon = debounce(() => { if (S.view.kind === "batch") openBatch(S.view.id, false).catch(fail); }, 400);
 
 async function openBatch(id, rerender = true) {
-  const b = await api("GET", `/api/batches/${id}`);
+  const b = await api("GET", `api/batches/${id}`);
   S.view = { kind: "batch", id };
   S.chat = null;
   S.batch = b;
@@ -2352,14 +2362,14 @@ async function openBatch(id, rerender = true) {
   const view = h("div", { class: "page" }, h("div", { class: "inner" },
     h("div", { class: "page-head" },
       h("p", { class: "help", style: "flex:1;margin:0;min-width:240px" }, `Imported ${new Date(b.created * 1000).toLocaleString()} from ${b.name}. Batch chats run after your own chats; each is a normal chat you can open and continue.`),
-      c.held ? h("button", { class: "small primary", onclick: () => act(`/api/batches/${id}/start`) }, `Start ${c.held}`) : null,
-      waiting ? h("button", { class: "small", onclick: () => act(`/api/batches/${id}/pause`) }, "Pause") : null,
+      c.held ? h("button", { class: "small primary", onclick: () => act(`api/batches/${id}/start`) }, `Start ${c.held}`) : null,
+      waiting ? h("button", { class: "small", onclick: () => act(`api/batches/${id}/pause`) }, "Pause") : null,
       h("button", { class: "small", onclick: () => exportBatch(b) }, "Export results…"),
-      h("button", { class: "small", onclick: () => act(`/api/batches/${id}/retry-failed`) }, "Retry failed"),
-      h("button", { class: "small", onclick: () => act(`/api/batches/${id}/cancel`) }, "Cancel pending"),
+      h("button", { class: "small", onclick: () => act(`api/batches/${id}/retry-failed`) }, "Retry failed"),
+      h("button", { class: "small", onclick: () => act(`api/batches/${id}/cancel`) }, "Cancel pending"),
       h("button", { class: "small danger", onclick: async () => {
         if (!await confirmDialog("Delete this batch?", `“${b.title}” and its ${c.total} chats are deleted.`, "Delete", true)) return;
-        try { await api("DELETE", `/api/batches/${id}`); location.hash = "#new"; } catch (e) { fail(e); }
+        try { await api("DELETE", `api/batches/${id}`); location.hash = "#new"; } catch (e) { fail(e); }
       } }, "Delete")),
     c.held ? h("div", { class: "notice", style: "margin-top:10px" }, `${c.held} of ${c.total} conversations haven't started. Check the batch's run settings, then press Start.`) : null,
     h("div", { class: "stats" },
@@ -2560,7 +2570,7 @@ function importBatch() {
       ev.currentTarget.disabled = true;
       const btn = ev.currentTarget;
       try {
-        const res = await fetch("/api/batches", { method: "POST", body: f,
+        const res = await fetch("api/batches", { method: "POST", body: f,
           headers: { "Content-Type": "application/octet-stream", "X-Batch-Key": key.value.trim() } });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail);
@@ -2586,7 +2596,7 @@ function exportBatch(b) {
     h("button", { onclick: close }, "Cancel"),
     h("button", { class: "primary", onclick: async () => {
       try {
-        const res = await api("POST", `/api/batches/${b.id}/export`, { key: key.value }, true);
+        const res = await api("POST", `api/batches/${b.id}/export`, { key: key.value }, true);
         if (!res.ok) throw new Error((await res.json()).detail);
         const blob = await res.blob();
         const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "results.tar.gz.enc";
@@ -2644,7 +2654,7 @@ function runnerPanel() {
       h("button", { class: "primary", onclick: async () => {
         const out = {};
         for (const [k, i] of Object.entries(inputs)) out[k] = i.type === "checkbox" ? i.checked : i.type === "number" ? Number(i.value) : i.value;
-        try { S.runner = await api("PUT", "/api/runner-settings", out); toast("Runner settings saved"); updateStatusPill(); } catch (e) { fail(e); }
+        try { S.runner = await api("PUT", "api/runner-settings", out); toast("Runner settings saved"); updateStatusPill(); } catch (e) { fail(e); }
       } }, "Save runner settings")),
   ];
 }
@@ -2756,13 +2766,13 @@ async function diagnostics() {
     } }, "Save"),
     h("button", { class: "primary", onclick: close }, "Close"),
   ], true);
-  try { report.server = await api("GET", "/api/debug"); } catch (e) { report.server = `Couldn't read: ${e.message}`; }
+  try { report.server = await api("GET", "api/debug"); } catch (e) { report.server = `Couldn't read: ${e.message}`; }
   show();
   const providers = new Set(["aistudio", ...(S.status.tabs || []).map((t) => t.provider || "aistudio")]);
   for (const p of providers) {
     report.pages[p] = "Reading the page…";
     show();
-    try { report.pages[p] = await api("POST", `/api/probe?provider=${p}`); } catch (e) { report.pages[p] = `Couldn't read the page: ${e.message}`; }
+    try { report.pages[p] = await api("POST", `api/probe?provider=${p}`); } catch (e) { report.pages[p] = `Couldn't read the page: ${e.message}`; }
     show();
   }
 }
