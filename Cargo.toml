@@ -10,6 +10,7 @@ members = [
   "crates/guard",
   "crates/git",
   "crates/colab",
+  "crates/google",
   "crates/tools",
   "crates/chat",
   "crates/code",
@@ -41,6 +42,7 @@ jardin-agents = { path = "crates/agents" }
 jardin-guard = { path = "crates/guard" }
 jardin-git = { path = "crates/git" }
 jardin-colab = { path = "crates/colab" }
+jardin-google = { path = "crates/google" }
 jardin-tools = { path = "crates/tools" }
 jardin-chat = { path = "crates/chat" }
 jardin-code = { path = "crates/code" }

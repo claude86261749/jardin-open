@@ -1029,6 +1029,7 @@ dependencies = [
  "jardin-agents",
  "jardin-core",
  "jardin-git",
+ "jardin-google",
  "jardin-guard",
  "jardin-provenance",
  "jardin-store",
@@ -1115,6 +1116,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "jardin-google"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jardin-core",
+ "jardin-store",
+ "percent-encoding",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "webpki-roots",
+]
+
+[[package]]
 name = "jardin-guard"
 version = "0.1.0"
 dependencies = [
@@ -1186,6 +1213,7 @@ dependencies = [
  "jardin-colab",
  "jardin-core",
  "jardin-git",
+ "jardin-google",
  "jardin-provenance",
  "jardin-store",
  "jardin-tools",
