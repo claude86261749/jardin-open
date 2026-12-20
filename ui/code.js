@@ -24,7 +24,7 @@ Object.assign(ICONS, {
 
 const Code = (() => {
   const C = {
-    overview: null, sessions: new Map(), prs: [], repos: [], colab: null,
+    overview: null, sessions: new Map(), prs: [], repos: [], colab: null, google: null,
     term: null, fit: null, ws: null, sid: null, resizeObs: null, exit: null, termState: null, reqs: new Map(), reqSeq: 0,
     pane: store("code:pane") || "chat",
     prFilter: store("code:prFilter") || "open",
@@ -45,9 +45,11 @@ const Code = (() => {
   }
 
   async function load() {
-    const [ov, prs, colab] = await Promise.all([api("GET", "/api/code"), api("GET", "/api/prs"), api("GET", "/api/colab")]);
+    const [ov, prs, colab, google] = await Promise.all([api("GET", "/api/code"), api("GET", "/api/prs"), api("GET", "/api/colab"),
+      api("GET", "api/google").catch(() => null)]);
     C.overview = ov;
     C.colab = colab;
+    C.google = google;
     C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
     C.prs = prs;
     if (mode() === "code") renderSidebar();
@@ -67,6 +69,17 @@ const Code = (() => {
         if (old?.running && !e.session.running) showStopped(e.session);
         if (e.session.running) CodeChat.onState(e.session.screen || C.termState, true, e.session);
         if (!old?.running && e.session.running && !C.ws) mountTerminal(e.session.id);
+      }
+    } else if (e.type === "google") {
+      C.google = e.google;
+      if ($("#code-google")) showPrefsTab("accounts");
+      // The open session's summary says what it runs with, which a sign-in's change changes.
+      if (S.view.kind === "code" && S.view.id) {
+        const sid = S.view.id;
+        api("GET", `api/code/sessions/${sid}`).then((s) => {
+          C.sessions.set(sid, s);
+          if (S.view.kind === "code" && S.view.id === sid) { renderTopbar(); renderSettings(); }
+        }).catch(() => {});
       }
     } else if (e.type === "colab") {
       C.colab = e.colab;
@@ -95,7 +108,7 @@ const Code = (() => {
 
   // What a session's top bar and panel show.
   function chromeOf(s) {
-    return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available,
+    return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available, s.drive, s.google,
       s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms]);
   }
 
@@ -337,9 +350,10 @@ const Code = (() => {
         chips(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
           : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
           onclick: () => changeAccount(s) }, icon("person"), accountName(acct)),
-          !pi && (s.colab_available || s.colab) ? h("button", { class: `chip${s.colab ? " on" : ""}`, onclick: () => toggleColab(s),
+          !pi && (s.colab_available || s.colab) ? h("button", { class: `chip${s.colab ? " on" : ""}`, onclick: () => toggleGoogle(s, "colab"),
             title: s.colab ? "Colab access is on: the session has the Colab-only credential. Click to switch it off (next start)."
-              : "Colab access is off. Click to switch it on (next start)." }, s.colab ? "Colab: on" : "Colab: off") : null)),
+              : "Colab access is off. Click to switch it on (next start)." }, s.colab ? "Colab: on" : "Colab: off") : null,
+          pi ? googleChips(s) : null)),
       h("div", { class: "card" },
         field("Works on"),
         chips(
@@ -453,7 +467,8 @@ const Code = (() => {
           h("button", { class: "small", onclick: () => copy(null) }, "Copy sign-in from there"),
           h("button", { class: "small", onclick: () => { closeModal?.(); location.hash = "#signin/new"; } }, "Sign in in a terminal…")),
         h("p", { class: "help" }, "A folder's sign-in goes into the account already signed in as the same email, or a new account."),
-        piAccounts(act));
+        piAccounts(act),
+        googlePanel());
     })();
     return panel;
   }
@@ -535,6 +550,141 @@ const Code = (() => {
         h("button", { class: "small", onclick: () => copy(null) }, "Copy configuration from there"),
         h("button", { class: "small", disabled: !!problem || null, onclick: () => { closeModal?.(); location.hash = "#signin/new-pi"; } }, "Set up in a terminal…")),
       h("p", { class: "help" }, "From a folder: its .pi/agent (pi-sandboxed keeps it in the project), or pi's own folder (~/.pi/agent). Everything but its conversations is copied, sign-ins included."));
+  }
+
+  // ------------------------------------------------------------ Google (Settings › Accounts)
+  // Google sign-ins the server keeps (an rclone Drive token, a Colab credential), for pi sessions'
+  // Drive tools and Colab MCP. You give a sign-in here once; the server checks it with Google and
+  // never shows it again. Sessions only ever get short-lived access tokens.
+  const DRIVE_ACCESS = { full: "every file: read, change, delete", "app-files": "only files it made or opened",
+    "read-only": "read only", metadata: "names and folders only" };
+
+  function allows(c) {
+    const out = [];
+    if (c.services.includes("drive")) out.push(`Drive (${DRIVE_ACCESS[c.drive_access] || c.drive_access})`);
+    if (c.services.includes("colab")) out.push("Colab");
+    return out.join(", ") || "nothing Jardin uses";
+  }
+
+  // A sign-in's fields, for connecting one or giving one a new token: never prefilled, cleared
+  // once sent, kept nowhere else.
+  function signinFields(required) {
+    const token = h("textarea", { rows: 4, autocomplete: "off", spellcheck: "false", "aria-label": "Token",
+      placeholder: '{"access_token": "…", "refresh_token": "1//…", …}   or   [remote] … token = {…}   or   1//…' });
+    const clientId = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "….apps.googleusercontent.com" });
+    const clientSecret = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false" });
+    const nodes = [
+      h("label", { class: "field" }, required ? "Token" : "New token (optional)"), token,
+      h("p", { class: "help" }, "For Drive: what ", h("span", { class: "mono" }, 'rclone authorize "drive"'),
+        " prints (on any computer with a browser), or a remote as ", h("span", { class: "mono" }, "rclone config show <remote>"),
+        " prints it. For Colab: the credential agy-example-flake's colab-login made. A refresh token on its own works too."),
+      h("details", {}, h("summary", { class: "help" }, "OAuth client: only when the token was made with a client of your own"),
+        h("p", { class: "help" }, "A token works only with the client it was made for. Left empty: the client in what you pasted, else rclone's own (as rclone uses when a remote has no client_id)."),
+        h("label", { class: "field" }, "Client ID"), clientId,
+        h("label", { class: "field" }, "Client secret"), clientSecret),
+    ];
+    const value = () => ({ token: token.value, client_id: clientId.value.trim() || null, client_secret: clientSecret.value || null });
+    const clear = () => { token.value = ""; clientId.value = ""; clientSecret.value = ""; };
+    return { nodes, value, clear, token };
+  }
+
+  async function showAccessToken(c) {
+    let t;
+    try { t = await api("POST", `api/google/credentials/${c.id}/token`); } catch (e) { return fail(e); }
+    const field = h("input", { type: "text", class: "google-token", readonly: true, value: t.access_token, autocomplete: "off", spellcheck: "false", "aria-label": "Access token" });
+    const scopes = (t.scope || "").split(" ").filter(Boolean).map((s) => s.replace("https://www.googleapis.com/auth/", ""));
+    modal(`Access token: ${c.label}`, [
+      h("p", { class: "help", style: "margin-top:0" }, `A Bearer token for Google's APIs, until ${new Date(t.expires_at * 1000).toLocaleTimeString()} `,
+        `(${Math.max(0, Math.round(t.expires_in / 60))} min), for ${scopes.join(", ") || "the sign-in's scopes"}.`),
+      field,
+      h("p", { class: "help" }, "Whoever has it can use it until then, as far as the sign-in allows. The sign-in itself stays with Jardin."),
+    ], (close) => [
+      h("button", { onclick: async () => { await copyText(t.access_token); toast("Copied"); } }, "Copy"),
+      h("button", { class: "primary", onclick: () => { field.value = ""; t = null; close(); } }, "Close"),
+    ]);
+  }
+
+  function editSignin(c) {
+    const name = h("input", { type: "text", value: c.label, maxlength: 80 });
+    const f = signinFields(false);
+    modal(`Google sign-in: ${c.label}`, [
+      h("label", { class: "field" }, "Name"), name,
+      ...f.nodes,
+      h("p", { class: "help" }, "A new token replaces this one once Google accepts it; the sessions that use this sign-in use the new one from their next token."),
+    ], (close) => [h("button", { onclick: () => { f.clear(); close(); } }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const v = f.value();
+        const body = { label: name.value };
+        if (v.token.trim()) Object.assign(body, v);
+        else if (v.client_id) Object.assign(body, { client_id: v.client_id, client_secret: v.client_secret });
+        await api("PATCH", `api/google/credentials/${c.id}`, body);
+        f.clear();
+        close();
+        toast("Saved");
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Save")]);
+  }
+
+  function googlePanel() {
+    const g = C.google;
+    const head = [h("h3", {}, "Code: Google Drive and Colab for pi"),
+      h("p", { class: "help" }, "Connect a Google sign-in here, and pi sessions you switch them on for get Google Drive (Jardin's tools) and Colab (Google's MCP server). ",
+        "Jardin keeps the sign-in on this computer and never shows it again. A session gets only short-lived access tokens (an hour each), from a socket of its own while it runs, for what you switched on for it.")];
+    if (!g) return h("div", { id: "code-google" }, head, h("p", { class: "help" }, "This server doesn't offer it."));
+    const creds = g.credentials || [];
+    const save = async (body, done) => {
+      try { C.google = await api("PUT", "api/google/use", body); if (done) toast(done); showPrefsTab("accounts"); } catch (e) { fail(e); }
+    };
+    const useRow = (key, name) => {
+      const fits = creds.filter((c) => c.services.includes(key));
+      const sel = h("select", { "aria-label": `${name} uses`, onchange: () => save({ [key]: sel.value || null }, `${name}: ${sel.value ? "sign-in chosen" : "off"}`) },
+        h("option", { value: "" }, fits.length ? "None: off" : `No sign-in allows ${name}`),
+        fits.map((c) => h("option", { value: c.id, selected: g.use[key] === c.id || null }, c.label + (c.status === "ok" ? "" : " (needs reconnecting)"))));
+      const pref = `pi_${key}`;
+      const on = h("input", { type: "checkbox", checked: g.use[pref], "aria-label": `${name} on for new pi sessions`,
+        onchange: () => save({ [pref]: on.checked }, on.checked ? `New pi sessions start with ${name} on` : `New pi sessions start with ${name} off`) });
+      return [h("b", {}, name), sel, h("label", { class: "check", title: "Each session can still switch it on or off" }, on, h("span", {}, "On for new pi sessions"))];
+    };
+    const name = h("input", { type: "text", placeholder: "Optional name: Work Drive, Colab…", maxlength: 80 });
+    const f = signinFields(true);
+    const connect = async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const c = await api("POST", "api/google/credentials", { label: name.value, ...f.value() });
+        f.clear();
+        name.value = "";
+        toast(`Connected ${c.label}: ${allows(c)}`, { ms: 5000 });
+      } catch (e) { fail(e); } finally { ev.target.disabled = false; }
+    };
+    return h("div", { id: "code-google" }, head,
+      creds.length ? h("table", { class: "list accounts-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Sign-in"), h("th", {}, "Allows"), h("th", {}, "Last used"), h("th", {}, ""))),
+        h("tbody", {}, creds.map((c) => h("tr", {},
+          h("td", {}, h("b", {}, c.label), c.email && c.email !== c.label ? h("div", { class: "help" }, c.email) : null,
+            h("div", { class: "help" }, c.client === "rclone" ? "rclone's OAuth client" : "its own OAuth client"),
+            c.status !== "ok" ? h("div", { class: "help", style: "color:var(--warn)" }, c.detail || "Google no longer accepts it: give it a new token (Edit)") : null),
+          h("td", {}, allows(c)),
+          h("td", {}, c.used_at ? since(c.used_at) : "—"),
+          h("td", { class: "row-actions" },
+            h("button", { class: "small", title: "An access token for you, to use elsewhere (an hour)", onclick: () => showAccessToken(c) }, "Access token"),
+            h("button", { class: "small", title: "Ask Google again now", onclick: async () => {
+              try { await api("POST", `api/google/credentials/${c.id}/check`); toast("Google accepts it"); } catch (e) { fail(e); }
+            } }, "Check"),
+            h("button", { class: "small", onclick: () => editSignin(c) }, "Edit"),
+            h("button", { class: "small danger", onclick: async () => {
+              if (!await confirmDialog(`Remove ${c.label}?`, "Jardin forgets it: sessions that use it get no more access tokens (one already handed out works until it expires, an hour at most). It isn't revoked at Google, so rclone, or wherever it came from, keeps working.", "Remove", true)) return;
+              try { await api("DELETE", `api/google/credentials/${c.id}`); toast("Removed"); } catch (e) { fail(e); }
+            } }, "Remove")))))) : h("p", { class: "help" }, "No Google sign-in yet."),
+      h("h4", {}, "pi sessions use"),
+      h("div", { class: "google-use" }, useRow("drive", "Google Drive"), useRow("colab", "Colab")),
+      g.use.drive && g.services?.drive?.access === "full" ? h("p", { class: "help" }, "Drive's sign-in reaches every file in that Drive. For less, connect an rclone remote made with scope drive.readonly (its sessions get only the tools that read) or drive.file.") : null,
+      h("h4", {}, "Connect a sign-in"),
+      h("div", { class: "google-add" },
+        h("label", { class: "field" }, "Name"), name,
+        ...f.nodes,
+        h("div", { class: "row", style: "gap:8px;margin-top:8px" }, h("button", { class: "small primary", onclick: connect }, "Connect")),
+        h("p", { class: "help" }, "Jardin asks Google once with it before keeping it, and shows what it allows. Removing it here doesn't revoke it at Google.")));
   }
 
   // Closes the dialog on top (the new-session one) when a link there goes to a page.
@@ -826,9 +976,21 @@ const Code = (() => {
     const colabNote = h("span", { class: "help", style: "margin-left:6px" });
     const telemetryNote = h("div", { class: "notice warn", style: "display:none;margin-top:6px" });
     const colabRow = h("label", { class: "check", style: "margin-top:12px" }, colab, h("span", {}, "Colab access"), colabNote);
+    // pi: Google Drive (Jardin's tools) and Colab (Google's MCP), with access tokens from Jardin.
+    const gs = C.google?.services || {};
+    const gUse = C.google?.use || {};
+    const gDrive = h("input", { type: "checkbox", checked: !!(gUse.pi_drive && gs.drive?.credential), disabled: !gs.drive?.credential || null });
+    const gColab = h("input", { type: "checkbox", checked: !!(gUse.pi_colab && gs.colab?.credential), disabled: !gs.colab?.credential || null });
+    const googleRow = h("div", { class: "google-services" },
+      h("label", { class: "check" }, gDrive, h("span", {}, "Google Drive"),
+        h("span", { class: "help", style: "margin-left:6px" }, gs.drive?.credential ? `Jardin's tools, ${DRIVE_ACCESS[gs.drive.access] || ""}` : "no sign-in for it")),
+      h("label", { class: "check" }, gColab, h("span", {}, "Colab"),
+        h("span", { class: "help", style: "margin-left:6px" }, gs.colab?.credential ? "Google's MCP server" : "no sign-in for it")),
+      h("p", { class: "help", style: "margin:4px 0 0" }, "With short-lived access tokens from Jardin; the Google sign-ins stay with Jardin (Settings › Accounts › Google)."));
     const colabState = () => {
       const a = accts.find((x) => x.id === acct.value);
       colabRow.style.display = agentSel.value === "pi" ? "none" : "";
+      googleRow.style.display = agentSel.value === "pi" ? "" : "none";
       colab.disabled = !(a?.colab_available) || null;
       colabNote.textContent = a?.colab_available ? "the Colab-only credential, nothing else" : "no Colab credential (agy-example-flake's colab-login)";
       telemetryNote.style.display = a?.telemetry === "on" ? "" : "none";
@@ -849,6 +1011,7 @@ const Code = (() => {
       h("label", { class: "field" }, "Repositories"), box,
       h("p", { class: "help" }, "Each is cloned for the session on a branch of its own, and mounted in the project folder by its name."),
       colabRow,
+      googleRow,
     ], (close) => [
       h("button", { onclick: close }, "Cancel"),
       h("button", { class: "primary", onclick: async (ev) => {
@@ -856,8 +1019,11 @@ const Code = (() => {
         try {
           store("code:lastProject", proj.value);
           store("code:lastAgent", agentSel.value);
+          const pi = agentSel.value === "pi";
           const s = await api("POST", "/api/code/sessions", {
-            title: title.value, colab: agentSel.value === "agy" && colab.checked && !colab.disabled, start: true, ...termSize(),
+            title: title.value, start: true, ...termSize(),
+            colab: pi ? gColab.checked && !gColab.disabled : colab.checked && !colab.disabled,
+            drive: pi && gDrive.checked && !gDrive.disabled,
             project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
           C.sessions.set(s.id, s);
           close();
@@ -983,14 +1149,33 @@ const Code = (() => {
     input.addEventListener("blur", () => finish(true));
   }
 
-  async function toggleColab(s) {
+  // Colab (agy: its credential file; pi: Google's MCP) or Drive (pi), on or off from the next start.
+  async function toggleGoogle(s, key) {
     try {
-      const fresh = await api("PATCH", `/api/code/sessions/${s.id}`, { colab: !s.colab });
+      const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { [key]: !s[key] });
       C.sessions.set(s.id, fresh);
       renderTopbar();
       renderSettings();
-      toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `Colab access ${fresh.colab ? "on" : "off"}`);
+      const name = key === "drive" ? "Google Drive" : agentOf(s) === "pi" ? "Colab" : "Colab access";
+      toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `${name} ${fresh[key] ? "on" : "off"}`);
     } catch (e) { fail(e); }
+  }
+
+  // A pi session's Google chips: Drive and Colab, each shown when it has a sign-in or is on.
+  function googleChips(s) {
+    // Whether a service has a sign-in now: Settings' live state, else what the session last said.
+    const has = (k) => (C.google ? !!C.google.services?.[k]?.credential : !!s.google?.[k]);
+    return [["drive", "Drive", "Jardin's Google Drive tools"], ["colab", "Colab", "Google's Colab MCP server"]]
+      .filter(([k]) => s[k] || has(k))
+      .map(([k, name, what]) => {
+        const on = !!s[k];
+        const missing = on && !has(k);
+        return h("button", { class: `chip google${on ? " on" : ""}${missing ? " warn" : ""}`, onclick: () => toggleGoogle(s, k),
+          title: missing ? `${name} is on, but there's no Google sign-in for it any more (Settings › Accounts › Google): the session won't start. Click to switch it off.`
+            : on ? `${name} is on: ${what}, with short-lived access tokens from Jardin (the sign-in stays with Jardin). Click to switch it off (next start).`
+              : `${name} is off. Click to switch it on: ${what}, from the next start.` },
+          icon(k === "drive" ? "folder" : "colab"), `${name}: ${on ? "on" : "off"}`);
+      });
   }
 
   async function attachRepo(s) {
@@ -1030,6 +1215,10 @@ const Code = (() => {
         : { ic: "net", text: "Can't reach any port on this computer" },
       { ic: "setup", text: d.nix_daemon ? "Can use Nix (the Nix daemon)" : "No Nix daemon" },
       (d.mcp || []).length ? { ic: "tab", text: ["MCP servers: ", h("span", { class: "mono" }, d.mcp.join(", "))] } : { ic: "tab", text: "No MCP servers" },
+      ...(d.google || []).map((x) => x.service === "drive"
+        ? { ic: "folder", text: `Google Drive: Jardin's tools, with access tokens from Jardin (${DRIVE_ACCESS[x.access] || "no sign-in for it now"})` }
+        : { ic: "colab", text: "Colab: Google's MCP server, with access tokens from Jardin" }),
+      agent === "pi" && !(d.google || []).length ? { ic: "shield", text: "No Google access" } : null,
       d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
     ].filter(Boolean);
   }

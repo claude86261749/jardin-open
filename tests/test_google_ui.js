@@ -1,0 +1,287 @@
+// Google sign-ins in the UI (Settings › Accounts › Google) and a pi session's Drive and Colab
+// chips, in headless Chromium against the server with a stand-in for Google's token endpoint:
+// connecting a sign-in through the form leaves no token in the page or the browser's storage,
+// what it allows shows, the access token for you shows once and goes, the services pick their
+// sign-ins, new pi sessions get the defaults, and a session's chips switch Drive and Colab.
+//
+//   nix develop -c cargo build -p jardin-server
+//   nix develop -c node tests/test_google_ui.js target/debug/jardin [screenshots-folder]
+//
+// Drives Chromium over the DevTools protocol (no Playwright needed).
+"use strict";
+const assert = require("assert");
+const fs = require("fs");
+const http = require("http");
+const os = require("os");
+const path = require("path");
+const { spawn, execFileSync } = require("child_process");
+
+const BIN = process.argv[2];
+const SHOTS = process.argv[3] || null;
+if (!BIN) { console.error("usage: node tests/test_google_ui.js <jardin> [screenshots-folder]"); process.exit(2); }
+const PORT = 8900 + Math.floor(Math.random() * 100);
+const BASE = `http://127.0.0.1:${PORT}`;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jardin-google-ui-"));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DRIVE_REFRESH = "1//0gUiDriveRefresh";
+const COLAB_REFRESH = "1//0gUiColabRefresh";
+const COLAB_SECRET = "GOCSPX-ui-colab-secret";
+
+// ------------------------------------------------------------ Google's token endpoint
+let minted = 0;
+const google = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    const json = (code, v) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
+    if (req.url === "/about") return json(200, { user: { emailAddress: "you@example.com" } });
+    const form = new URLSearchParams(body);
+    const scope = { [DRIVE_REFRESH]: "https://www.googleapis.com/auth/drive", [COLAB_REFRESH]: "https://www.googleapis.com/auth/colaboratory" }[form.get("refresh_token")];
+    if (!scope) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+    minted++;
+    json(200, { access_token: `ya29.ui-${minted}`, expires_in: 3599, scope, token_type: "Bearer" });
+  });
+});
+
+async function api(key, method, p, body) {
+  const r = await fetch(BASE + p, { method, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${t}`);
+  return t ? JSON.parse(t) : null;
+}
+
+// ------------------------------------------------------------ Chromium, over the DevTools protocol
+async function chromium() {
+  const bin = execFileSync("sh", ["-c", "command -v chromium || command -v chromium-browser"]).toString().trim();
+  const proc = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0",
+    `--user-data-dir=${path.join(tmp, "chromium")}`, "--window-size=1280,900", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const wsUrl = await new Promise((ok, fail) => {
+    let buf = "";
+    proc.stderr.on("data", (c) => { buf += c; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]); });
+    setTimeout(() => fail(new Error(`Chromium didn't start: ${buf}`)), 30_000);
+  });
+  const ws = new WebSocket(wsUrl);
+  await new Promise((ok) => ws.addEventListener("open", ok));
+  let seq = 0;
+  const pending = new Map();
+  const errors = [];
+  ws.addEventListener("message", (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      const p = pending.get(m.id); pending.delete(m.id);
+      m.error ? p.fail(new Error(m.error.message)) : p.ok(m.result);
+    } else if (m.method === "Runtime.exceptionThrown") {
+      errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    }
+  });
+  // Every call answered within 30 s, or it fails (a page that hangs fails its check).
+  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+    const id = ++seq;
+    const t = setTimeout(() => { pending.delete(id); fail(new Error(`${method}: no answer`)); }, 30_000);
+    pending.set(id, { ok: (v) => { clearTimeout(t); ok(v); }, fail: (e) => { clearTimeout(t); fail(e); } });
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+  });
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  await send("Runtime.enable", {}, sessionId);
+  await send("Page.enable", {}, sessionId);
+  const page = {
+    errors,
+    async eval(expr) {
+      const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+      return r.result.value;
+    },
+    goto: (url) => send("Page.navigate", { url }, sessionId),
+    async until(expr, what, ms = 10_000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        try { const v = await page.eval(expr); if (v) return v; } catch { /* not yet */ }
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await sleep(100);
+      }
+    },
+    // A picture for people (with the screenshots folder), the Google card scrolled into view.
+    async shot(name) {
+      if (!SHOTS) return;
+      await page.eval(`(() => { document.querySelector("#code-google")?.scrollIntoView({ block: "start" }); return true; })()`);
+      await page.eval("Promise.race([document.fonts.ready.then(() => true), new Promise((r) => setTimeout(() => r(true), 2000))])");
+      await sleep(200);
+      const r = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+      fs.mkdirSync(SHOTS, { recursive: true });
+      fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, "base64"));
+    },
+  };
+  return { page, close: () => { try { ws.close(); } catch { /* gone */ } proc.kill("SIGKILL"); } };
+}
+
+// Sets a field's value as typing does, and clicks: in the page.
+const SET = `(el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); }`;
+// The topmost dialog (one opened from another stacks on it).
+const TOP = `[...document.querySelectorAll("#modal-root .modal")].at(-1)`;
+const topButton = (text) => `[...${TOP}.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
+const button = (scope, text) => `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
+// Every value the page holds that a token could be in: the DOM, field values, the browser's storage.
+const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySelectorAll("input,textarea")].map((e) => e.value),
+  JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].join("\\n")`;
+
+(async () => {
+  await new Promise((ok) => google.listen(0, "127.0.0.1", ok));
+  const gport = google.address().port;
+  const data = path.join(tmp, "data");
+  const server = spawn(BIN, [], {
+    env: { ...process.env, JARDIN_DATA: data, PORT: String(PORT), JARDIN_UI: path.join(__dirname, "..", "ui"),
+      JARDIN_GOOGLE_TOKEN_URL: `http://127.0.0.1:${gport}/token`, JARDIN_GOOGLE_DRIVE_ABOUT_URL: `http://127.0.0.1:${gport}/about` },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let serverLog = "";
+  server.stderr.on("data", (c) => { serverLog += c; });
+  let failures = 0;
+  const check = async (name, fn) => {
+    try { await fn(); console.log(`ok   ${name}`); }
+    catch (e) { failures++; console.log(`FAIL ${name}\n     ${e.stack || e.message}`); }
+  };
+  let browser;
+  try {
+    let key = null;
+    for (let i = 0; i < 160 && !key; i++) {
+      try { key = fs.readFileSync(path.join(data, "signin-url"), "utf8").trim().split("key=")[1]; } catch { await sleep(250); }
+    }
+    assert.ok(key, `the server wrote its sign-in link\n${serverLog.slice(-2000)}`);
+    for (let i = 0; i < 60; i++) { try { await api(key, "GET", "/api/google"); break; } catch { await sleep(250); } }
+
+    browser = await chromium();
+    const page = browser.page;
+    await page.goto(`${BASE}/?key=${key}`);
+    await page.until(`typeof Code !== "undefined" && typeof openPrefs === "function" && !!document.querySelector("#app")`, "the app");
+    await sleep(500);
+
+    await check("Settings › Accounts has the Google card, empty", async () => {
+      await page.eval(`openPrefs("accounts")`);
+      await page.until(`document.querySelector("#code-google .google-add textarea")`, "the Google card");
+      const t = await page.eval(`document.querySelector("#code-google").textContent`);
+      assert.match(t, /No Google sign-in yet/);
+      assert.match(t, /never shows it again/);
+      await page.shot("1-empty");
+    });
+
+    await check("a refused token: Google's reason shows, nothing is kept", async () => {
+      await page.eval(`(${SET})(document.querySelector("#code-google .google-add textarea"), "1//0gNotKnown")`);
+      await page.eval(`${button("#code-google .google-add", "Connect")}.click()`);
+      await page.until(`[...document.querySelectorAll(".toast")].some((t) => /expired or revoked/.test(t.textContent))`, "the error");
+      assert.deepStrictEqual((await api(key, "GET", "/api/google")).credentials, []);
+    });
+
+    await check("connecting rclone's token through the form", async () => {
+      const token = JSON.stringify({ access_token: "ya29.pasted-old", token_type: "Bearer", refresh_token: DRIVE_REFRESH, expiry: "2026-12-20T21:00:00Z" });
+      await page.eval(`(${SET})(document.querySelector("#code-google .google-add input[type=text]"), "Work Drive")`);
+      await page.eval(`(${SET})(document.querySelector("#code-google .google-add textarea"), ${JSON.stringify(token)})`);
+      await page.eval(`${button("#code-google .google-add", "Connect")}.click()`);
+      await page.until(`/Work Drive/.test(document.querySelector("#code-google table")?.textContent || "")`, "the sign-in in the table");
+      const row = await page.eval(`document.querySelector("#code-google table").textContent`);
+      assert.match(row, /you@example\.com/);
+      assert.match(row, /Drive \(every file: read, change, delete\)/);
+      assert.match(row, /rclone's OAuth client/);
+      await page.shot("2-drive");
+    });
+
+    await check("connecting Colab's credential, with its own client", async () => {
+      const cred = JSON.stringify({ type: "authorized_user", client_id: "123-ui.apps.googleusercontent.com", client_secret: COLAB_SECRET, refresh_token: COLAB_REFRESH });
+      await page.eval(`(${SET})(document.querySelector("#code-google .google-add input[type=text]"), "Colab")`);
+      await page.eval(`(${SET})(document.querySelector("#code-google .google-add textarea"), ${JSON.stringify(cred)})`);
+      await page.eval(`${button("#code-google .google-add", "Connect")}.click()`);
+      await page.until(`[...document.querySelectorAll("#code-google tbody tr")].length === 2`, "the second sign-in");
+      const g = await api(key, "GET", "/api/google");
+      assert.strictEqual(g.use.drive, g.credentials[0].id, "Drive uses the first sign-in that allows it");
+      assert.strictEqual(g.use.colab, g.credentials[1].id, "Colab too");
+      assert.strictEqual(await page.eval(`document.querySelector("#code-google select[aria-label='Google Drive uses']").value`), g.use.drive);
+      assert.strictEqual(await page.eval(`document.querySelector("#code-google select[aria-label='Colab uses']").value`), g.use.colab);
+    });
+
+    await check("no sign-in left in the page or the browser's storage", async () => {
+      const all = await page.eval(PAGE_TEXT);
+      for (const s of [DRIVE_REFRESH, COLAB_REFRESH, COLAB_SECRET, "ya29."]) assert.ok(!all.includes(s), `${s} is in the page`);
+      const apiText = JSON.stringify(await api(key, "GET", "/api/google"));
+      for (const s of [DRIVE_REFRESH, COLAB_REFRESH, COLAB_SECRET]) assert.ok(!apiText.includes(s), `${s} is in /api/google`);
+    });
+
+    await check("an access token for you: shown once, gone when closed", async () => {
+      await page.eval(`[...document.querySelectorAll("#code-google tbody tr")][0].querySelector("button").click()`);
+      await page.until(`document.querySelector("input.google-token")?.value.startsWith("ya29.ui-")`, "the token");
+      await page.shot("3-access-token");
+      await page.eval(`${topButton("Close")}.click()`);
+      await sleep(300);
+      assert.ok(!(await page.eval(PAGE_TEXT)).includes("ya29."), "the token stays in the page");
+    });
+
+    await check("new pi sessions start with Drive on, once you say so", async () => {
+      await page.eval(`document.querySelector("#code-google input[aria-label='Google Drive on for new pi sessions']").click()`);
+      await page.until(`document.querySelector("#code-google input[aria-label='Google Drive on for new pi sessions']")?.checked`, "the setting");
+      for (let i = 0; i < 40 && !(await api(key, "GET", "/api/google")).use.pi_drive; i++) await sleep(100);
+      const g = await api(key, "GET", "/api/google");
+      assert.strictEqual(g.use.pi_drive, true);
+      assert.strictEqual(g.use.pi_colab, false);
+      await page.shot("4-settings");
+    });
+
+    // A pi account, a project, and a session made through the API without a Drive/Colab choice:
+    // it gets the defaults.
+    const piSrc = path.join(tmp, "pi-src/.pi/agent");
+    fs.mkdirSync(piSrc, { recursive: true });
+    fs.writeFileSync(path.join(piSrc, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "not-a-key" } }));
+    await api(key, "POST", "/api/code/accounts/import", { folder: path.dirname(path.dirname(piSrc)), kind: "pi", label: "test" });
+    await api(key, "POST", "/api/code/projects", { name: "p", description: "", repos: [] });
+    const sess = await api(key, "POST", "/api/code/sessions", { title: "google", repos: [], project: "p", agent: "pi", start: false });
+
+    await check("a new pi session gets the defaults: Drive on, Colab off", async () => {
+      assert.strictEqual(sess.drive, 1);
+      assert.strictEqual(sess.colab, 0);
+      assert.deepStrictEqual(sess.declared.google, [{ service: "drive", access: "full" }]);
+    });
+
+    await check("the session's chips switch Colab on, and say what it runs with", async () => {
+      await page.eval(`document.querySelector(".modal.prefs") && ${topButton("Close")}.click()`);
+      await page.eval(`store("mode", "code"); Code.setMode("code"); location.hash = "#code/${sess.id}"`);
+      await page.until(`[...document.querySelectorAll(".chip.google")].length === 2`, "the chips");
+      const chips = await page.eval(`[...document.querySelectorAll(".chip.google")].map((c) => c.textContent.trim())`);
+      assert.deepStrictEqual(chips, ["Drive: on", "Colab: off"]);
+      assert.match(await page.eval(`document.querySelector(".runs-list").textContent`), /Google Drive: Jardin's tools, with access tokens from Jardin \(every file/);
+      await page.eval(`[...document.querySelectorAll(".chip.google")][1].click()`);
+      await page.until(`[...document.querySelectorAll(".chip.google")].map((c) => c.textContent.trim()).join() === "Drive: on,Colab: on"`, "Colab on");
+      const s = await api(key, "GET", `/api/code/sessions/${sess.id}`);
+      assert.strictEqual(s.colab, 1);
+      assert.deepStrictEqual(s.declared.mcp, ["colab"]);
+      assert.match(await page.eval(`document.querySelector(".runs-list").textContent`), /Colab: Google's MCP server/);
+      await page.shot("5-session");
+    });
+
+    await check("a removed sign-in: the session's chip warns", async () => {
+      const g = await api(key, "GET", "/api/google");
+      await api(key, "DELETE", `/api/google/credentials/${g.use.colab}`);
+      await page.until(`document.querySelector(".chip.google.warn")?.textContent.includes("Colab: on")`, "the warning");
+    });
+
+    await check("New session offers Drive and Colab for pi, as the settings say", async () => {
+      await page.eval(`Code.newSession()`);
+      await page.until(`[...document.querySelectorAll(".modal select")].some((s) => [...s.options].some((o) => o.value === "pi"))`, "the dialog");
+      await page.eval(`(() => { const s = [...document.querySelectorAll(".modal select")].find((s) => [...s.options].some((o) => o.value === "pi")); s.value = "pi"; s.dispatchEvent(new Event("change")); })()`);
+      const boxes = await page.eval(`[...document.querySelectorAll(".modal label.check")].filter((l) => l.offsetParent && /^(Google Drive|Colab)/.test(l.textContent)).map((l) => [l.textContent.split(/\\s{2,}|Jardin|Google's|no sign/)[0].trim(), l.querySelector("input").checked, l.querySelector("input").disabled])`);
+      assert.deepStrictEqual(boxes, [["Google Drive", true, false], ["Colab", false, true]]);
+      await page.shot("6-new-session");
+    });
+
+    await check("no errors in the page", async () => assert.deepStrictEqual(page.errors, []));
+  } catch (e) {
+    failures++;
+    console.log(`FAIL ${e.stack || e.message}\n${serverLog.slice(-3000)}`);
+  } finally {
+    browser?.close();
+    server.kill("SIGTERM");
+    google.close();
+    await sleep(300);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log(failures ? `${failures} failed` : "all passed");
+  process.exit(failures ? 1 : 0);
+})();
