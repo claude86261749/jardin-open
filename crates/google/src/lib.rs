@@ -7,7 +7,7 @@
 //!   Google once and keeps it in its database ([`store`]); the API never shows it again.
 //! - **The refresh token never leaves the server.** Access tokens are made from it when needed,
 //!   kept in memory until they're about to expire, and handed out ([`Google`]).
-//! - **A pi session asks over a socket of its own** ([`broker`]): mounted only in its sandbox,
+//! - **A pi session asks over a socket of its own** ([`token_routes`], served by the code sessions' socket): mounted only in its sandbox,
 //!   answering only for the services the session has on, closed when it stops. pi's extension
 //!   (agents/pi_google.ts) keeps what it gets in memory; no token is ever written to a file the
 //!   session can see.
@@ -28,7 +28,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-pub use broker::{Broker, Grant};
+pub use broker::{Grant, refuse, token_routes};
 pub use google::{AccessToken, Endpoints, Google, MIN_VALID_SECS, Service, SigninInput, Use};
 pub use oauth::DriveAccess;
 pub use routes::routes;

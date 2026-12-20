@@ -2,7 +2,7 @@
 // MCP server), for the sessions you switched them on for (JARDIN_GOOGLE: "drive,colab").
 //
 // Jardin keeps the Google sign-ins. This extension only ever has short-lived access tokens, which
-// it asks Jardin for over the session's own socket ($JARDIN_GOOGLE_SOCK, mounted read-only in this
+// it asks Jardin for over the session's own socket ($JARDIN_SOCK, mounted read-only in this
 // sandbox alone) when a call needs one, and keeps in memory: never in a file, never in a message.
 // It sends no messages and types nothing into pi, so what the agent receives is still only yours.
 //
@@ -31,7 +31,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const SOCK = process.env.JARDIN_GOOGLE_SOCK ?? "";
+const SOCK = process.env.JARDIN_SOCK ?? "";
 const ON = new Set((process.env.JARDIN_GOOGLE ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 // What the Drive sign-in allows: full, app-files (drive.file), read-only, metadata.
 const DRIVE_ACCESS = process.env.JARDIN_GOOGLE_DRIVE_ACCESS ?? "";

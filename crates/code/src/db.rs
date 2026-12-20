@@ -52,6 +52,18 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
             Step::Code(|tx| {
                 ensure_column(tx, "code_sessions", "drive", "integer not null default 0")
             }),
+            // 5: connected sessions (peers.rs): the connections you made (a < b), and the
+            // messages between them until a connection ends.
+            Step::Sql(
+                "create table if not exists code_links(
+                   a text not null, b text not null, created real not null,
+                   primary key (a, b), check (a < b));
+                 create table if not exists code_messages(
+                   id integer primary key autoincrement, from_sid text not null, to_sid text not null,
+                   text text not null, created real not null, delivered_at real);
+                 create index if not exists code_messages_to on code_messages(to_sid, delivered_at);
+                 create index if not exists code_messages_from on code_messages(from_sid, created);",
+            ),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on

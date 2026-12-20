@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -14,11 +13,10 @@ use axum::routing::{get, post};
 use jardin_core::events::UiHub;
 use jardin_store::Db;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 use crate::oauth::{RCLONE_CLIENT_ID, RCLONE_CLIENT_SECRET, SCOPE_COLAB, SCOPE_DRIVE};
-use crate::{Broker, Endpoints, Google, Grant, Service, SigninInput, store};
+use crate::{Endpoints, Google, Grant, Service, SigninInput, store, token_routes};
 
 /// How the stand-in answers a refresh token.
 #[derive(Clone)]
@@ -323,59 +321,53 @@ async fn google_rejects_an_unknown_refresh_token() {
     assert!(e.detail.contains("invalid_grant"), "{}", e.detail);
 }
 
-async fn get_unix(sock: &Path, path: &str) -> (u16, Value) {
-    let mut s = tokio::net::UnixStream::connect(sock).await.unwrap();
-    s.write_all(
-        format!("GET {path} HTTP/1.1\r\nHost: jardin\r\nConnection: close\r\n\r\n").as_bytes(),
-    )
-    .await
-    .unwrap();
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).await.unwrap();
-    let text = String::from_utf8(buf).unwrap();
-    let status: u16 = text[9..12].parse().unwrap();
-    assert!(
-        text.to_ascii_lowercase()
-            .contains("cache-control: no-store")
-            || status == 200 && path.ends_with("services"),
-        "{text}"
-    );
-    let body = text.split_once("\r\n\r\n").unwrap().1;
-    (status, serde_json::from_str(body).unwrap())
+/// One GET to a session's token routes, as its socket serves them.
+async fn get_routes(app: &Router, path: &str) -> (u16, Value) {
+    let res = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(path)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    if status != 200 || path.contains("/token/") {
+        assert_eq!(res.headers()["cache-control"], "no-store", "{path}");
+    }
+    let body = axum::body::to_bytes(res.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
 #[tokio::test]
-async fn a_sessions_socket_hands_out_only_what_it_has() {
+async fn a_session_gets_tokens_only_for_what_it_has() {
     let (g, _, _) = google_with(&[("1//0gD", DRIVE_OK)]).await;
     g.add(input("1//0gD")).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("google.sock");
     let log = dir.path().join("google.jsonl");
-    let broker = Broker::start(
+    let app = token_routes(
         g.clone(),
-        &sock,
-        &log,
         Grant {
             session: "abcd1234".into(),
             services: vec![Service::Drive],
         },
-    )
-    .await
-    .unwrap();
-    let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
-
-    let (st, v) = get_unix(&sock, "/v1/services").await;
+        &log,
+    );
+    let (st, v) = get_routes(&app, "/v1/services").await;
     assert_eq!(st, 200);
     assert_eq!(v, json!({"services": {"drive": {"access": "full"}}}));
-    let (st, v) = get_unix(&sock, "/v1/token/drive").await;
+    let (st, v) = get_routes(&app, "/v1/token/drive").await;
     assert_eq!(st, 200);
     assert_eq!(v["access_token"], "ya29.mock-1");
     assert_eq!(v["token_type"], "Bearer");
     assert!(v.get("refresh_token").is_none());
     // Asked again: the same token, and one line in the log for it.
-    get_unix(&sock, "/v1/token/drive").await;
-    let (st, v) = get_unix(&sock, "/v1/token/colab").await;
+    get_routes(&app, "/v1/token/drive").await;
+    let (st, v) = get_routes(&app, "/v1/token/colab").await;
     assert_eq!(st, 403);
     assert!(
         v["detail"]
@@ -383,9 +375,7 @@ async fn a_sessions_socket_hands_out_only_what_it_has() {
             .unwrap()
             .contains("doesn't have Colab on")
     );
-    let (st, _) = get_unix(&sock, "/v1/token/gmail").await;
-    assert_eq!(st, 404);
-    let (st, _) = get_unix(&sock, "/").await;
+    let (st, _) = get_routes(&app, "/v1/token/gmail").await;
     assert_eq!(st, 404);
 
     let logged = std::fs::read_to_string(&log).unwrap();
@@ -399,32 +389,23 @@ async fn a_sessions_socket_hands_out_only_what_it_has() {
         std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
         0o600
     );
-
-    broker.stop().await;
-    assert!(!sock.exists());
 }
 
 #[tokio::test]
-async fn a_socket_without_a_signin_says_so() {
+async fn a_session_without_a_signin_is_told_so() {
     let (g, _, _) = google_with(&[]).await;
     let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("google.sock");
-    let broker = Broker::start(
+    let app = token_routes(
         g,
-        &sock,
-        &dir.path().join("log"),
         Grant {
             session: "s".into(),
             services: vec![Service::Colab],
         },
-    )
-    .await
-    .unwrap();
-    let (st, v) = get_unix(&sock, "/v1/token/colab").await;
+        &dir.path().join("log"),
+    );
+    let (st, v) = get_routes(&app, "/v1/token/colab").await;
     assert_eq!(st, 503);
     assert!(v["detail"].as_str().unwrap().contains("No Google sign-in"));
-    drop(broker);
-    assert!(!sock.exists());
 }
 
 #[tokio::test]

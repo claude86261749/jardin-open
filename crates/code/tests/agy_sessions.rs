@@ -127,6 +127,7 @@ fn world(trust: bool) -> World {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
         pi_google_ext: root.join("pi_google.ts"),
+        pi_sessions_ext: root.join("pi_sessions.ts"),
         agy_bin: Some(agy),
         pi_bin: None,
         agy_launcher: launcher.to_string_lossy().into_owned(),

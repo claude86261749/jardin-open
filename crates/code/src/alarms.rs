@@ -292,6 +292,8 @@ impl Code {
                     a.next_at = None;
                 }
                 tracing::info!(session = %t.sid, alarm = %a.id, "alarm fired");
+                // Yours, as you set it: messages from connected sessions may wake it again.
+                self.human_input(&t.sid);
             }
             Err(e) => skip(a, now, &format!("it couldn't be written: {e}")),
         }

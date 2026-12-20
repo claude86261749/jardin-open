@@ -146,7 +146,7 @@ const text = (r) => (r?.result?.content || []).filter((c) => c.type === "text").
   await new Promise((ok) => jardin.listen(SOCK, ok));
   await new Promise((ok) => google.listen(0, "127.0.0.1", ok));
   port = google.address().port;
-  const base = { JARDIN_GOOGLE_SOCK: SOCK, JARDIN_TEST_GOOGLE_API: `http://127.0.0.1:${port}`, JARDIN_TEST_COLAB_MCP: `http://127.0.0.1:${port}/mcp` };
+  const base = { JARDIN_SOCK: SOCK, JARDIN_TEST_GOOGLE_API: `http://127.0.0.1:${port}`, JARDIN_TEST_COLAB_MCP: `http://127.0.0.1:${port}/mcp` };
   let failures = 0;
   const check = async (name, fn) => {
     try { await fn(); console.log(`ok   ${name}`); }
@@ -236,7 +236,7 @@ const text = (r) => (r?.result?.content || []).filter((c) => c.type === "text").
   });
 
   await check("without Google on, the extension adds nothing", async () => {
-    const r = (await runPi({ JARDIN_GOOGLE: "", JARDIN_GOOGLE_SOCK: "" }, [["drive_list", {}]])).results;
+    const r = (await runPi({ JARDIN_GOOGLE: "", JARDIN_SOCK: "" }, [["drive_list", {}]])).results;
     assert.ok(r.drive_list?.isError);
   });
 

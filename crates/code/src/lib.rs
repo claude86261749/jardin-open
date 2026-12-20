@@ -17,9 +17,10 @@
 //! its own actions, the trusted folder, its network) is declared in its summary, and what the
 //! agent recorded receiving is checked against the ledger ([`jardin_provenance::reconcile`]).
 //!
-//! A pi session can have Google Drive (Jardin's tools) and Colab (Google's MCP server) on: it
-//! then gets a token socket of its own while it runs ([`jardin_google::Broker`]), where it asks
-//! for short-lived access tokens; the Google sign-ins stay with the server.
+//! A running pi session has a socket of its own to this server ([`sock`]), mounted only in its
+//! sandbox: where it asks for short-lived access tokens for the Google services it has on (Drive,
+//! Jardin's tools; Colab, Google's MCP server; the sign-ins stay with the server), and exchanges
+//! messages with the sessions you connected it to ([`peers`]).
 
 pub mod accounts;
 mod adapters;
@@ -28,11 +29,13 @@ pub mod consts;
 pub mod db;
 pub mod fsx;
 pub mod guard;
+mod peers;
 pub mod pr;
 pub mod projects;
 pub mod repos;
 pub mod routes;
 pub mod setup;
+mod sock;
 pub mod term;
 
 use std::collections::HashMap;
@@ -110,6 +113,9 @@ pub struct CodeOptions {
     /// pi's extension with Google Drive's tools and Colab's MCP server, for sessions with them
     /// on (agents/pi_google.ts).
     pub pi_google_ext: PathBuf,
+    /// pi's extension for connected sessions' messages, in every pi session
+    /// (agents/pi_sessions.ts).
+    pub pi_sessions_ext: PathBuf,
     /// The agy binary whose sha256 is checked against the guard's verified builds; the sandbox is
     /// told to run exactly it (JARDIN_AGY_BIN).
     pub agy_bin: Option<PathBuf>,
@@ -138,6 +144,8 @@ impl CodeOptions {
                 .unwrap_or_else(|| PathBuf::from("agents/pi_live.ts")),
             pi_google_ext: var("JARDIN_PI_GOOGLE_EXT", "JARDIN_PI_GOOGLE_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_google.ts")),
+            pi_sessions_ext: var("JARDIN_PI_SESSIONS_EXT", "JARDIN_PI_SESSIONS_EXT")
+                .unwrap_or_else(|| PathBuf::from("agents/pi_sessions.ts")),
             agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
@@ -190,8 +198,10 @@ pub struct Code {
     agy_check: Mutex<Option<Value>>,
     /// The Google sign-ins (the server links them; tests may not).
     google: std::sync::OnceLock<Arc<jardin_google::Google>>,
-    /// The token sockets of running pi sessions with Drive or Colab on.
-    brokers: Mutex<HashMap<String, jardin_google::Broker>>,
+    /// The Jardin sockets of running pi sessions (sock.rs).
+    sockets: Mutex<HashMap<String, sock::SessionSocket>>,
+    /// Who waits for messages between connected sessions, and how often each was woken.
+    peers: peers::Peers,
     me: Weak<Code>,
 }
 
@@ -237,7 +247,8 @@ impl Code {
             signin: Mutex::new(Signin::default()),
             agy_check: Mutex::new(None),
             google: std::sync::OnceLock::new(),
-            brokers: Mutex::new(HashMap::new()),
+            sockets: Mutex::new(HashMap::new()),
+            peers: peers::Peers::default(),
             me: me.clone(),
         });
         code.migrate_old_signin()?;
@@ -482,9 +493,18 @@ impl Code {
             .google()
             .and_then(|g| g.drive_access())
             .map(|a| a.as_str());
+        // Connected sessions (pi's): who, what waits between them, and whether messages still
+        // wake this one.
+        let links = if row.agent == "pi" {
+            self.peers_of(sid)
+        } else {
+            Vec::new()
+        };
+        d.insert("links".into(), json!(links));
+        d.insert("wake_paused".into(), self.wake_paused(sid).into());
         d.insert(
             "declared".into(),
-            setup::declared(&row, &cwd, self.nix_daemon(), &ports, drive_access),
+            setup::declared(&row, &cwd, self.nix_daemon(), &ports, drive_access, &links),
         );
         d.insert("alarms".into(), self.alarms_json(sid));
         Ok(Value::Object(d))
@@ -912,6 +932,7 @@ impl Code {
         self.db
             .exec("delete from code_sessions where id=?", [sid])?;
         alarms::forget_session(&self.db, sid)?;
+        self.forget_links(sid);
         if files {
             if let Ok(root) = SafeDir::open(&self.sessions_dir) {
                 let _ = root.remove_tree(sid);
@@ -970,7 +991,7 @@ impl Code {
         };
 
         let mut guard = None;
-        let mut broker = None;
+        let mut socket = None;
         let program;
         if agent == "pi" {
             let p = self.pi();
@@ -1024,12 +1045,9 @@ impl Code {
                 env.push(("JARDIN_PI_BIN".into(), pi.to_string_lossy().into()));
             }
             if let Some(row) = &row {
-                let services = Self::google_services(row);
-                if !services.is_empty() {
-                    let (b, vars) = self.open_broker(row, &folder, services).await?;
-                    env.extend(vars);
-                    broker = Some(b);
-                }
+                let (s, vars) = self.open_socket(row, &folder).await?;
+                env.extend(vars);
+                socket = Some(s);
             }
         } else {
             let a = self.agy();
@@ -1134,8 +1152,8 @@ impl Code {
                 if let Some(g) = guard {
                     g.stop().await;
                 }
-                if let Some(b) = broker {
-                    b.stop().await;
+                if let Some(s) = socket {
+                    s.stop().await;
                 }
                 return Err(ApiError::bad_request(format!(
                     "The session didn't start: {e:#}"
@@ -1143,8 +1161,8 @@ impl Code {
             }
         };
         *t.guard.lock().await = guard;
-        if let Some(b) = broker {
-            lock(&self.brokers).insert(sid.to_string(), b);
+        if let Some(s) = socket {
+            lock(&self.sockets).insert(sid.to_string(), s);
         }
         lock(&self.terms).insert(sid.to_string(), t.clone());
         if let Some(row) = &row {
@@ -1168,71 +1186,78 @@ impl Code {
         Ok(json!({"ok": true}))
     }
 
-    /// A pi session's token socket, for the Google services it has on, and what its sandbox is
-    /// told about it (pi-sandbox.sh mounts the socket and loads pi's Google extension). Each
-    /// service needs a sign-in now: a session with one on doesn't start without it.
-    async fn open_broker(
+    /// A pi session's Jardin socket (sock.rs), and what its sandbox is told about it
+    /// (pi-sandbox.sh mounts the socket, and loads pi's extensions for it): messages with the
+    /// sessions you connect it to, always (connections may come while it runs), and access tokens
+    /// for the Google services it has on, each needing a sign-in now: a session with one on doesn't
+    /// start without it.
+    async fn open_socket(
         &self,
         row: &SessionRow,
         folder: &Path,
-        services: Vec<jardin_google::Service>,
-    ) -> ApiResult<(jardin_google::Broker, Vec<(String, String)>)> {
+    ) -> ApiResult<(sock::SessionSocket, Vec<(String, String)>)> {
         use jardin_google::Service;
-        let google = self.google().ok_or_else(|| {
-            ApiError::bad_request("Google Drive and Colab aren't available in this server")
-        })?;
-        for s in &services {
-            if !google.available(*s) {
+        let services = Self::google_services(row);
+        let mut app = peers::routes(self.me.clone(), &row.id);
+        let mut env = Vec::new();
+        if !services.is_empty() {
+            let google = self.google().ok_or_else(|| {
+                ApiError::bad_request("Google Drive and Colab aren't available in this server")
+            })?;
+            for s in &services {
+                if !google.available(*s) {
+                    return Err(ApiError::bad_request(format!(
+                        "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
+                        s.name()
+                    )));
+                }
+            }
+            if !self.opts.pi_google_ext.is_file() {
                 return Err(ApiError::bad_request(format!(
-                    "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
-                    s.name()
+                    "pi's Google extension isn't at {} (run the server with nix run .#serve)",
+                    self.opts.pi_google_ext.display()
                 )));
             }
-        }
-        if !self.opts.pi_google_ext.is_file() {
-            return Err(ApiError::bad_request(format!(
-                "pi's Google extension isn't at {} (run the server with nix run .#serve)",
-                self.opts.pi_google_ext.display()
-            )));
-        }
-        // A socket left from before (the session can't be running) goes first.
-        let old = lock(&self.brokers).remove(&row.id);
-        if let Some(b) = old {
-            b.stop().await;
-        }
-        let sock = folder.join("google.sock");
-        let b = jardin_google::Broker::start(
-            google.clone(),
-            &sock,
-            &folder.join("google.jsonl"),
-            jardin_google::Grant {
-                session: row.id.clone(),
-                services: services.clone(),
-            },
-        )
-        .await
-        .map_err(|e| {
-            ApiError::bad_request(format!(
-                "The session's Google token socket didn't open: {e:#}"
-            ))
-        })?;
-        let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
-        let mut env = vec![
-            (
-                "JARDIN_GOOGLE_SOCK".into(),
-                sock.to_string_lossy().into_owned(),
-            ),
-            ("JARDIN_GOOGLE".into(), names.join(",")),
-            (
+            app = app.merge(jardin_google::token_routes(
+                google.clone(),
+                jardin_google::Grant {
+                    session: row.id.clone(),
+                    services: services.clone(),
+                },
+                &folder.join("google.jsonl"),
+            ));
+            let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
+            env.push(("JARDIN_GOOGLE".into(), names.join(",")));
+            env.push((
                 "PI_GOOGLE_EXT".into(),
                 self.opts.pi_google_ext.to_string_lossy().into_owned(),
-            ),
-        ];
-        if services.contains(&Service::Drive) {
-            let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
-            env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+            ));
+            if services.contains(&Service::Drive) {
+                let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
+                env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+            }
         }
-        Ok((b, env))
+        if !self.opts.pi_sessions_ext.is_file() {
+            return Err(ApiError::bad_request(format!(
+                "pi's extension for connected sessions isn't at {} (run the server with nix run .#serve)",
+                self.opts.pi_sessions_ext.display()
+            )));
+        }
+        env.push((
+            "PI_SESSIONS_EXT".into(),
+            self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
+        ));
+        // A socket left from before (the session can't be running) goes first.
+        let old = lock(&self.sockets).remove(&row.id);
+        if let Some(s) = old {
+            s.stop().await;
+        }
+        let path = folder.join("jardin.sock");
+        let s = sock::SessionSocket::start(&path, app).map_err(|e| {
+            ApiError::bad_request(format!("The session's Jardin socket didn't open: {e:#}"))
+        })?;
+        env.push(("JARDIN_SOCK".into(), path.to_string_lossy().into_owned()));
+        Ok((s, env))
     }
 
     fn write_mounts(&self, row: &SessionRow) -> ApiResult<Vec<(String, String)>> {
@@ -1347,10 +1372,10 @@ impl Code {
             );
             g.stop().await;
         }
-        // No more access tokens for it.
-        let broker = lock(&self.brokers).remove(&t.sid);
-        if let Some(b) = broker {
-            b.stop().await;
+        // Its Jardin socket closes: no more access tokens or messages for it.
+        let socket = lock(&self.sockets).remove(&t.sid);
+        if let Some(s) = socket {
+            s.stop().await;
         }
         if let Some(w) = lock(&t.watch).take() {
             if tokio::task::try_id() != Some(w.id()) {
@@ -1897,7 +1922,9 @@ impl Code {
             return Err(ApiError::bad_request("not terminal input"));
         }
         let t = self.running_term(input.session())?;
-        t.write(input, Written::AsIs).await.map_err(bad)
+        t.write(input, Written::AsIs).await.map_err(bad)?;
+        self.human_input(&t.sid);
+        Ok(())
     }
 
     /// Your message from the chat view, into the agent's prompt: pasted (as a terminal pastes,
@@ -1920,7 +1947,9 @@ impl Code {
                 ));
             }
         }
-        t.write(input, Written::Message(bytes)).await.map_err(bad)
+        t.write(input, Written::Message(bytes)).await.map_err(bad)?;
+        self.human_input(&t.sid);
+        Ok(())
     }
 
     /// A click on one of the options agy shows: the arrow keys from the highlighted one to it,
@@ -1956,7 +1985,9 @@ impl Code {
             .map(|_| arrow(moves < 0, app))
             .collect();
         keys.push(b"\r".to_vec());
-        t.write(input, Written::Keys(keys)).await.map_err(bad)
+        t.write(input, Written::Keys(keys)).await.map_err(bad)?;
+        self.human_input(&t.sid);
+        Ok(())
     }
 
     pub fn resize(&self, sid: &str, cols: u16, rows: u16) {

@@ -424,7 +424,8 @@ fn normalise(p: &Path) -> PathBuf {
 
 /// What a session runs with, shown in its top bar ("Runs with"): the choices made for it in
 /// advance, so none of them is a hidden one. `drive_access`: what the Drive sign-in allows now
-/// (`full`, `read-only`, ...), for a pi session with Drive on.
+/// (`full`, `read-only`, ...), for a pi session with Drive on. `links`: the sessions you
+/// connected it to (peers.rs).
 #[allow(clippy::too_many_arguments)]
 pub fn declared(
     row: &SessionRow,
@@ -432,6 +433,7 @@ pub fn declared(
     nix_daemon: bool,
     local_ports: &[u16],
     drive_access: Option<&str>,
+    links: &[Value],
 ) -> Value {
     let agy = row.agent == "agy";
     let pi = !agy;
@@ -455,6 +457,10 @@ pub fn declared(
         "local_ports": if agy { Vec::new() } else { local_ports.to_vec() },
         "mcp": if row.colab { vec!["colab"] } else { Vec::<&str>::new() },
         "google": google,
+        // pi: a socket to this server while it runs (messages, Google's tokens), and the
+        // sessions it may message.
+        "socket": pi,
+        "connected": links.iter().map(|l| json!({"id": l["id"], "title": l["title"]})).collect::<Vec<_>>(),
         "instructions_file": instructions_file(&row.agent),
     })
 }

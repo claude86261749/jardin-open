@@ -1,5 +1,11 @@
 //! The code sessions' HTTP routes (`/api/code*`), as the Python server had them, plus
-//! `GET /api/code/sessions/{sid}/inputs` (the input ledger). The terminal's WebSocket
+//! `GET /api/code/sessions/{sid}/inputs` (the input ledger), and connected sessions (peers.rs):
+//!
+//! ```text
+//! POST   /api/code/sessions/{sid}/links {session}        connect two pi sessions
+//! DELETE /api/code/sessions/{sid}/links/{other}          disconnect them (their messages go)
+//! GET    /api/code/sessions/{sid}/messages?with=&limit=  the messages between them
+//! ``` The terminal's WebSocket
 //! (`/ws/term/{sid}`) is the server crate's: it is the only place that can make the
 //! [`jardin_provenance::HumanInput`]s the terminal accepts.
 
@@ -89,6 +95,17 @@ struct SessionPatch {
     colab: Option<bool>,
     drive: Option<bool>,
     account: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Link {
+    session: String,
+}
+
+#[derive(Deserialize)]
+struct With {
+    with: String,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -183,6 +200,12 @@ pub fn routes(code: Arc<Code>) -> Router {
             "/api/code/sessions/{sid}/alarms/{aid}",
             axum::routing::delete(alarm_off),
         )
+        .route("/api/code/sessions/{sid}/links", post(connect))
+        .route(
+            "/api/code/sessions/{sid}/links/{other}",
+            axum::routing::delete(disconnect),
+        )
+        .route("/api/code/sessions/{sid}/messages", get(messages))
         .route("/api/code/accounts/import", post(import_signin))
         .route(
             "/api/code/accounts/{aid}",
@@ -279,6 +302,22 @@ async fn alarm_off(State(c): S, Path((sid, aid)): Path<(String, String)>) -> J {
     c.summary(&sid)?;
     c.alarm_off(&sid, &aid)?;
     ok(c.summary(&sid)?)
+}
+
+/// Connecting sessions is yours: only here, from a signed-in browser (or your key).
+async fn connect(State(c): S, Path(sid): Path<String>, Body(b): Body<Link>) -> J {
+    ok(blocking(&c, move |c| c.connect(&sid, b.session.trim())).await?)
+}
+
+async fn disconnect(State(c): S, Path((sid, other)): Path<(String, String)>) -> J {
+    ok(blocking(&c, move |c| c.disconnect(&sid, &other)).await?)
+}
+
+async fn messages(State(c): S, Path(sid): Path<String>, Query(q): Query<With>) -> J {
+    ok(blocking(&c, move |c| {
+        c.messages_between(&sid, q.with.trim(), q.limit.unwrap_or(300))
+    })
+    .await?)
 }
 
 async fn stop_session(State(c): S, Path(sid): Path<String>) -> J {

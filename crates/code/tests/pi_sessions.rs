@@ -91,13 +91,13 @@ import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
     ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR",
-     "JARDIN_GOOGLE_SOCK", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT")}))
+     "JARDIN_SOCK", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT")}))
 # As pi's Google extension does: access tokens from the session's socket, for each service on.
-if os.environ.get("JARDIN_GOOGLE_SOCK"):
+if os.environ.get("JARDIN_GOOGLE"):
     import socket
     got = {}
     for svc in ("drive", "colab", "gmail"):
-        c = socket.socket(socket.AF_UNIX); c.connect(os.environ["JARDIN_GOOGLE_SOCK"])
+        c = socket.socket(socket.AF_UNIX); c.connect(os.environ["JARDIN_SOCK"])
         c.sendall(("GET /v1/token/%s HTTP/1.1\r\nHost: jardin\r\nConnection: close\r\n\r\n" % svc).encode())
         data = b""
         while True:
@@ -171,10 +171,12 @@ fn world() -> World {
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(root.join("pi"), "not really pi").unwrap();
     std::fs::write(root.join("pi_live.ts"), "// the extension").unwrap();
+    std::fs::write(root.join("pi_sessions.ts"), "// connected sessions").unwrap();
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
         pi_google_ext: root.join("pi_google.ts"),
+        pi_sessions_ext: root.join("pi_sessions.ts"),
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
@@ -326,6 +328,16 @@ async fn a_pi_session_from_start_to_stop() {
     .await;
     assert_eq!(env["JARDIN_PI_PORTS"], "8080,11434");
     assert_eq!(env["JARDIN_NIX_DAEMON"], "0");
+    // Its own socket to the server, for messages with connected sessions; no Google unless on.
+    assert_eq!(
+        env["JARDIN_SOCK"],
+        json!(folder.join("jardin.sock").to_string_lossy())
+    );
+    assert_eq!(
+        env["PI_SESSIONS_EXT"],
+        json!(w.root.join("pi_sessions.ts").to_string_lossy())
+    );
+    assert_eq!(env["JARDIN_GOOGLE"], Value::Null);
     assert_eq!(env["AGY_PR_DIR"], "/run/pr");
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
     until(15, "pi idle", || {
@@ -853,8 +865,8 @@ async fn a_pi_session_with_google_gets_access_tokens_only() {
             .and_then(|t| serde_json::from_str(&t).ok())
     })
     .await;
-    let sock = folder.join("google.sock");
-    assert_eq!(env["JARDIN_GOOGLE_SOCK"], json!(sock.to_string_lossy()));
+    let sock = folder.join("jardin.sock");
+    assert_eq!(env["JARDIN_SOCK"], json!(sock.to_string_lossy()));
     assert_eq!(env["JARDIN_GOOGLE"], "drive,colab");
     assert_eq!(env["JARDIN_GOOGLE_DRIVE_ACCESS"], "full");
     assert_eq!(
@@ -923,4 +935,325 @@ async fn a_pi_session_with_google_gets_access_tokens_only() {
     assert!(e.detail.contains("has no Google sign-in"), "{}", e.detail);
     assert!(!sock.exists());
     assert!(code.update(&sid, None, Some(true), None).is_err());
+}
+
+/// One request over a session's Jardin socket, as its extension makes it: (status, JSON).
+async fn over_socket(sock: &Path, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::UnixStream::connect(sock).await.unwrap();
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: jardin\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let status: u16 = text[9..12].parse().unwrap();
+    let json = text
+        .split_once("\r\n\r\n")
+        .and_then(|(_, b)| serde_json::from_str(b).ok())
+        .unwrap_or(Value::Null);
+    (status, json)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connected_sessions_message_each_other() {
+    let w = world();
+    let code = w.code.clone();
+    let acct = code
+        .import_account(
+            &pi_folder(&w.root).to_string_lossy(),
+            None,
+            "Mine",
+            Some("pi"),
+        )
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    let mk = |title: &str| {
+        code.create(title, &[], false, false, Some("proj"), Some(&aid), "pi")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (a, b) = (mk("Frontend"), mk("Backend"));
+    let dir = |sid: &str| w.root.join("data/code/sessions").join(sid);
+    let (sock_a, sock_b) = (dir(&a).join("jardin.sock"), dir(&b).join("jardin.sock"));
+
+    // Only pi sessions, not one to itself; an unknown session isn't one.
+    assert!(code.connect(&a, &a).is_err());
+    assert!(code.connect(&a, "ffffffff").is_err());
+
+    // A runs, connected to nothing: it sees no session and can message none.
+    code.start(&a, 120, 36).await.unwrap();
+    until(10, "A's socket", || sock_a.exists().then_some(())).await;
+    let (st, v) = over_socket(&sock_a, "GET", "/v1/peers", None).await;
+    assert_eq!((st, v), (200, json!({"peers": []})));
+    let (st, v) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": "hello?"})),
+    )
+    .await;
+    assert_eq!(st, 403, "{v}");
+    assert!(
+        v["detail"]
+            .as_str()
+            .unwrap()
+            .contains("only the user can connect")
+    );
+
+    // Connected while A runs: A's waiting extension hears of it at once.
+    let (_, first) = over_socket(&sock_a, "GET", "/v1/inbox?wait=0", None).await;
+    let known = first["version"].as_str().unwrap().to_string();
+    let waiting = {
+        let sock_a = sock_a.clone();
+        tokio::spawn(async move {
+            let t = std::time::Instant::now();
+            let r = over_socket(
+                &sock_a,
+                "GET",
+                &format!("/v1/inbox?wait=20&known={known}"),
+                None,
+            )
+            .await;
+            (t.elapsed(), r)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let s = code.connect(&a, &b).unwrap();
+    assert_eq!(s["links"][0]["id"], json!(b));
+    assert_eq!(
+        s["declared"]["connected"],
+        json!([{"id": b, "title": "Backend"}])
+    );
+    let (took, (st, v)) = waiting.await.unwrap();
+    assert_eq!(st, 200);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(v["peers"][0]["title"], "Backend");
+    assert_eq!(v["peers"][0]["running"], false);
+    assert_eq!(v["messages"], json!([]));
+
+    // A message to B, which is stopped: it waits for B, without control characters.
+    let (st, v) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": "Which port does the API\u{1b}[31m use?"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["running"], false);
+    assert_eq!(code.summary(&b).unwrap()["links"][0]["waiting_in"], 1);
+    assert_eq!(code.summary(&a).unwrap()["links"][0]["waiting_out"], 1);
+
+    // B starts: its extension gets the message, may wake it, and says it took it.
+    code.start(&b, 120, 36).await.unwrap();
+    until(10, "B's socket", || sock_b.exists().then_some(())).await;
+    let (_, v) = over_socket(&sock_b, "GET", "/v1/inbox?wait=0", None).await;
+    assert_eq!(v["wake"], true);
+    assert_eq!(v["peers"][0]["title"], "Frontend");
+    assert_eq!(v["peers"][0]["running"], true);
+    let m = &v["messages"][0];
+    assert_eq!(
+        (m["from"].clone(), m["title"].clone()),
+        (json!(a), json!("Frontend"))
+    );
+    assert_eq!(m["text"], "Which port does the API[31m use?");
+    let (st, _) = over_socket(
+        &sock_b,
+        "POST",
+        "/v1/inbox/ack",
+        Some(json!({"ids": [m["id"]]})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(code.summary(&b).unwrap()["links"][0]["waiting_in"], 0);
+    let known_b = v["version"].as_str().unwrap().to_string();
+
+    // B waits; A's reply-to-come arrives at once. B can't take A's messages for itself twice,
+    // nor anyone else's: an ack of a message that isn't its own does nothing.
+    let waiting = {
+        let sock_b = sock_b.clone();
+        let known_b = known_b.clone();
+        tokio::spawn(async move {
+            let t = std::time::Instant::now();
+            let r = over_socket(
+                &sock_b,
+                "GET",
+                &format!("/v1/inbox?wait=20&known={known_b}"),
+                None,
+            )
+            .await;
+            (t.elapsed(), r)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (st, _) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": "Also: which version?"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (took, (_, v)) = waiting.await.unwrap();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(v["messages"][0]["text"], "Also: which version?");
+    let id2 = v["messages"][0]["id"].clone();
+    over_socket(
+        &sock_a,
+        "POST",
+        "/v1/inbox/ack",
+        Some(json!({"ids": [id2]})),
+    )
+    .await;
+    assert_eq!(
+        code.summary(&b).unwrap()["links"][0]["waiting_in"],
+        1,
+        "A can't take B's messages"
+    );
+    over_socket(
+        &sock_b,
+        "POST",
+        "/v1/inbox/ack",
+        Some(json!({"ids": [id2]})),
+    )
+    .await;
+    // B replies.
+    let (st, v) = over_socket(
+        &sock_b,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": a, "text": "8080, v2"})),
+    )
+    .await;
+    assert_eq!((st, v["running"].clone()), (200, json!(true)));
+    let (_, v) = over_socket(&sock_a, "GET", "/v1/inbox?wait=0", None).await;
+    assert_eq!(v["messages"][0]["text"], "8080, v2");
+
+    // You read everything between them.
+    let h = code.messages_between(&a, &b, 100).unwrap();
+    assert_eq!(h["connected"], true);
+    let texts: Vec<&str> = h["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Which port does the API[31m use?",
+            "Also: which version?",
+            "8080, v2"
+        ]
+    );
+
+    // Too long, or empty: refused.
+    let (st, _) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": "x".repeat(33 * 1024)})),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let (st, _) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": " \u{7} "})),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let (st, _) = over_socket(&sock_a, "POST", "/v1/send", Some(json!({"nope": 1}))).await;
+    assert_eq!(st, 422);
+
+    // Two agents can't keep each other running without you: after enough deliveries since your
+    // last input, B's messages no longer wake it; your input lets them wake it again.
+    until(15, "B idle", || {
+        (code.summary(&b).unwrap()["screen"]["state"] == "idle").then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut woke = 0;
+    for i in 0..30 {
+        let (st, v) = over_socket(
+            &sock_a,
+            "POST",
+            "/v1/send",
+            Some(json!({"to": b, "text": format!("ping {i}")})),
+        )
+        .await;
+        if st == 429 {
+            break; // at most 30 a minute
+        }
+        let (_, v2) = over_socket(&sock_b, "GET", "/v1/inbox?wait=0", None).await;
+        assert_eq!(v2["messages"][0]["id"], v["id"]);
+        if v2["wake"] == true {
+            woke += 1;
+        }
+        over_socket(
+            &sock_b,
+            "POST",
+            "/v1/inbox/ack",
+            Some(json!({"ids": [v["id"]]})),
+        )
+        .await;
+    }
+    assert_eq!(woke, 25 - 2, "2 woke it before");
+    assert_eq!(code.summary(&b).unwrap()["wake_paused"], true);
+    let (st, v) = over_socket(
+        &sock_a,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": b, "text": "one more"})),
+    )
+    .await;
+    assert_eq!(st, 429, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("a minute"));
+    code.send_message(minter().mint(&b, InputClass::Message, b"carry on".to_vec(), "ui-test"))
+        .await
+        .unwrap();
+    assert_eq!(code.summary(&b).unwrap()["wake_paused"], false);
+
+    // Disconnected (while both run): no more messages either way, theirs deleted, and B's
+    // extension hears of it.
+    let s = code.disconnect(&b, &a).unwrap();
+    assert_eq!(s["links"], json!([]));
+    let (st, _) = over_socket(
+        &sock_b,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": a, "text": "still there?"})),
+    )
+    .await;
+    assert_eq!(st, 403);
+    let (_, v) = over_socket(
+        &sock_b,
+        "GET",
+        &format!("/v1/inbox?wait=5&known={known_b}"),
+        None,
+    )
+    .await;
+    assert_eq!(v["peers"], json!([]));
+    assert_eq!(
+        code.messages_between(&a, &b, 100).unwrap(),
+        json!({"connected": false, "messages": []})
+    );
+    assert!(code.disconnect(&a, &b).is_err());
+
+    // Stopped: the sockets are gone. A deleted session takes its connections with it.
+    code.connect(&a, &b).unwrap();
+    code.stop(&a, "Stopped by you").await;
+    code.stop(&b, "Stopped by you").await;
+    assert!(!sock_a.exists() && !sock_b.exists());
+    code.delete(&b, true).await.unwrap();
+    assert_eq!(code.summary(&a).unwrap()["links"], json!([]));
 }
