@@ -150,6 +150,7 @@
               [ -f ./agents/pi_live.ts ] && agents=$PWD/agents
               export JARDIN_UI="''${JARDIN_UI:-$ui}"
               export JARDIN_PI_LIVE_EXT="''${JARDIN_PI_LIVE_EXT:-$agents/pi_live.ts}"
+              export JARDIN_PI_GOOGLE_EXT="''${JARDIN_PI_GOOGLE_EXT:-$agents/pi_google.ts}"
               exec ${server}/bin/jardin "$@"
             '';
           };

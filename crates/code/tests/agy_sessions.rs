@@ -126,6 +126,7 @@ fn world(trust: bool) -> World {
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
+        pi_google_ext: root.join("pi_google.ts"),
         agy_bin: Some(agy),
         pi_bin: None,
         agy_launcher: launcher.to_string_lossy().into_owned(),
@@ -196,7 +197,8 @@ async fn an_agy_session_behind_its_guard() {
 
     // Accounts: the sign-in imported as an account; the same email again is the same account.
     assert!(
-        code.create("", &[], false, Some("p"), None, "agy").is_err(),
+        code.create("", &[], false, false, Some("p"), None, "agy")
+            .is_err(),
         "no session before signing in"
     );
     let a = code
@@ -227,7 +229,7 @@ async fn an_agy_session_behind_its_guard() {
     code.create_project("proj", "a demo", &[]).unwrap();
     std::fs::write(w.root.join("colab.json"), "{}").unwrap();
     let s = code
-        .create("", &[], true, Some("proj"), None, "agy")
+        .create("", &[], true, false, Some("proj"), None, "agy")
         .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
     let folder = w.root.join("data/code/sessions").join(&sid);
@@ -320,7 +322,7 @@ async fn an_agy_session_behind_its_guard() {
 
     // Only one session at a time here (code_max_running 1).
     let other = code
-        .create("", &[], false, Some("proj"), None, "agy")
+        .create("", &[], false, false, Some("proj"), None, "agy")
         .unwrap();
     let e = code
         .start(other["id"].as_str().unwrap(), 120, 36)
@@ -461,7 +463,7 @@ async fn an_agy_session_behind_its_guard() {
     code.stop(&sid, "Stopped by you").await;
 
     // Colab off again: its MCP server and allow rule taken out, the trusted folder kept.
-    code.update(&sid, None, Some(false)).unwrap();
+    code.update(&sid, None, Some(false), None).unwrap();
     code.start(&sid, 120, 36).await.unwrap();
     until(10, "Colab off", || {
         let m: Value = serde_json::from_str(
@@ -489,7 +491,7 @@ async fn an_unchecked_agy_is_refused() {
         .unwrap();
     code.create_project("proj", "", &[]).unwrap();
     let s = code
-        .create("", &[], false, Some("proj"), None, "agy")
+        .create("", &[], false, false, Some("proj"), None, "agy")
         .unwrap();
     let e = code
         .start(s["id"].as_str().unwrap(), 120, 36)

@@ -16,6 +16,10 @@
 //! were running when the server stopped stay stopped. What each session runs with (agy approving
 //! its own actions, the trusted folder, its network) is declared in its summary, and what the
 //! agent recorded receiving is checked against the ledger ([`jardin_provenance::reconcile`]).
+//!
+//! A pi session can have Google Drive (Jardin's tools) and Colab (Google's MCP server) on: it
+//! then gets a token socket of its own while it runs ([`jardin_google::Broker`]), where it asks
+//! for short-lived access tokens; the Google sign-ins stay with the server.
 
 pub mod accounts;
 mod adapters;
@@ -103,6 +107,9 @@ pub struct CodeOptions {
     pub data: PathBuf,
     /// pi's extension that writes what pi is doing to a live file (agents/pi_live.ts).
     pub pi_live_ext: PathBuf,
+    /// pi's extension with Google Drive's tools and Colab's MCP server, for sessions with them
+    /// on (agents/pi_google.ts).
+    pub pi_google_ext: PathBuf,
     /// The agy binary whose sha256 is checked against the guard's verified builds; the sandbox is
     /// told to run exactly it (JARDIN_AGY_BIN).
     pub agy_bin: Option<PathBuf>,
@@ -129,6 +136,8 @@ impl CodeOptions {
             data: data.to_path_buf(),
             pi_live_ext: var("JARDIN_PI_LIVE_EXT", "JARDIN_PI_LIVE_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_live.ts")),
+            pi_google_ext: var("JARDIN_PI_GOOGLE_EXT", "JARDIN_PI_GOOGLE_EXT")
+                .unwrap_or_else(|| PathBuf::from("agents/pi_google.ts")),
             agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
@@ -179,6 +188,10 @@ pub struct Code {
     terms: Mutex<HashMap<String, Arc<Term>>>,
     signin: Mutex<Signin>,
     agy_check: Mutex<Option<Value>>,
+    /// The Google sign-ins (the server links them; tests may not).
+    google: std::sync::OnceLock<Arc<jardin_google::Google>>,
+    /// The token sockets of running pi sessions with Drive or Colab on.
+    brokers: Mutex<HashMap<String, jardin_google::Broker>>,
     me: Weak<Code>,
 }
 
@@ -223,6 +236,8 @@ impl Code {
             terms: Mutex::new(HashMap::new()),
             signin: Mutex::new(Signin::default()),
             agy_check: Mutex::new(None),
+            google: std::sync::OnceLock::new(),
+            brokers: Mutex::new(HashMap::new()),
             me: me.clone(),
         });
         code.migrate_old_signin()?;
@@ -260,6 +275,42 @@ impl Code {
 
     fn arc(&self) -> Arc<Code> {
         self.me.upgrade().expect("Code lives in an Arc")
+    }
+
+    /// The Google sign-ins pi sessions with Drive or Colab on get their access tokens from.
+    pub fn link_google(&self, google: Arc<jardin_google::Google>) {
+        let _ = self.google.set(google);
+    }
+
+    fn google(&self) -> Option<&Arc<jardin_google::Google>> {
+        self.google.get()
+    }
+
+    /// Whether a new pi session starts with Drive, and with Colab, on (Settings › Accounts ›
+    /// Google; never without a sign-in for it).
+    pub fn google_defaults(&self) -> (bool, bool) {
+        self.google()
+            .map(|g| g.session_defaults())
+            .unwrap_or((false, false))
+    }
+
+    /// Whether a service has a sign-in sessions can use.
+    fn google_available(&self, service: jardin_google::Service) -> bool {
+        self.google().is_some_and(|g| g.available(service))
+    }
+
+    /// The Google services a session has on.
+    fn google_services(row: &SessionRow) -> Vec<jardin_google::Service> {
+        let mut out = Vec::new();
+        if row.agent == "pi" {
+            if row.drive {
+                out.push(jardin_google::Service::Drive);
+            }
+            if row.colab {
+                out.push(jardin_google::Service::Colab);
+            }
+        }
+        out
     }
 
     // ------------------------------------------------------------ what is there
@@ -412,6 +463,14 @@ impl Code {
                 .is_file()
                 .into(),
         );
+        // pi's Google services: whether each has a sign-in now (Settings › Accounts › Google).
+        d.insert(
+            "google".into(),
+            json!({
+                "drive": self.google_available(jardin_google::Service::Drive),
+                "colab": self.google_available(jardin_google::Service::Colab),
+            }),
+        );
         let cwd = self.cwd(&row);
         d.insert("cwd".into(), cwd.to_string_lossy().into());
         let ports = row
@@ -419,9 +478,13 @@ impl Code {
             .as_deref()
             .map(|a| self.accounts.local_ports(a))
             .unwrap_or_default();
+        let drive_access = self
+            .google()
+            .and_then(|g| g.drive_access())
+            .map(|a| a.as_str());
         d.insert(
             "declared".into(),
-            setup::declared(&row, &cwd, self.nix_daemon(), &ports),
+            setup::declared(&row, &cwd, self.nix_daemon(), &ports, drive_access),
         );
         d.insert("alarms".into(), self.alarms_json(sid));
         Ok(Value::Object(d))
@@ -562,11 +625,15 @@ impl Code {
 
     // ------------------------------------------------------------ sessions
 
+    /// A new session. `colab`: agy's Colab access (its credential file), or for pi, Colab's MCP
+    /// with access tokens from the server; `drive`: pi's Google Drive tools.
+    #[allow(clippy::too_many_arguments)]
     pub fn create(
         &self,
         title: &str,
         repos: &[Value],
         colab: bool,
+        drive: bool,
         project: Option<&str>,
         account: Option<&str>,
         agent: &str,
@@ -591,7 +658,20 @@ impl Code {
                 self.accounts.kind(Some(&aid)).as_str()
             )));
         }
-        let colab = colab && kind == Kind::Agy; // Colab's MCP is agy's (Google's credential)
+        let drive = drive && kind == Kind::Pi; // Jardin's Drive tools are pi's
+        if kind == Kind::Pi {
+            for (on, service) in [
+                (drive, jardin_google::Service::Drive),
+                (colab, jardin_google::Service::Colab),
+            ] {
+                if on && !self.google_available(service) {
+                    return Err(ApiError::bad_request(format!(
+                        "{} has no Google sign-in yet (Settings › Accounts › Google)",
+                        service.name()
+                    )));
+                }
+            }
+        }
         let project = project
             .filter(|p| !p.is_empty())
             .ok_or_else(|| ApiError::bad_request("Choose the session's project"))?;
@@ -619,9 +699,9 @@ impl Code {
         let now = jardin_core::time::now();
         let t = title.trim();
         self.db.exec(
-            "insert into code_sessions(id, title, title_auto, created, updated, repos, colab, state, project, account, agent) \
-             values(?,?,?,?,?,?,?, 'stopped', ?, ?, ?)",
-            jardin_store::params![sid, if t.is_empty() { "New session" } else { t }, i64::from(t.is_empty()), now, now, "[]", i64::from(colab), project, aid, agent],
+            "insert into code_sessions(id, title, title_auto, created, updated, repos, colab, drive, state, project, account, agent) \
+             values(?,?,?,?,?,?,?,?, 'stopped', ?, ?, ?)",
+            jardin_store::params![sid, if t.is_empty() { "New session" } else { t }, i64::from(t.is_empty()), now, now, "[]", i64::from(colab), i64::from(drive), project, aid, agent],
         )?;
         let made = (|| -> ApiResult<()> {
             for r in repos {
@@ -742,8 +822,31 @@ impl Code {
         setup::image(&row, &self.cwd(&row), &ws, path)
     }
 
-    pub fn update(&self, sid: &str, title: Option<&str>, colab: Option<bool>) -> ApiResult<Value> {
-        self.row(sid)?;
+    /// Changes a session's title, and what it has on (from its next start): agy's or pi's Colab,
+    /// pi's Drive. Switching a Google service on needs a sign-in for it.
+    pub fn update(
+        &self,
+        sid: &str,
+        title: Option<&str>,
+        colab: Option<bool>,
+        drive: Option<bool>,
+    ) -> ApiResult<Value> {
+        let row = self.row(sid)?;
+        if row.agent == "pi" {
+            for (on, service) in [
+                (drive, jardin_google::Service::Drive),
+                (colab, jardin_google::Service::Colab),
+            ] {
+                if on == Some(true) && !self.google_available(service) {
+                    return Err(ApiError::bad_request(format!(
+                        "{} has no Google sign-in yet (Settings › Accounts › Google)",
+                        service.name()
+                    )));
+                }
+            }
+        } else if drive == Some(true) {
+            return Err(ApiError::bad_request("Google Drive's tools are pi's"));
+        }
         if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
             let t: String = t.chars().take(120).collect();
             db::set(
@@ -754,6 +857,9 @@ impl Code {
         }
         if let Some(c) = colab {
             db::set(&self.db, sid, &[("colab", i64::from(c).into())])?;
+        }
+        if let Some(d) = drive {
+            db::set(&self.db, sid, &[("drive", i64::from(d).into())])?;
         }
         self.summary(sid)
     }
@@ -864,6 +970,7 @@ impl Code {
         };
 
         let mut guard = None;
+        let mut broker = None;
         let program;
         if agent == "pi" {
             let p = self.pi();
@@ -915,6 +1022,14 @@ impl Code {
             ));
             if let Some(pi) = &self.opts.pi_bin {
                 env.push(("JARDIN_PI_BIN".into(), pi.to_string_lossy().into()));
+            }
+            if let Some(row) = &row {
+                let services = Self::google_services(row);
+                if !services.is_empty() {
+                    let (b, vars) = self.open_broker(row, &folder, services).await?;
+                    env.extend(vars);
+                    broker = Some(b);
+                }
             }
         } else {
             let a = self.agy();
@@ -1019,12 +1134,18 @@ impl Code {
                 if let Some(g) = guard {
                     g.stop().await;
                 }
+                if let Some(b) = broker {
+                    b.stop().await;
+                }
                 return Err(ApiError::bad_request(format!(
                     "The session didn't start: {e:#}"
                 )));
             }
         };
         *t.guard.lock().await = guard;
+        if let Some(b) = broker {
+            lock(&self.brokers).insert(sid.to_string(), b);
+        }
         lock(&self.terms).insert(sid.to_string(), t.clone());
         if let Some(row) = &row {
             if row.ledger_since.is_none() {
@@ -1045,6 +1166,73 @@ impl Code {
         let task = tokio::spawn(self.arc().watch(t.clone()));
         *lock(&t.watch) = Some(task);
         Ok(json!({"ok": true}))
+    }
+
+    /// A pi session's token socket, for the Google services it has on, and what its sandbox is
+    /// told about it (pi-sandbox.sh mounts the socket and loads pi's Google extension). Each
+    /// service needs a sign-in now: a session with one on doesn't start without it.
+    async fn open_broker(
+        &self,
+        row: &SessionRow,
+        folder: &Path,
+        services: Vec<jardin_google::Service>,
+    ) -> ApiResult<(jardin_google::Broker, Vec<(String, String)>)> {
+        use jardin_google::Service;
+        let google = self.google().ok_or_else(|| {
+            ApiError::bad_request("Google Drive and Colab aren't available in this server")
+        })?;
+        for s in &services {
+            if !google.available(*s) {
+                return Err(ApiError::bad_request(format!(
+                    "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
+                    s.name()
+                )));
+            }
+        }
+        if !self.opts.pi_google_ext.is_file() {
+            return Err(ApiError::bad_request(format!(
+                "pi's Google extension isn't at {} (run the server with nix run .#serve)",
+                self.opts.pi_google_ext.display()
+            )));
+        }
+        // A socket left from before (the session can't be running) goes first.
+        let old = lock(&self.brokers).remove(&row.id);
+        if let Some(b) = old {
+            b.stop().await;
+        }
+        let sock = folder.join("google.sock");
+        let b = jardin_google::Broker::start(
+            google.clone(),
+            &sock,
+            &folder.join("google.jsonl"),
+            jardin_google::Grant {
+                session: row.id.clone(),
+                services: services.clone(),
+            },
+        )
+        .await
+        .map_err(|e| {
+            ApiError::bad_request(format!(
+                "The session's Google token socket didn't open: {e:#}"
+            ))
+        })?;
+        let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
+        let mut env = vec![
+            (
+                "JARDIN_GOOGLE_SOCK".into(),
+                sock.to_string_lossy().into_owned(),
+            ),
+            ("JARDIN_GOOGLE".into(), names.join(",")),
+            (
+                "PI_GOOGLE_EXT".into(),
+                self.opts.pi_google_ext.to_string_lossy().into_owned(),
+            ),
+        ];
+        if services.contains(&Service::Drive) {
+            let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
+            env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+        }
+        Ok((b, env))
     }
 
     fn write_mounts(&self, row: &SessionRow) -> ApiResult<Vec<(String, String)>> {
@@ -1158,6 +1346,11 @@ impl Code {
                 g.summary().to_string(),
             );
             g.stop().await;
+        }
+        // No more access tokens for it.
+        let broker = lock(&self.brokers).remove(&t.sid);
+        if let Some(b) = broker {
+            b.stop().await;
         }
         if let Some(w) = lock(&t.watch).take() {
             if tokio::task::try_id() != Some(w.id()) {

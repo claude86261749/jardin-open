@@ -66,8 +66,11 @@ struct NewSession {
     title: String,
     #[serde(default)]
     repos: Vec<Value>,
-    #[serde(default)]
-    colab: bool,
+    /// agy's Colab access, or pi's Colab MCP; when not given, a pi session gets what Settings ›
+    /// Accounts › Google says new sessions start with.
+    colab: Option<bool>,
+    /// pi's Google Drive tools; the same default.
+    drive: Option<bool>,
     project: Option<String>,
     account: Option<String>,
     #[serde(default = "agy")]
@@ -84,6 +87,7 @@ struct NewSession {
 struct SessionPatch {
     title: Option<String>,
     colab: Option<bool>,
+    drive: Option<bool>,
     account: Option<String>,
 }
 
@@ -204,13 +208,19 @@ async fn overview(State(c): S) -> J {
 }
 
 async fn create_session(State(c): S, Body(b): Body<NewSession>) -> J {
-    let (title, repos, colab, project, account, agent) =
-        (b.title, b.repos, b.colab, b.project, b.account, b.agent);
+    let (title, repos, project, account, agent) = (b.title, b.repos, b.project, b.account, b.agent);
+    let (colab, drive) = (b.colab, b.drive);
     let s = blocking(&c, move |c| {
+        let (drive_default, colab_default) = if agent == "pi" {
+            c.google_defaults()
+        } else {
+            (false, false)
+        };
         c.create(
             &title,
             &repos,
-            colab,
+            colab.unwrap_or(colab_default),
+            drive.unwrap_or(drive_default),
             project.as_deref(),
             account.as_deref(),
             &agent,
@@ -243,7 +253,7 @@ async fn update_session(State(c): S, Path(sid): Path<String>, Body(b): Body<Sess
             if let Some(a) = &b.account {
                 c.set_account(&sid, a)?;
             }
-            c.update(&sid, b.title.as_deref(), b.colab)
+            c.update(&sid, b.title.as_deref(), b.colab, b.drive)
         })
         .await?
     };

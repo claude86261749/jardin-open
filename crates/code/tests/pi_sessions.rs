@@ -90,7 +90,24 @@ const FAKE_PI: &str = r#"
 import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
-    ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR")}))
+    ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR",
+     "JARDIN_GOOGLE_SOCK", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT")}))
+# As pi's Google extension does: access tokens from the session's socket, for each service on.
+if os.environ.get("JARDIN_GOOGLE_SOCK"):
+    import socket
+    got = {}
+    for svc in ("drive", "colab", "gmail"):
+        c = socket.socket(socket.AF_UNIX); c.connect(os.environ["JARDIN_GOOGLE_SOCK"])
+        c.sendall(("GET /v1/token/%s HTTP/1.1\r\nHost: jardin\r\nConnection: close\r\n\r\n" % svc).encode())
+        data = b""
+        while True:
+            part = c.recv(65536)
+            if not part:
+                break
+            data += part
+        head, _, body = data.partition(b"\r\n\r\n")
+        got[svc] = {"status": int(head.split()[1]), "body": json.loads(body or b"null")}
+    open(os.path.join(s, "fake-google.json"), "w").write(json.dumps(got))
 open(os.path.join(s, "fake-args.json"), "w").write(json.dumps(sys.argv[1:]))
 sessions = os.path.join(s, "state/pi-sessions"); live = os.path.join(s, "state/pi-live/live.json")
 sid = "01a2896a-38b6-7491-bb47-" + uuid.uuid4().hex[:12]
@@ -157,6 +174,7 @@ fn world() -> World {
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
+        pi_google_ext: root.join("pi_google.ts"),
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
@@ -261,23 +279,34 @@ async fn a_pi_session_from_start_to_stop() {
 
     // A project and a session in it.
     assert!(
-        code.create("t", &[], false, None, Some(&aid), "pi")
+        code.create("t", &[], false, false, None, Some(&aid), "pi")
             .is_err(),
         "a session needs a project"
     );
     code.create_project("proj", "", &[json!("demo")]).unwrap();
+    // Colab and Drive need a Google sign-in (this server has none).
+    for (colab, drive) in [(true, false), (false, true)] {
+        let e = code
+            .create("", &[], colab, drive, Some("proj"), Some(&aid), "pi")
+            .unwrap_err();
+        assert!(e.detail.contains("no Google sign-in"), "{}", e.detail);
+    }
     let s = code
         .create(
             "",
             &[json!({"name": "demo"})],
-            true,
+            false,
+            false,
             Some("proj"),
             Some(&aid),
             "pi",
         )
         .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
-    assert_eq!(s["colab"], 0, "Colab is agy's only");
+    assert_eq!(s["colab"], 0);
+    assert_eq!(s["drive"], 0);
+    assert_eq!(s["declared"]["google"], json!([]));
+    assert_eq!(s["declared"]["mcp"], json!([]));
     let d = &s["declared"];
     assert_eq!(d["agent"], "pi");
     assert_eq!(d["skip_permissions"], true);
@@ -458,6 +487,7 @@ async fn symlinks_the_agent_plants_are_not_followed() {
             "",
             &[json!({"name": "demo"})],
             false,
+            false,
             Some("proj"),
             Some(&aid),
             "pi",
@@ -524,7 +554,7 @@ async fn running_pi(w: &World) -> (String, PathBuf) {
     let aid = acct["id"].as_str().unwrap().to_string();
     code.create_project("proj", "", &[]).unwrap();
     let s = code
-        .create("", &[], false, Some("proj"), Some(&aid), "pi")
+        .create("", &[], false, false, Some("proj"), Some(&aid), "pi")
         .unwrap();
     let sid = s["id"].as_str().unwrap().to_string();
     code.start(&sid, 120, 36).await.unwrap();
@@ -714,4 +744,183 @@ async fn alarms_type_what_you_set_at_your_times() {
     assert_eq!(skipped["state"], "on", "a recurring alarm goes on");
     assert_eq!(skipped["fired"], 0);
     code.stop(&sid, "Stopped by you").await;
+}
+
+/// A stand-in for Google's token endpoint: every refresh token gets Drive's and Colab's scopes.
+async fn mock_google_token_endpoint() -> String {
+    use axum::routing::post;
+    let n = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let app = axum::Router::new().route(
+        "/token",
+        post(move |body: String| {
+            let n = n.clone();
+            async move {
+                assert!(body.contains("refresh_token=1%2F%2F0gTestRefresh"), "{body}");
+                let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                axum::Json(json!({
+                    "access_token": format!("ya29.session-{i}"), "expires_in": 3599, "token_type": "Bearer",
+                    "scope": "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/colaboratory"
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/token")
+}
+
+/// Every regular file under `dir`, as text (lossy).
+fn files_text(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        let t = e.file_type().unwrap();
+        if t.is_dir() {
+            files_text(&p, out);
+        } else if t.is_file() {
+            out.push((
+                p.clone(),
+                String::from_utf8_lossy(&std::fs::read(&p).unwrap()).into_owned(),
+            ));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pi_session_with_google_gets_access_tokens_only() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(
+            &pi_folder(&w.root).to_string_lossy(),
+            None,
+            "Mine",
+            Some("pi"),
+        )
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    std::fs::write(w.root.join("pi_google.ts"), "// the extension").unwrap();
+
+    // The server's Google sign-ins, with one for Drive and Colab (connected as in the UI).
+    let google = jardin_google::Google::with_endpoints(
+        jardin_store::Db::memory().unwrap(),
+        UiHub::new(),
+        jardin_google::Endpoints {
+            token: mock_google_token_endpoint().await,
+            drive_about: "http://127.0.0.1:9/none".into(),
+        },
+    )
+    .unwrap();
+    google
+        .add(jardin_google::SigninInput {
+            token: Some(
+                r#"{"access_token":"ya29.pasted","refresh_token":"1//0gTestRefresh"}"#.into(),
+            ),
+            label: Some("Drive".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    code.link_google(google.clone());
+    assert_eq!(
+        code.google_defaults(),
+        (false, false),
+        "off for new sessions unless you say"
+    );
+
+    let s = code
+        .create("", &[], true, true, Some("proj"), Some(&aid), "pi")
+        .unwrap();
+    let sid = s["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (s["colab"].clone(), s["drive"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(
+        s["declared"]["google"],
+        json!([{"service": "drive", "access": "full"}, {"service": "colab"}])
+    );
+    assert_eq!(s["declared"]["mcp"], json!(["colab"]));
+    assert_eq!(s["google"], json!({"drive": true, "colab": true}));
+
+    // Started: told where its socket is, what it has, and to load the extension.
+    code.start(&sid, 120, 36).await.unwrap();
+    let folder = w.root.join("data/code/sessions").join(&sid);
+    let env: Value = until(10, "the fake pi's env", || {
+        std::fs::read_to_string(folder.join("fake-env.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    })
+    .await;
+    let sock = folder.join("google.sock");
+    assert_eq!(env["JARDIN_GOOGLE_SOCK"], json!(sock.to_string_lossy()));
+    assert_eq!(env["JARDIN_GOOGLE"], "drive,colab");
+    assert_eq!(env["JARDIN_GOOGLE_DRIVE_ACCESS"], "full");
+    assert_eq!(
+        env["PI_GOOGLE_EXT"],
+        json!(w.root.join("pi_google.ts").to_string_lossy())
+    );
+
+    // From inside: an access token for each service it has, nothing for others, no refresh token.
+    let got: Value = until(10, "the tokens", || {
+        std::fs::read_to_string(folder.join("fake-google.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    })
+    .await;
+    assert_eq!(got["drive"]["status"], 200);
+    assert!(
+        got["drive"]["body"]["access_token"]
+            .as_str()
+            .unwrap()
+            .starts_with("ya29.session-")
+    );
+    assert_eq!(got["colab"]["status"], 200);
+    assert_eq!(got["gmail"]["status"], 404);
+    assert!(!got.to_string().contains("1//0gTestRefresh"));
+    assert!(!got.to_string().contains("refresh_token"));
+
+    // Stopped: the socket is gone; the log says what was handed out, without the tokens. The
+    // refresh token is in no file of the session (or the project) at all.
+    code.stop(&sid, "Stopped by you").await;
+    assert!(!sock.exists(), "the socket closes with the session");
+    let log = std::fs::read_to_string(folder.join("google.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(!log.contains("ya29"), "{log}");
+    let mut files = Vec::new();
+    files_text(&folder, &mut files);
+    files_text(&w.root.join("data/projects"), &mut files);
+    for (p, text) in &files {
+        assert!(
+            !text.contains("1//0gTestRefresh"),
+            "the refresh token is in {}",
+            p.display()
+        );
+    }
+
+    // Drive off for the session: from its next start, only Colab.
+    code.update(&sid, None, None, Some(false)).unwrap();
+    let _ = std::fs::remove_file(folder.join("fake-google.json"));
+    code.start(&sid, 120, 36).await.unwrap();
+    let got: Value = until(10, "the tokens again", || {
+        std::fs::read_to_string(folder.join("fake-google.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    })
+    .await;
+    assert_eq!(got["drive"]["status"], 403);
+    assert_eq!(got["colab"]["status"], 200);
+    code.stop(&sid, "Stopped by you").await;
+
+    // Without a sign-in any more, a session with Colab on doesn't start, and says why.
+    let id = google.overview().unwrap()["credentials"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    google.remove(&id).await.unwrap();
+    let e = code.start(&sid, 120, 36).await.unwrap_err();
+    assert!(e.detail.contains("has no Google sign-in"), "{}", e.detail);
+    assert!(!sock.exists());
+    assert!(code.update(&sid, None, Some(true), None).is_err());
 }

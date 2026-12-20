@@ -13,6 +13,11 @@
 # sockets) except the ports its account lists (JARDIN_PI_PORTS: local model servers), each
 # forwarded on its own. With JARDIN_NIX_DAEMON=1 it may also use this computer's nix-daemon,
 # which downloads on its own, as declared on the session.
+#
+# A session with Google Drive or Colab on (JARDIN_GOOGLE: drive,colab) gets its own token socket
+# (JARDIN_GOOGLE_SOCK, read only at /run/jardin/google.sock), where pi's Google extension
+# (PI_GOOGLE_EXT, read only) asks the server for short-lived access tokens. The Google sign-ins
+# themselves stay with the server: nothing here holds a refresh token.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
@@ -56,6 +61,20 @@ else
   args+=(--bind "$ws" "$ws")
 fi
 args+=(--chdir "$cwd")
+# Google: the session's token socket and pi's extension for it, only when the server set them up.
+ext=()
+if [ -n "${JARDIN_GOOGLE:-}" ]; then
+  : "${JARDIN_GOOGLE_SOCK:?the token socket of the session}" "${PI_GOOGLE_EXT:?pi_google.ts}"
+  [ -S "$JARDIN_GOOGLE_SOCK" ] || { echo "jardin-pi-sandbox: no token socket at $JARDIN_GOOGLE_SOCK" >&2; exit 1; }
+  args+=(
+    --ro-bind "$JARDIN_GOOGLE_SOCK" /run/jardin/google.sock
+    --ro-bind "$PI_GOOGLE_EXT" /run/jardin/pi_google.ts
+    --setenv JARDIN_GOOGLE_SOCK /run/jardin/google.sock
+    --setenv JARDIN_GOOGLE "$JARDIN_GOOGLE"
+    --setenv JARDIN_GOOGLE_DRIVE_ACCESS "${JARDIN_GOOGLE_DRIVE_ACCESS:-}"
+  )
+  ext=(-e /run/jardin/pi_google.ts)
+fi
 args+=(
   --setenv HOME "$home" --setenv USER pi --setenv LOGNAME pi
   --setenv PATH "@piPath@"
@@ -77,4 +96,4 @@ for p in "${ports[@]}"; do
   forward+=(-T "$p")
 done
 exec pasta --config-net --quiet --no-map-gw "${forward[@]}" -- \
-  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "$@"
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "${ext[@]}" "$@"
