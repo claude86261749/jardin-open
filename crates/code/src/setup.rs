@@ -423,10 +423,28 @@ fn normalise(p: &Path) -> PathBuf {
 // ------------------------------------------------------------ what a session runs with
 
 /// What a session runs with, shown in its top bar ("Runs with"): the choices made for it in
-/// advance, so none of them is a hidden one.
+/// advance, so none of them is a hidden one. `drive_access`: what the Drive sign-in allows now
+/// (`full`, `read-only`, ...), for a pi session with Drive on. `links`: the sessions you
+/// connected it to (peers.rs).
 #[allow(clippy::too_many_arguments)]
-pub fn declared(row: &SessionRow, cwd: &Path, nix_daemon: bool, local_ports: &[u16]) -> Value {
+pub fn declared(
+    row: &SessionRow,
+    cwd: &Path,
+    nix_daemon: bool,
+    local_ports: &[u16],
+    drive_access: Option<&str>,
+    links: &[Value],
+) -> Value {
     let agy = row.agent == "agy";
+    let pi = !agy;
+    // pi's Google access: access tokens from the server's token socket, never a sign-in.
+    let mut google = Vec::new();
+    if pi && row.drive {
+        google.push(json!({"service": "drive", "access": drive_access}));
+    }
+    if pi && row.colab {
+        google.push(json!({"service": "colab"}));
+    }
     json!({
         "agent": row.agent,
         // agy always approves its own actions here (--dangerously-skip-permissions); pi doesn't
@@ -437,7 +455,12 @@ pub fn declared(row: &SessionRow, cwd: &Path, nix_daemon: bool, local_ports: &[u
         "nix_daemon": nix_daemon,
         "network": if agy { "guard" } else { "internet" },
         "local_ports": if agy { Vec::new() } else { local_ports.to_vec() },
-        "mcp": if agy && row.colab { vec!["colab"] } else { Vec::<&str>::new() },
+        "mcp": if row.colab { vec!["colab"] } else { Vec::<&str>::new() },
+        "google": google,
+        // pi: a socket to this server while it runs (messages, Google's tokens), and the
+        // sessions it may message.
+        "socket": pi,
+        "connected": links.iter().map(|l| json!({"id": l["id"], "title": l["title"]})).collect::<Vec<_>>(),
         "instructions_file": instructions_file(&row.agent),
     })
 }

@@ -69,6 +69,12 @@ async fn main() -> anyhow::Result<()> {
     if std::env::var_os("JARDIN_PI_LIVE_EXT").is_none() {
         code_opts.pi_live_ext = repo_path("agents/pi_live.ts");
     }
+    if std::env::var_os("JARDIN_PI_GOOGLE_EXT").is_none() {
+        code_opts.pi_google_ext = repo_path("agents/pi_google.ts");
+    }
+    if std::env::var_os("JARDIN_PI_SESSIONS_EXT").is_none() {
+        code_opts.pi_sessions_ext = repo_path("agents/pi_sessions.ts");
+    }
     let code = jardin_code::Code::new(
         db.clone(),
         ui.clone(),
@@ -77,6 +83,10 @@ async fn main() -> anyhow::Result<()> {
         code_opts,
     )?;
     git.link_sessions(code.session_link());
+    // Google sign-ins (Settings › Accounts › Google): access tokens for you, and for pi sessions
+    // with Drive or Colab on, through their own token sockets.
+    let google = jardin_google::Google::with_endpoints(db.clone(), ui.clone(), google_endpoints())?;
+    code.link_google(google.clone());
 
     let colab_url = std::env::var("JARDIN_COLAB_URL")
         .or_else(|_| std::env::var("AS_PLUGIN_COLAB_URL"))
@@ -121,6 +131,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(jardin_tools::routes(tools.clone()))
         .merge(jardin_git::routes(git.clone(), ui.clone()))
         .merge(jardin_colab::routes(colab.clone()))
+        .merge(jardin_google::routes(google.clone()))
         .merge(jardin_code::routes::routes(code.clone()))
         // Uploads (files, batches, bundles) can be large; nothing is unlimited.
         .layer(axum::extract::DefaultBodyLimit::max(1 << 30))
@@ -224,6 +235,22 @@ fn args() -> anyhow::Result<(std::net::IpAddr, u16)> {
         tracing::warn!(%host, "listening beyond this computer: only browsers that open the sign-in link get in");
     }
     Ok((host, port))
+}
+
+/// Google's token endpoint and Drive's `about`; tests point them at stand-ins
+/// (`JARDIN_GOOGLE_TOKEN_URL`, `JARDIN_GOOGLE_DRIVE_ABOUT_URL`), as `JARDIN_COLAB_URL` does Colab.
+fn google_endpoints() -> jardin_google::Endpoints {
+    let mut e = jardin_google::Endpoints::default();
+    for (var, slot) in [
+        ("JARDIN_GOOGLE_TOKEN_URL", &mut e.token),
+        ("JARDIN_GOOGLE_DRIVE_ABOUT_URL", &mut e.drive_about),
+    ] {
+        if let Some(v) = std::env::var(var).ok().filter(|v| !v.is_empty()) {
+            tracing::warn!("{var} is set: Google sign-ins are sent to {v}");
+            *slot = v;
+        }
+    }
+    e
 }
 
 /// A folder of this checkout, for running from it (the Nix package sets JARDIN_UI and friends).

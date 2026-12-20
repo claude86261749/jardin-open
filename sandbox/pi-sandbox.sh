@@ -13,6 +13,13 @@
 # sockets) except the ports its account lists (JARDIN_PI_PORTS: local model servers), each
 # forwarded on its own. With JARDIN_NIX_DAEMON=1 it may also use this computer's nix-daemon,
 # which downloads on its own, as declared on the session.
+#
+# A session has its own socket to the server (JARDIN_SOCK, read only at /run/jardin/jardin.sock),
+# answering only for that session: messages with the sessions you connected it to, which pi's
+# extension for them (PI_SESSIONS_EXT, read only) adds to the conversation; and, with Google Drive
+# or Colab on (JARDIN_GOOGLE: drive,colab), short-lived access tokens, which pi's Google extension
+# (PI_GOOGLE_EXT, read only) asks for. The Google sign-ins stay with the server: nothing here
+# holds a refresh token.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
@@ -64,6 +71,28 @@ else
   args+=(--bind "$ws" "$ws")
 fi
 args+=(--chdir "$cwd")
+# The session's socket and pi's extensions for it, when the server set them up (a session; not
+# the terminal where you set up an account).
+ext=()
+if [ -n "${JARDIN_SOCK:-}" ]; then
+  : "${PI_SESSIONS_EXT:?pi_sessions.ts}"
+  [ -S "$JARDIN_SOCK" ] || { echo "jardin-pi-sandbox: no socket at $JARDIN_SOCK" >&2; exit 1; }
+  args+=(
+    --ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock
+    --ro-bind "$PI_SESSIONS_EXT" /run/jardin/pi_sessions.ts
+    --setenv JARDIN_SOCK /run/jardin/jardin.sock
+  )
+  ext+=(-e /run/jardin/pi_sessions.ts)
+  if [ -n "${JARDIN_GOOGLE:-}" ]; then
+    : "${PI_GOOGLE_EXT:?pi_google.ts}"
+    args+=(
+      --ro-bind "$PI_GOOGLE_EXT" /run/jardin/pi_google.ts
+      --setenv JARDIN_GOOGLE "$JARDIN_GOOGLE"
+      --setenv JARDIN_GOOGLE_DRIVE_ACCESS "${JARDIN_GOOGLE_DRIVE_ACCESS:-}"
+    )
+    ext+=(-e /run/jardin/pi_google.ts)
+  fi
+fi
 args+=(
   --setenv HOME "$home" --setenv USER pi --setenv LOGNAME pi
   --setenv PATH "${gpu_path}@piPath@"
@@ -85,4 +114,4 @@ for p in "${ports[@]}"; do
   forward+=(-T "$p")
 done
 exec pasta --config-net --quiet --no-map-gw "${forward[@]}" -- \
-  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "$@"
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "${ext[@]}" "$@"

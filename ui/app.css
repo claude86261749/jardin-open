@@ -944,3 +944,22 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
    running out of the dialog. */
 .accounts-table td.row-actions { white-space: normal; text-align: right; }
 .accounts-table td.row-actions button { margin: 2px 0 2px 4px; }
+
+/* Google sign-ins (Settings › Accounts) and a pi session's Drive and Colab chips. */
+.chip.google.warn { color: var(--warn); }
+.google-use { display: grid; grid-template-columns: max-content minmax(10em, 1fr) max-content; gap: 8px 12px; align-items: center; margin-top: 8px; }
+.google-use select { min-width: 0; }
+.google-add textarea { width: 100%; min-height: 5.5em; font-family: var(--mono, monospace); font-size: 12px; }
+.google-token { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
+.google-services { margin-top: 12px; }
+.google-services label.check { display: flex; align-items: baseline; gap: 6px; margin: 4px 0; }
+.google-use label.check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+/* A pi session's connected sessions, and the messages between two. */
+.links-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.links-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.links-list .link-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: inherit; }
+.links-list .link-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.session-messages { display: grid; gap: 10px; max-height: 60vh; overflow: auto; }
+.session-message.out { padding-left: 24px; }
+.session-message .cc-pre { margin: 2px 0 0; white-space: pre-wrap; }

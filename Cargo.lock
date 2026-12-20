@@ -1026,9 +1026,12 @@ dependencies = [
  "chrono",
  "futures",
  "hex",
+ "hyper",
+ "hyper-util",
  "jardin-agents",
  "jardin-core",
  "jardin-git",
+ "jardin-google",
  "jardin-guard",
  "jardin-provenance",
  "jardin-store",
@@ -1042,6 +1045,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "vt100",
  "which",
@@ -1112,6 +1116,31 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "jardin-google"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jardin-core",
+ "jardin-store",
+ "percent-encoding",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1186,6 +1215,7 @@ dependencies = [
  "jardin-colab",
  "jardin-core",
  "jardin-git",
+ "jardin-google",
  "jardin-provenance",
  "jardin-store",
  "jardin-tools",

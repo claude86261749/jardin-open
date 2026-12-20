@@ -396,9 +396,18 @@ const CodeChat = (() => {
     const k = items[0];
     if (k.kind === "compaction") return k.entry.kind === "branch" ? "Summarised the branch left behind" : "Summarised the conversation so far";
     if (k.kind === "error") return k.aborted ? "Stopped" : `${agent()} reported an error`;
+    if (k.kind === "notice" && sessionMessage(k.entry)) return `A message from “${sessionMessage(k.entry).from}”`;
     if (k.kind === "notice") return k.entry.what === "model" ? `Model: ${k.entry.text}` : k.entry.what === "thinking" ? `Thinking level: ${k.entry.text}`
       : (k.entry.title || `A notice from ${agent()}`);
     return "Working";
+  }
+
+  // A message from a connected session (agents/pi_sessions.ts): who sent it, and what it says.
+  function sessionMessage(e) {
+    if (e.what !== "custom" || e.title !== "jardin-session-message") return null;
+    const m = /^Message from the session "([^"]*)" \(session ([0-9a-f]{8})\)/.exec(e.text || "");
+    const at = (e.text || "").indexOf("\n\n");
+    return { from: m ? m[1] : "another session", sid: m ? m[2] : null, text: at >= 0 ? e.text.slice(at + 2) : e.text || "" };
   }
 
   // One row of the work: a line, and what it did when opened (built when first opened).
@@ -420,6 +429,9 @@ const CodeChat = (() => {
     } else if (i.kind === "compaction") {
       n = row(e.id, false, "article", "Summarised", e.kind === "branch" ? "the branch left behind" : "the conversation so far"
         + (e.tokensBefore ? ` (${Math.round(e.tokensBefore / 1000)}k tokens)` : ""), () => renderMd(e.summary || "", "md", false));
+    } else if (i.kind === "notice" && sessionMessage(e)) {
+      const m = sessionMessage(e);
+      n = row(e.id, false, "chat", "Message", `from “${m.from}”: ${firstLine(m.text)}`, () => h("pre", { class: "cc-pre" }, m.text));
     } else if (i.kind === "notice") {
       const verb = { task: "Background task", model: "Model", thinking: "Thinking level", custom: "Extension" }[e.what] || "Notice";
       n = row(e.id, e.busy, "spark", verb, e.what === "model" || e.what === "thinking" ? e.text : (e.title || firstLine(e.text)),

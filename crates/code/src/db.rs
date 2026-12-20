@@ -48,6 +48,22 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
                    last_at real, note text);
                  create index if not exists code_alarms_session on code_alarms(session, state);",
             ),
+            // 4: pi's Google Drive tools, on or off per session (Colab uses `colab`).
+            Step::Code(|tx| {
+                ensure_column(tx, "code_sessions", "drive", "integer not null default 0")
+            }),
+            // 5: connected sessions (peers.rs): the connections you made (a < b), and the
+            // messages between them until a connection ends.
+            Step::Sql(
+                "create table if not exists code_links(
+                   a text not null, b text not null, created real not null,
+                   primary key (a, b), check (a < b));
+                 create table if not exists code_messages(
+                   id integer primary key autoincrement, from_sid text not null, to_sid text not null,
+                   text text not null, created real not null, delivered_at real);
+                 create index if not exists code_messages_to on code_messages(to_sid, delivered_at);
+                 create index if not exists code_messages_from on code_messages(from_sid, created);",
+            ),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on
@@ -74,7 +90,11 @@ pub struct SessionRow {
     pub created: Option<f64>,
     pub updated: Option<f64>,
     pub repos: Vec<SessionRepo>,
+    /// agy: Colab access (its credential file). pi: Colab's MCP, with access tokens from the
+    /// server.
     pub colab: bool,
+    /// pi: Jardin's Google Drive tools, with access tokens from the server.
+    pub drive: bool,
     pub conversation: Option<String>,
     pub state: String,
     pub detail: Option<String>,
@@ -102,6 +122,7 @@ impl SessionRow {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default(),
             colab: i("colab").unwrap_or(0) != 0,
+            drive: i("drive").unwrap_or(0) != 0,
             conversation: s("conversation").filter(|c| !c.is_empty()),
             state: s("state").unwrap_or_else(|| "stopped".into()),
             detail: s("detail"),
@@ -130,6 +151,7 @@ impl SessionRow {
             serde_json::to_value(&self.repos).unwrap_or_default(),
         );
         m.insert("colab".into(), i64::from(self.colab).into());
+        m.insert("drive".into(), i64::from(self.drive).into());
         m.insert("conversation".into(), self.conversation.clone().into());
         m.insert("state".into(), self.state.clone().into());
         m.insert("detail".into(), self.detail.clone().into());
