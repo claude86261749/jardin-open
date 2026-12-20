@@ -103,6 +103,43 @@ agy's telemetry stays off, as before: the guard holds everything you or the agen
 agy's own check of your account says telemetry is off, uploads never leave, switching it on is
 refused, and only the agy build its rules were checked against runs (by sha256).
 
+### Google Drive and Colab for pi, with access tokens only
+
+A pi session can have **Google Drive** (Jardin's tools: search, list, read, download, upload,
+new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com/mcp`) on.
+
+- **You give the sign-in in the UI, nowhere else.** Settings › Accounts › Google: paste what
+  `rclone authorize "drive"` prints (or a remote as `rclone config show <remote>` prints it, or
+  agy-example-flake's Colab credential, or a refresh token), with its OAuth client if it has one of
+  its own (else rclone's). The server asks Google once with it before keeping it, shows what it
+  allows (Drive: every file, read only, or the app's files; Colab), and keeps it in its database.
+  No API answer, page, event or log shows it again; it can be replaced or removed, not read back.
+- **The refresh token never leaves the server.** Access tokens are made from it when needed, kept
+  in memory until five minutes before they expire, and handed out. **Access token** gives you one,
+  to use elsewhere for its hour.
+- **A session gets access tokens, and only from its own socket.** While a pi session with Drive or
+  Colab on runs, the server listens on a socket of that session's (mode 0600), mounted read-only in
+  its sandbox alone (`/run/jardin/google.sock`). It answers only for the services that session has
+  on, a few small requests at a time, and closes when the session stops. pi's extension for it
+  (`agents/pi_google.ts`, mounted read-only, loaded only then) keeps tokens in memory: no token is
+  written to a file the session can see. Each token handed out is logged in the session's folder
+  (`google.jsonl`, outside the sandbox): when, which service and sign-in, until when; never the token.
+- **What a token can do is what the sign-in allows, for an hour.** The agent can read it (it runs
+  in the same sandbox as pi), and Google can't call back one access token alone (revoking it
+  revokes the sign-in). A read-only sign-in gets only the tools that read; for less than every
+  file, connect an rclone remote made with `scope = drive.readonly` or `drive.file`.
+- **On or off, by you.** Settings chooses the sign-in each service uses and whether new pi sessions
+  start with it on (off unless you say). Each session has its own Drive and Colab chips (from its
+  next start) and declares them under *Runs with*; one with a service on but no sign-in for it
+  doesn't start, and says why. In pi, Colab is an MCP server (`/mcp`) and Drive's tools can be
+  left out with pi's own `defaultTools`.
+- pi follows its own rules for both: Colab is registered with `pi.registerMcpServer` and
+  `auth: { provider }`, which asks for the token on every call (so a new one applies without
+  reconnecting); Drive's tools with `pi.registerTool`, in a `drive` namespace, marked read-only or
+  not. The extension sends no messages: what the agent receives is still only yours.
+- Removing a sign-in here doesn't revoke it at Google: rclone, or wherever it came from, keeps
+  working.
+
 ## The rest
 
 The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
@@ -128,14 +165,18 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/bridge` | The extension's WebSocket protocol |
 | `crates/tools` | Function calling: tool files, the shell sandbox, the browser |
 | `crates/colab` | Colab's compute units and runtimes |
+| `crates/google` | Google sign-ins, access tokens made from them, a pi session's token socket |
 | `crates/dither` | The UI's 1-bit dithered art |
 | `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
 | `sandbox/` | The sandbox launchers (built by the flake) and the agent's `pr` tool |
-| `extension/`, `ui/`, `agents/pi_live.ts` | The Firefox extension, the web UI, pi's live extension |
+| `extension/`, `ui/`, `agents/pi_live.ts`, `agents/pi_google.ts` | The Firefox extension, the web UI, pi's live extension, pi's Google Drive and Colab |
 
 ```bash
 nix develop -c cargo test --workspace
 tests/run-e2e.sh    # the server, headless Firefox with the extension, and a mock AI Studio page
 node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
 node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
+nix develop -c node tests/test_pi_google.js "$JARDIN_PI"           # pi's Google extension in real pi, against stand-ins for Drive and Colab
+nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in the real sandbox: what an agent there can see and do
+nix develop -c node tests/test_google_ui.js target/debug/jardin    # Settings › Accounts › Google and a session's chips, in headless Chromium
 ```
