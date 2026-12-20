@@ -42,6 +42,14 @@ args=(
   --bind "$st/pi-live" /run/pi-live
   --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
 )
+# A machine's GPU queue, when it offers one (JARDIN_GPUQ, the gpuq command; nixbox): its socket and its command,
+# so that the agent can queue GPU jobs (`gpuq run -- COMMAND`). The queue knows the caller by Jardin's unit, and runs
+# each job in a sandbox of its own, with the GPU, the project folder it was started from, and no network.
+gpu_path=""
+if [ -n "${JARDIN_GPUQ:-}" ] && [ -x "$JARDIN_GPUQ" ] && [ -d /run/gpuq ]; then
+  args+=(--ro-bind /run/gpuq /run/gpuq)
+  gpu_path="$(dirname "$JARDIN_GPUQ"):"
+fi
 if [ "${JARDIN_NIX_DAEMON:-0}" = 1 ]; then
   args+=(--ro-bind-try /nix/var/nix/daemon-socket /nix/var/nix/daemon-socket
          --ro-bind-try /etc/nix /etc/nix --ro-bind-try /etc/static /etc/static
@@ -58,7 +66,7 @@ fi
 args+=(--chdir "$cwd")
 args+=(
   --setenv HOME "$home" --setenv USER pi --setenv LOGNAME pi
-  --setenv PATH "@piPath@"
+  --setenv PATH "${gpu_path}@piPath@"
   --setenv SHELL @bash@/bin/bash --setenv TERM "${TERM:-xterm-256color}"
   --setenv COLORTERM truecolor --setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /tmp/runtime
   --setenv BROWSER xdg-open

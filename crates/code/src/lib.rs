@@ -845,7 +845,9 @@ impl Code {
         std::fs::create_dir_all(folder.join("workspace"))?;
         let cols = cols.clamp(40, 400);
         let rows = rows.clamp(10, 200);
-        let mut env: Vec<(String, String)> = ["PATH", "LANG", "LC_ALL", "TZ"]
+        // JARDIN_GPUQ: where a machine's GPU queue is offered (nixbox): the sandboxes then get its socket and
+        // its command, and an agent queues GPU jobs with `gpuq run -- COMMAND`.
+        let mut env: Vec<(String, String)> = ["PATH", "LANG", "LC_ALL", "TZ", "JARDIN_GPUQ"]
             .iter()
             .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
             .collect();

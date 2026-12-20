@@ -103,6 +103,12 @@ agy's telemetry stays off, as before: the guard holds everything you or the agen
 agy's own check of your account says telemetry is off, uploads never leave, switching it on is
 refused, and only the agy build its rules were checked against runs (by sha256).
 
+**A machine's GPU queue.** Where the server is given `JARDIN_GPUQ` (the `gpuq` command of nixbox's
+GPU queue), both sandboxes get the queue's socket (`/run/gpuq`) and that command, and an agent runs
+GPU work with `gpuq run -- COMMAND`. The queue knows the caller by the server's systemd unit, and runs
+each job in a sandbox of its own, with the GPU, the project folder it was started from, and no
+network, so it is no way around agy's guard. Without `JARDIN_GPUQ`, nothing of it is there.
+
 ## The rest
 
 The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
