@@ -1451,6 +1451,13 @@ async fn project_files_tree_and_preview() {
     assert_eq!(entries[0]["path"], "src/main.rs");
     assert_eq!(sub["truncated"], false);
     assert!(code.project_files("p", "../p", 50).is_err());
+    // A symlink isn't followed, and the answer says why rather than pretending it vanished.
+    let e = code.project_files("p", "link.txt", 50).unwrap_err();
+    assert!(
+        e.detail.contains("symlink") || e.detail.contains("not a folder"),
+        "{}",
+        e.detail
+    );
 
     let (text, mime) = code.project_file("p", "README.md").unwrap();
     assert_eq!(text, b"# Hello\n");

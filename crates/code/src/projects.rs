@@ -286,7 +286,11 @@ impl Projects {
         prefix: &str,
         limit: usize,
     ) -> ApiResult<(Vec<Value>, bool)> {
-        let mut entries = dir.list().map_err(|e| ApiError::internal(e.to_string()))?;
+        let mut entries = dir.list().map_err(|e| {
+            ApiError::bad_request(format!(
+                "Can't read the folder {prefix} in the project folder: {e}"
+            ))
+        })?;
         entries.sort_by(|a, b| {
             let da = a.1 == rustix::fs::FileType::Directory;
             let db = b.1 == rustix::fs::FileType::Directory;
@@ -345,8 +349,14 @@ impl Projects {
         let dir = if rel.is_empty() {
             root
         } else {
-            root.subdir(rel, false).map_err(|_| {
-                ApiError::bad_request(format!("No such folder in the project folder: {rel}"))
+            root.subdir(rel, false).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => {
+                    ApiError::not_found(format!("No such folder in the project folder: {rel}"))
+                }
+                std::io::ErrorKind::PermissionDenied => ApiError::forbidden(format!(
+                    "Can't read the folder {rel} in the project folder: permission denied (is it owned by another user or mode 000?)"
+                )),
+                _ => ApiError::bad_request(format!("Can't read the folder {rel} in the project folder: {e}")),
             })?
         };
         let (entries, more) = Self::entries_of(&dir, rel, limit)?;
