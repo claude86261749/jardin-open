@@ -5,26 +5,28 @@
 pub const INSTRUCTIONS: &str = r#"# This workspace
 
 {top}
-Each repository is checked out on a branch of this session's own. Work and commit there; there
-are no remotes, so don't push. When the task is done, hand the work back as a pull request for
-each repository you changed:
+Each repository is checked out on a branch of this session's own, with its origin on GitHub. Work
+and commit there; when the task is done, push the branch and open a pull request for each
+repository you changed:
 
+    git push origin HEAD
     pr open --repo NAME --title "What changed" <<'EOF'
     Why, what, and how it was checked.
     EOF
 
-`pr open` hands back what is committed on the branch (commit first); run it again to update
-the same pull request. `pr status` shows them, with their numbers.
+`pr open` opens (or updates) the pull request on GitHub and prints its URL; `pr status` shows
+this session's pull requests. Pushing and `pr open` work from the sandbox without a GitHub token
+of yours: Jardin lends the session its GitHub connection over a socket only the session can
+reach.
 
-The user reviews and merges pull requests. You may merge one of yours only when the user
-explicitly asks you to merge it, in this conversation:
+The user reviews and merges pull requests on GitHub. You may merge one of yours only when the
+user explicitly asks for it, in this conversation:
 
     pr merge --repo NAME --number N --asked "the user's words asking for it"
 
-Never merge on your own: not to finish a task, not because the tests pass, not because the
-user approved the change or said "looks good" without asking you to merge. If in doubt, ask.
-`--asked` is shown to the user, who then merges it in the app or declines (`pr status`
-shows which).
+Never merge on your own: not to finish a task, not because the tests pass, not because the user
+approved the change or said "looks good" without asking you to merge. If in doubt, ask.
+`--asked` is recorded with the merge; `pr status` shows the pull requests and their state.
 
 ## Showing images
 
@@ -56,8 +58,9 @@ is not one, and must never become one:
 The project folder is kept between sessions: what you keep here outside the repositories (data,
 downloads, models, build caches, notes) is still here in the project's later sessions, and other
 sessions of this project may be using it at the same time. It is not version controlled and
-`pr open` doesn't hand it back, so anything that belongs to the code goes in a repository and is
-committed there. Big files (data, downloads) belong here, outside the repositories, not in git.
+isn't part of any repository, so anything that belongs to the code goes in a repository and is
+committed (and pushed) there. Big files (data, downloads) belong here, outside the repositories,
+not in git.
 "#;
 
 pub const LEGACY_TOP: &str = r#"You are working in a Jardin code session. The repositories are folders here:
@@ -116,9 +119,6 @@ pub const IMAGE_TYPES: &[(&str, &str)] = &[
 pub const IMAGE_MAX: u64 = 50 * 1024 * 1024;
 /// How much of a terminal's output a client that comes later is sent first.
 pub const SCROLLBACK: usize = 2 * 1024 * 1024;
-/// Where a project session's pr requests go in its sandbox: its own .pr, outside the shared
-/// project folder.
-pub const PR_AT: &str = "/run/pr";
 /// agy approves every tool call without asking: the user's choice for these sessions, whose
 /// sandbox and guard are the boundary.
 pub const SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";

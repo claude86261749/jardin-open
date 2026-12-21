@@ -13,9 +13,11 @@
 # (JARDIN_AGY_BIN).
 : "${AGY_SESSION:?the session folder}" "${AGY_SESSION_ID:?}" "${AGY_GUARD_SOCK:?}" "${AGY_GUARD_CA:?}" "${JARDIN_AGY_BIN:?the verified agy}"
 ws="$AGY_SESSION/workspace"; st="$AGY_SESSION/state"; home=/home/agy
-cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
+cwd="${AGY_CWD:-$ws}"
 mkdir -p "$st/gemini" "$st/config" "$st/local/share/keyrings"
 ca=/etc/ssl/guard-ca.pem
+gitcfg=/dev/null
+if [ -n "${JARDIN_GITCONFIG:-}" ] && [ -f "$JARDIN_GITCONFIG" ]; then gitcfg=/run/jardin/gitconfig; fi
 args=(
   --unshare-all --die-with-parent --clearenv
   --ro-bind /nix/store /nix/store
@@ -41,7 +43,9 @@ if [ "${JARDIN_NIX_DAEMON:-0}" = 1 ]; then
          --setenv NIX_REMOTE daemon)
 fi
 # A project session: the server lists the mounts, in order (ro|rw, the folder, where): the
-# project folder, then in it the session's own clones, its GEMINI.md, its pr folder.
+# project folder, then in it the session's own clones, its GEMINI.md. It also gets its own
+# Jardin socket (JARDIN_SOCK: the GitHub routes only, for `git push` and `pr`) and git's global
+# configuration (JARDIN_GITCONFIG: credential.helper = jardin), so no GitHub token is in here.
 if [ -f "$AGY_SESSION/mounts.tsv" ]; then
   while IFS=$'\t' read -r mode src dest; do
     [ -n "$dest" ] || continue
@@ -49,6 +53,12 @@ if [ -f "$AGY_SESSION/mounts.tsv" ]; then
   done < "$AGY_SESSION/mounts.tsv"
 else
   args+=(--bind "$ws" "$ws")
+fi
+if [ -n "${JARDIN_SOCK:-}" ] && [ -S "$JARDIN_SOCK" ]; then
+  args+=(--ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock --setenv JARDIN_SOCK /run/jardin/jardin.sock)
+fi
+if [ "$gitcfg" = /run/jardin/gitconfig ]; then
+  args+=(--ro-bind "$JARDIN_GITCONFIG" /run/jardin/gitconfig)
 fi
 args+=(--chdir "$cwd")
 if [ -n "${AGY_COLAB_CREDS:-}" ] && [ -f "$AGY_COLAB_CREDS" ]; then
@@ -62,13 +72,13 @@ args+=(
   --setenv PATH "${gpu_path}@agyPath@"
   --setenv SHELL @bash@/bin/bash --setenv TERM "${TERM:-xterm-256color}"
   --setenv COLORTERM truecolor --setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /tmp/runtime
-  --setenv BROWSER xdg-open --setenv AGY_STATE "$st" --setenv AGY_WORKSPACE "$cwd" --setenv AGY_PR_DIR "$prdir" --setenv AGY_SESSION_ID "$AGY_SESSION_ID"
+  --setenv BROWSER xdg-open --setenv AGY_STATE "$st" --setenv AGY_WORKSPACE "$cwd" --setenv AGY_SESSION_ID "$AGY_SESSION_ID"
   --setenv JARDIN_AGY_BIN "$JARDIN_AGY_BIN"
   --setenv HTTPS_PROXY "$proxy" --setenv HTTP_PROXY "$proxy" --setenv https_proxy "$proxy" --setenv http_proxy "$proxy"
   --setenv NO_PROXY "localhost,127.0.0.1,::1" --setenv no_proxy "localhost,127.0.0.1,::1"
   --setenv SSL_CERT_FILE "$ca" --setenv NIX_SSL_CERT_FILE "$ca" --setenv CURL_CA_BUNDLE "$ca"
   --setenv REQUESTS_CA_BUNDLE "$ca" --setenv PIP_CERT "$ca" --setenv NODE_EXTRA_CA_CERTS "$ca" --setenv GIT_SSL_CAINFO "$ca"
-  --setenv GIT_CONFIG_GLOBAL /dev/null --setenv NIX_PATH "nixpkgs=@nixpkgs@"
+  --setenv GIT_CONFIG_GLOBAL "$gitcfg" --setenv NIX_PATH "nixpkgs=@nixpkgs@"
 )
 exec bwrap "${args[@]}" -- \
   @dbus@/bin/dbus-run-session --config-file=@dbus@/share/dbus-1/session.conf \

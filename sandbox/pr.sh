@@ -1,27 +1,44 @@
-# pr: hand your work back as a pull request (Jardin code session).
+# pr: this session's GitHub pull requests (Jardin code session).
 #
 #   pr open [--repo NAME] [--title TITLE] [--into BRANCH]   (description on standard input)
 #   pr status
 #   pr merge --repo NAME --number N --asked "the user's words"   (ONLY when the user asks)
 #
-# The branch checked out in the repository (session/<id>/...) is handed back as it is
-# committed: commit first. The server takes it into its own copy of the repository and opens
-# (or updates) a pull request into the branch the session started from, or --into.
-# pr merge merges one of this session's pull requests, only when the user asked for it:
-# --asked is what they said, kept with the merge and shown to them.
+# Each repository is checked out on a branch of this session's own (session/<id>/...), with
+# origin on GitHub. Commit, `git push origin HEAD`, then `pr open`: it asks Jardin (over the
+# session's own socket) to open a pull request on GitHub from that branch into the branch the
+# session started from, or --into, or to update the open one. No GitHub token is in this sandbox.
+# pr merge merges one of this session's pull requests on GitHub, only when the user asked for it:
+# --asked is what they said, recorded with the merge.
 set -euo pipefail
-ws="${AGY_WORKSPACE:?not in a code session}"   # the working folder: the repositories are in it
+sock="${JARDIN_SOCK:-/run/jardin/jardin.sock}"
+ws="${AGY_WORKSPACE:-$PWD}"
 sid="${AGY_SESSION_ID:?not in a code session}"
-out="${AGY_PR_DIR:-$ws/.pr}"                     # the session's own, outside a project's shared folder
-mkdir -p "$out/requests" "$out/bundles"
 
 die() { echo "pr: $*" >&2; exit 1; }
+
+call() { # METHOD PATH [JSON]
+  local method="$1" path="$2" body="${3:-}" out d
+  if [ -n "$body" ]; then
+    out="$(curl -sS --fail-with-body --unix-socket "$sock" -X "$method" -H 'Content-Type: application/json' -d "$body" "http://localhost$path" 2>&1)" || {
+      d="$(printf '%s' "$out" | jq -r '.detail // empty' 2>/dev/null || true)"
+      die "${d:-$out}"
+    }
+  else
+    out="$(curl -sS --fail-with-body --unix-socket "$sock" -X "$method" "http://localhost$path" 2>&1)" || {
+      d="$(printf '%s' "$out" | jq -r '.detail // empty' 2>/dev/null || true)"
+      die "${d:-$out}"
+    }
+  fi
+  printf '%s' "$out"
+}
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
   status)
-    if [ -f "$out/status.json" ]; then jq -r '.[] | "#\(.number) \(.repo): \(.title) [\(.state)] \(.source) -> \(.target)\(if .error then "  error: \(.error)" else "" end)"' "$out/status.json"
-    else echo "No pull requests yet."; fi
+    resp="$(call GET /github/prs)"
+    [ "$(printf '%s' "$resp" | jq 'length')" != 0 ] || { echo "No pull requests yet."; exit 0; }
+    printf '%s' "$resp" | jq -r '.[] | "#\(.number) \(.repo): \(.title) [\(.state)] \(.source) -> \(.target)  \(.url)"'
     exit 0 ;;
   open) ;;
   merge)
@@ -37,19 +54,10 @@ case "$cmd" in
     [ -n "$repo" ] || die "give --repo NAME"
     case "$number" in ''|*[!0-9]*) die "give --number N (pr status shows them)" ;; esac
     [ -n "$asked" ] || die "give --asked with what the user said asking you to merge: merge only when the user asks"
-    n="$(date +%s%N)"
-    jq -n --arg repo "$repo" --argjson number "$number" --arg asked "$asked" \
-      '{action:"merge", repo:$repo, number:$number, asked:$asked}' > "$out/requests/$n.json.tmp"
-    mv "$out/requests/$n.json.tmp" "$out/requests/$n.json"
-    for _ in $(seq 1 20); do
-      sleep 0.5
-      [ -e "$out/requests/$n.json" ] || break
-    done
-    st="$(jq -r --arg r "$repo" --argjson n "$number" '[.[] | select(.repo == $r and .number == $n)][0].state // empty' "$out/status.json" 2>/dev/null || true)"
-    err="$(jq -r --arg r "$repo" '[.[] | select(.repo == $r and .state == "error")][-1].error // empty' "$out/status.json" 2>/dev/null || true)"
-    if [ "$st" = merged ]; then echo "pr: merged #$number of $repo."
-    elif [ -n "$err" ]; then die "not merged: $err"
-    else echo "pr: asked to merge #$number of $repo (pr status shows whether it was)."; fi
+    body="$(jq -n --arg repo "$repo" --argjson number "$number" --arg asked "$asked" \
+      '{repo:$repo, number:$number, asked:$asked}')"
+    resp="$(call POST /github/merge "$body")"
+    echo "pr: merged #$number of $repo (into $(printf '%s' "$resp" | jq -r '.target // "?"'))."
     exit 0 ;;
   *) awk '/^# /{on=1} on&&!/^#/{exit} on' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
@@ -75,20 +83,13 @@ case "$branch" in session/"$sid"/*) ;; *) die "$repo is on $branch; work on a se
 if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
   die "$repo has uncommitted changes: commit them first"
 fi
-base="$(jq -r --arg r "$repo" '.[$r].base // empty' "$out/repos.json" 2>/dev/null || true)"
 [ -n "$title" ] || title="$(git -C "$dir" log -1 --format=%s)"
 body=""
 [ -t 0 ] || body="$(cat)"
-n="$(date +%s%N)"
-bundle="$out/bundles/$n-$repo.bundle"
-if [ -n "$base" ] && git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null && [ "$(git -C "$dir" rev-list --count "$base..$branch")" -gt 0 ]; then
-  git -C "$dir" bundle create -q "$bundle" "$branch" "^$base"
-else
-  [ "$(git -C "$dir" rev-list --count "${base:+$base..}$branch")" -gt 0 ] || die "$branch has no commits of its own yet"
-  git -C "$dir" bundle create -q "$bundle" "$branch"
-fi
-jq -n --arg repo "$repo" --arg branch "$branch" --arg title "$title" --arg body "$body" --arg into "$into" \
-  --arg bundle "$(basename "$bundle")" '{repo:$repo, branch:$branch, title:$title, body:$body, into:$into, bundle:$bundle}' \
-  > "$out/requests/$n.json.tmp"
-mv "$out/requests/$n.json.tmp" "$out/requests/$n.json"
-echo "pr: handed $branch of $repo back; the pull request appears in Jardin in a moment (pr status)."
+json="$(jq -n --arg repo "$repo" --arg branch "$branch" --arg title "$title" --arg body "$body" --arg into "$into" \
+  '{repo:$repo, branch:$branch, title:$title, body:$body, into:$into}')"
+resp="$(call POST /github/pr "$json")"
+printf 'pr: #%s %s (%s -> %s): %s\n' \
+  "$(printf '%s' "$resp" | jq -r '.number')" "$repo" \
+  "$(printf '%s' "$resp" | jq -r '.source')" "$(printf '%s' "$resp" | jq -r '.target')" \
+  "$(printf '%s' "$resp" | jq -r '.url')"

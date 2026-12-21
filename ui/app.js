@@ -327,7 +327,7 @@ function onEvent(e) {
     case "files":
       S.recentFiles = null;  // fetched again when the attach menu opens
       break;
-    case "code": case "code_deleted": case "code_accounts": case "code_projects": case "prs": case "repos": case "colab": case "google":
+    case "code": case "code_deleted": case "code_accounts": case "code_projects": case "github": case "colab": case "google":
       if (typeof Code !== "undefined") Code.onEvent(e);
       break;
     case "batch_deleted":

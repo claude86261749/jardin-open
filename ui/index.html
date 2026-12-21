@@ -38,7 +38,7 @@
       </button>
       <div id="mode-seg" class="mode-seg" role="radiogroup" aria-label="Chats or code sessions">
         <button data-mode="chat" role="radio" title="Chats">Chat</button>
-        <button data-mode="code" role="radio" title="Code sessions, repositories, pull requests">Code</button>
+        <button data-mode="code" role="radio" title="Code sessions, projects and GitHub repositories">Code</button>
       </div>
     </div>
     <label class="search">
@@ -80,7 +80,7 @@
     const m = b.dataset.mode;
     if (m === Code.mode() && (m === "chat" ? !Code.VIEWS.has(S.view.kind) : Code.VIEWS.has(S.view.kind))) return;
     if (m === "code") location.hash = store("lastCodeHash") || "#code";
-    else location.hash = S.lastHash && !/^#(code|repos?|prs?|project|signin|colab)\b/.test(S.lastHash) ? S.lastHash : "#new";
+    else location.hash = S.lastHash && !/^#(code|project|signin|colab)\b/.test(S.lastHash) ? S.lastHash : "#new";
   });
 </script>
 </body>

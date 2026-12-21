@@ -1,10 +1,9 @@
 //! Files in folders an agent can write to, without following anything it planted there.
 //!
-//! A sandboxed agent can write in several folders the server also reads and writes: its `.pr`
-//! folder (pull request requests), agy's own state (`~/.gemini`, `~/.config`, `~/.local`),
-//! a pi account's configuration folder, and the project folder. Inside those, the agent can
-//! put a symlink where the server expects a file: `.pr/done -> ~/.config`, `settings.json ->
-//! ~/.bashrc`, `AGENTS.md -> ~/.ssh/id_ed25519`. The old server followed them, so the agent
+//! A sandboxed agent can write in several folders the server also reads and writes: agy's own
+//! state (`~/.gemini`, `~/.config`, `~/.local`), a pi account's configuration folder, and the
+//! project folder. Inside those, the agent can put a symlink where the server expects a file:
+//! `settings.json -> ~/.bashrc`, `AGENTS.md -> ~/.ssh/id_ed25519`. The old server followed them, so the agent
 //! could write files anywhere the user can, and read any of the user's files into its own
 //! instructions. Everything here goes through [`SafeDir`]: a folder opened once, and every name
 //! beneath it walked one component at a time with `O_NOFOLLOW`. A symlink anywhere on the way

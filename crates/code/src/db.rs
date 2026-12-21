@@ -79,6 +79,9 @@ pub struct SessionRepo {
     pub base: String,
     pub base_sha: String,
     pub branch: String,
+    /// `owner/repo` on GitHub (empty in rows from before GitHub).
+    #[serde(default)]
+    pub slug: String,
 }
 
 /// A row of `code_sessions`.

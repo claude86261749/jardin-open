@@ -1,7 +1,8 @@
 //! Projects: a name, the repositories its new sessions start with, and a folder of its own that
 //! is kept (`<data>/projects/<name>/`). The project folder is the session's working folder in
-//! its sandbox; each repository the session works on is mounted inside it by its name. It
-//! isn't a git repository and must never become one (the session's instructions say so).
+//! its sandbox; it keeps the clones of the repositories (each with its origin on GitHub), and
+//! each repository a session works on is mounted inside it by its name. The folder itself isn't
+//! a git repository and must never become one (the session's instructions say so).
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,6 @@ use jardin_store::Db;
 use serde_json::{Value, json};
 
 use crate::consts::RESERVED;
-use crate::repos::Repos;
 
 pub struct Projects {
     pub dir: PathBuf,
@@ -88,8 +88,10 @@ impl Projects {
         Ok(self.info(self.row(name)?, running))
     }
 
-    /// The repositories a project starts its sessions with: ones that exist, each once.
-    pub fn check_repos(repos: &[Value], git: &dyn Repos) -> ApiResult<Vec<Value>> {
+    /// The repositories a project starts its sessions with: valid names, each once. The folder
+    /// itself holds the clones (their origin on GitHub); a session that attaches one checks it
+    /// there.
+    pub fn check_repos(repos: &[Value]) -> ApiResult<Vec<Value>> {
         let mut out: Vec<Value> = Vec::new();
         for r in repos {
             let (name, base) = match r {
@@ -107,10 +109,18 @@ impl Projects {
                 ),
                 _ => (String::new(), String::new()),
             };
-            git.path(&name)?;
+            jardin_core::names::check_name("repository", &name)?;
             if RESERVED.contains(&name.to_lowercase().as_str()) {
                 return Err(ApiError::bad_request(format!(
                     "A repository named {name} can't go in a project folder (the session's GEMINI.md or AGENTS.md is there)"
+                )));
+            }
+            let base: String = base.chars().take(200).collect();
+            if base.starts_with('-')
+                || base.bytes().any(|b| b.is_ascii_whitespace() || b < 0x20)
+            {
+                return Err(ApiError::bad_request(format!(
+                    "That isn't a branch name: {base:?}"
                 )));
             }
             if !out.iter().any(|x| x["name"] == name) {
@@ -122,13 +132,7 @@ impl Projects {
 
     /// A project: its folder (made, or an existing one under projects/ taken as it is) and the
     /// repositories its new sessions start with.
-    pub fn create(
-        &self,
-        name: &str,
-        description: &str,
-        repos: &[Value],
-        git: &dyn Repos,
-    ) -> ApiResult<()> {
+    pub fn create(&self, name: &str, description: &str, repos: &[Value]) -> ApiResult<()> {
         let name = name.trim();
         let folder = self.dir_of(name)?;
         if self
@@ -143,7 +147,7 @@ impl Projects {
                 "A project {name:?} already exists"
             )));
         }
-        let repos = Self::check_repos(repos, git)?;
+        let repos = Self::check_repos(repos)?;
         if folder.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
             return Err(ApiError::bad_request(format!(
                 "{} is there, and isn't a folder",
@@ -165,7 +169,6 @@ impl Projects {
         name: &str,
         description: Option<&str>,
         repos: Option<&[Value]>,
-        git: &dyn Repos,
     ) -> ApiResult<()> {
         self.row(name)?;
         let now = jardin_core::time::now();
@@ -177,7 +180,7 @@ impl Projects {
             )?;
         }
         if let Some(r) = repos {
-            let r = Value::Array(Self::check_repos(r, git)?).to_string();
+            let r = Value::Array(Self::check_repos(r)?).to_string();
             self.db.exec(
                 "update code_projects set repos=?, updated=? where name=?",
                 jardin_store::params![r, now, name],

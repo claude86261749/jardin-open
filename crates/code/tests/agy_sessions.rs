@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use jardin_code::repos::Repos;
+use jardin_code::repos::{Cloned, RepoInfo, Repos};
 use jardin_code::{Code, CodeOptions};
 use jardin_core::ApiResult;
 use jardin_core::config::StaticConfig;
@@ -24,36 +24,22 @@ fn minter() -> &'static IntentMinter {
 struct NoRepos;
 
 impl Repos for NoRepos {
-    fn path(&self, name: &str) -> ApiResult<PathBuf> {
+    fn info(&self, name: &str, _: &Path) -> ApiResult<RepoInfo> {
         Err(jardin_core::ApiError::bad_request(format!(
             "No repository {name}"
         )))
-    }
-    fn default_branch(&self, _: &str) -> ApiResult<String> {
-        Ok("main".into())
     }
     fn clone_repo(
         &self,
         _: &str,
         _: &Path,
+        _: &Path,
         _: &str,
         _: &str,
         _: &str,
         _: &str,
-    ) -> ApiResult<String> {
+    ) -> ApiResult<Cloned> {
         unreachable!()
-    }
-    fn import_session_branch(&self, _: &str, _: &Path, _: &str, _: &str) -> ApiResult<()> {
-        Ok(())
-    }
-    fn open_pr(&self, _: &str, _: &str, _: &str, _: &str, _: &str, _: &str) -> ApiResult<Value> {
-        Ok(Value::Null)
-    }
-    fn prs(&self) -> ApiResult<Vec<Value>> {
-        Ok(Vec::new())
-    }
-    fn request_merge(&self, _: i64, _: &str, _: &str) -> ApiResult<Value> {
-        Ok(Value::Null)
     }
 }
 
@@ -65,7 +51,8 @@ import json, os, sys, time, uuid
 s = os.environ["AGY_SESSION"]
 open(os.path.join(s, "fake-args.json"), "w").write(json.dumps(sys.argv[1:]))
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
-    ("AGY_CWD", "AGY_PR_DIR", "AGY_GUARD_SOCK", "AGY_GUARD_CA", "JARDIN_AGY_BIN", "JARDIN_NIX_DAEMON", "AGY_COLAB_CREDS")}))
+    ("AGY_CWD", "AGY_GUARD_SOCK", "AGY_GUARD_CA", "JARDIN_AGY_BIN", "JARDIN_NIX_DAEMON", "AGY_COLAB_CREDS",
+     "JARDIN_SOCK", "JARDIN_GITCONFIG")}))
 logd = os.path.join(s, "state/gemini/antigravity-cli/log"); os.makedirs(logd, exist_ok=True)
 logf = open(os.path.join(logd, time.strftime("cli-%Y%m%d_%H%M%S.log")), "a", buffering=1)
 def glog(msg):
@@ -261,9 +248,11 @@ async fn an_agy_session_behind_its_guard() {
     assert!(
         gemini.contains("pr open --repo NAME")
             && gemini.contains("project folder is not a git repository")
+            && gemini.contains("origin on GitHub"),
+        "{gemini}"
     );
     assert!(
-        gemini.contains("who then merges it in the app or declines"),
+        gemini.contains("Never merge on your own"),
         "the agent is told a merge waits for you"
     );
 

@@ -13,7 +13,7 @@ folder's layout are the same; the server was rewritten, the holes a review found
 ```
 browser UI  http://127.0.0.1:8787   (signed in: the link the server prints)
       ⇅  HTTP + WebSocket
-jardin       Rust: axum + SQLite. chats, queue, retries, batches, tools, git, code sessions
+jardin       Rust: axum + SQLite. chats, queue, retries, batches, tools, GitHub, code sessions
       ⇅  WebSocket (/ws/bridge, paired with a token)
 extension/   Firefox extension, keeps no state; drives AI Studio, the Gemini app, Colab
       ⇅
@@ -81,8 +81,12 @@ Their messages don't go through the terminal and are never taken for yours.)
   (`--dangerously-skip-permissions`: your choice for these sessions; the sandbox is the
   boundary), the folder it trusts, its own terminal sandbox off (it runs in ours), its network,
   the ports it may reach, whether it may use this computer's Nix, its MCP servers.
-- **An agent's merge waits for you.** `pr merge` from the sandbox doesn't merge: the pull request
-  shows what the agent quoted you saying, with **Merge** and **Decline**.
+- **GitHub is ours and stays on the server.** Repositories are ordinary GitHub clones in a project's
+  folder; a session pushes its branch and opens pull requests through its own Jardin socket.
+  Jardin runs the OAuth App sign-in itself (Settings › Code › GitHub) and keeps the token on the
+  server: a sandbox asks for a push credential per request, never a token in a file or its
+  environment. `pr merge` from the sandbox merges on GitHub only when the agent quotes what you
+  said asking for it (`--asked`), and never on its own.
 - **Only you connect sessions.** pi sessions talk to each other only over connections you made in
   the app, and only while you keep them (below).
 
@@ -100,7 +104,7 @@ is meant to be able to do is kept:
 | The guard decided on the `Host` header, so a request for Google's telemetry with another name in `Host` went through | It decides on where the connection goes; a `Host` that doesn't match is refused |
 | The server followed symlinks the agent planted in folders it can write (`.pr`, agy's state, pi's account folder, the project folder): it could write files anywhere you can, read your files into the agent's instructions, or hang on a FIFO | Those folders are read and written one name at a time without following symlinks, only regular files, with size caps |
 | pi shared this computer's network: this server, every local service, and the desktop's X11 and D-Bus sockets | pi has a network namespace of its own (pasta): the internet, and only the ports on this computer its account lists (local model servers) |
-| `GET /api/repos/{name}/log?ref=--output=…` overwrote any file | Refs and branches can't be options to git |
+| `GET /api/repos/{name}/log?ref=--output=…` on the old server's git store overwrote any file | Refs and branches can't be options to git; that store has since been replaced by GitHub clones |
 | The Nix daemon socket was a way to the network outside the guard nobody was told of | Declared on every session; Settings › Code can turn it off |
 
 agy's telemetry stays off, as before: the guard holds everything you or the agent write until
@@ -196,9 +200,10 @@ project can ask and answer each other.
 The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
 chats, hot tabs and replay, retries with backoff, usage limits per account, function calling
 answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
-skills, files, the reader, Colab's compute units. Code mode has projects, repositories and pull
-requests (plain bare git repositories in the data folder), and agy and pi accounts. The Python
-version's README (as-plugin) describes all of it in detail; it applies here as written.
+skills, files, the reader, Colab's compute units. Code mode has projects (their folders keep the
+GitHub clones the project works on), pull requests opened on GitHub through Jardin's own OAuth
+App connection (the token stays on the server), and agy and pi accounts. The Python version's
+README (as-plugin) describes the chat side in detail; it applies here as written.
 
 ## The code
 
@@ -207,10 +212,10 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/core` | Errors as the API answers them, ids, time, the UI event hub, the seams between crates |
 | `crates/store` | SQLite: one connection, versioned migrations per module that accept the old schema |
 | `crates/provenance` | `HumanInput`, the input ledger, the check of what an agent received |
-| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, pull request intake, a pi session's socket, connected sessions |
+| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, a pi session's socket, connected sessions |
 | `crates/guard` | agy's guard: the egress proxy, its policy per verified agy build (`policies/`) |
 | `crates/agents` | Reading agy's log, screen and conversation file, pi's session and live files |
-| `crates/git` | Repositories, branches, pull requests, session bundles |
+| `crates/github` | GitHub's OAuth App sign-in, the token kept on the server, REST calls for pull requests, and the session socket's GitHub routes (push credential, `pr`) |
 | `crates/chat` | Chats: the store, the runner, the providers (AI Studio, the Gemini app), batches, skills |
 | `crates/pages` | Reading AI Studio's and the Gemini app's answers into Markdown |
 | `crates/bridge` | The extension's WebSocket protocol |
@@ -219,7 +224,7 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/google` | Google sign-ins, access tokens made from them, what a pi session's socket answers about them |
 | `crates/dither` | The UI's 1-bit dithered art |
 | `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
-| `sandbox/` | The sandbox launchers (built by the flake) and the agent's `pr` tool |
+| `sandbox/` | The sandbox launchers (built by the flake), the agent's `pr` tool and git's credential helper (`git-credential-jardin`) |
 | `extension/`, `ui/`, `agents/pi_*.ts` | The Firefox extension, the web UI, pi's extensions: what pi is doing (`pi_live`), connected sessions (`pi_sessions`), Google Drive and Colab (`pi_google`), Exa Lite search (`pi_exa`) |
 
 ```bash

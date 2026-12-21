@@ -40,6 +40,7 @@ fn public(path: &str) -> bool {
         || path == "/login"
         || path.starts_with("/static/")
         || path == "/api/auth/login"
+        || path == "/api/github/callback"
         || path == "/ws/bridge"
         || path == "/favicon.ico"
 }
@@ -55,7 +56,12 @@ pub async fn guard(State(w): State<Web>, req: Request, next: Next) -> Response {
         if !auth::origin_ok(h) {
             return ApiError::forbidden("bad origin").into_response();
         }
-        if (path.starts_with("/api/") || path.starts_with("/ws/")) && !auth::fetch_site_ok(h) {
+        // GitHub sends the browser back here from another site (a top-level GET, with the
+        // one-use state in the query; the sign-in is checked on the server).
+        if (path.starts_with("/api/") || path.starts_with("/ws/"))
+            && path != "/api/github/callback"
+            && !auth::fetch_site_ok(h)
+        {
             return ApiError::forbidden("bad origin").into_response();
         }
     }

@@ -8,7 +8,7 @@ members = [
   "crates/pages",
   "crates/agents",
   "crates/guard",
-  "crates/git",
+  "crates/github",
   "crates/colab",
   "crates/google",
   "crates/tools",
@@ -40,7 +40,7 @@ jardin-provenance = { path = "crates/provenance" }
 jardin-pages = { path = "crates/pages" }
 jardin-agents = { path = "crates/agents" }
 jardin-guard = { path = "crates/guard" }
-jardin-git = { path = "crates/git" }
+jardin-github = { path = "crates/github" }
 jardin-colab = { path = "crates/colab" }
 jardin-google = { path = "crates/google" }
 jardin-tools = { path = "crates/tools" }

@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use jardin_core::{ApiError, ApiResult};
 use serde_json::{Map, Value, json};
 
-use crate::consts::{
-    COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PR_AT, PROJECT_NOTES, PROJECT_TOP,
-};
+use crate::consts::{COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PROJECT_NOTES, PROJECT_TOP};
 use crate::db::SessionRow;
 use crate::fsx::SafeDir;
 
@@ -80,9 +78,8 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
 
 /// What a project session's sandbox mounts, in order (mode, folder, where): the project folder,
 /// writable, as its working folder; in it each repository's folder is the session's own clone,
-/// and the instructions file is the session's (read only); its pr requests go to its own .pr/,
-/// outside the project folder. A folder of the project's own where a repository goes is never
-/// hidden: the session doesn't start, and says which folder to move.
+/// and the instructions file is the session's (read only). A folder of the project's own where a
+/// repository goes is never hidden: the session doesn't start, and says which folder to move.
 pub fn mounts(
     row: &SessionRow,
     project_dir: &Path,
@@ -151,10 +148,6 @@ pub fn mounts(
         path_str(&workspace.join(name)),
         path_str(&project_dir.join(name)),
     ));
-    SafeDir::open(workspace)
-        .and_then(|w| w.subdir(".pr", true))
-        .map_err(bad)?;
-    out.push(("rw".into(), path_str(&workspace.join(".pr")), PR_AT.into()));
     for (_, a, b) in &out {
         if a.contains(['\t', '\n']) || b.contains(['\t', '\n']) {
             return Err(ApiError::bad_request(format!(

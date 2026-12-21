@@ -1,7 +1,7 @@
-// Code mode: agent sessions (agy, the Antigravity CLI, or pi) in a sandbox, each in a terminal you type into, and
-// our own repositories, branches and pull requests (server/codesessions.py, gitstore.py).
-// A session shows as a chat (codechat.js) or as its terminal; it's the same terminal either way.
-// The app never types into a session on its own: everything that reaches the agent is yours.
+// Code mode: agent sessions (agy, the Antigravity CLI, or pi) in a sandbox, each in a terminal you type into, in
+// projects whose repositories are GitHub clones. A session shows as a chat (codechat.js) or as its terminal; it's
+// the same terminal either way. The app never types into a session on its own: everything that reaches the agent is
+// yours.
 
 Object.assign(ICONS, {
   code: "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z",
@@ -24,12 +24,11 @@ Object.assign(ICONS, {
 
 const Code = (() => {
   const C = {
-    overview: null, sessions: new Map(), prs: [], repos: [], colab: null, google: null,
+    overview: null, sessions: new Map(), colab: null, google: null, github: null,
     term: null, fit: null, ws: null, sid: null, resizeObs: null, exit: null, termState: null, reqs: new Map(), reqSeq: 0,
     pane: store("code:pane") || "chat",
-    prFilter: store("code:prFilter") || "open",
   };
-  const VIEWS = new Set(["code", "repos", "repo", "prs", "pr", "colab", "project", "signin"]);
+  const VIEWS = new Set(["code", "colab", "project", "signin"]);
   const STATE_TEXT = { working: "Working", idle: "Waiting for you", choice: "Asks you to choose", trust: "Asks to trust the folder",
     signin: "Needs a sign-in", starting: "Starting", stopped: "Stopped", running: "Running" };
 
@@ -45,16 +44,27 @@ const Code = (() => {
   }
 
   async function load() {
-    const [ov, prs, colab, google] = await Promise.all([api("GET", "api/code"), api("GET", "api/prs"), api("GET", "api/colab"),
-      api("GET", "api/google").catch(() => null)]);
+    const [ov, colab, google, github] = await Promise.all([api("GET", "api/code"), api("GET", "api/colab"),
+      api("GET", "api/google").catch(() => null), api("GET", "api/github").catch(() => null)]);
     C.overview = ov;
     C.colab = colab;
     C.google = google;
+    C.github = github;
     C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
-    C.prs = prs;
     if (mode() === "code") renderSidebar();
   }
   const reloadSoon = debounce(() => load().then(() => { if (VIEWS.has(S.view.kind)) rerender(); }).catch(fail), 300);
+  // The GitHub sign-in opens a little window; the callback page tells us it's done.
+  window.addEventListener("message", (e) => {
+    if (e.data?.type !== "jardin-github") return;
+    api("GET", "api/github").then((g) => {
+      C.github = g;
+      if (e.data.ok) toast(g.login ? `GitHub connected as ${g.login}` : "GitHub connected");
+      else toast("The GitHub sign-in didn't finish", { bad: true, ms: 5000 });
+      if ($(".modal.prefs") && store("prefsTab") === "code") showPrefsTab("code");
+      if (S.view.kind === "project") rerender();
+    }).catch(fail);
+  });
 
   // ------------------------------------------------------------ live events
   function onEvent(e) {
@@ -98,11 +108,10 @@ const Code = (() => {
       if (C.overview) C.overview.projects = e.projects;
       if (mode() === "code") renderSidebar();
       if ((S.view.kind === "code" && !S.view.id) || S.view.kind === "project") rerender();
-    } else if (e.type === "prs" || e.type === "repos") {
-      if (e.pr?.session && e.type === "prs" && e.pr.number && !C.prs.some((p) => p.id === e.pr.id)) {
-        toast(`Pull request #${e.pr.number} in ${e.pr.repo}: ${e.pr.title}`, { ms: 6000 });
-      }
-      reloadSoon();
+    } else if (e.type === "github") {
+      C.github = e.github;
+      if ($(".modal.prefs") && store("prefsTab") === "code") showPrefsTab("code");
+      if (S.view.kind === "project") rerender();
     }
   }
 
@@ -113,20 +122,17 @@ const Code = (() => {
   }
 
   // ------------------------------------------------------------ sidebar
-  // The sidebar: pull requests, repositories, Colab, then the projects with their sessions under
-  // each (and the sessions from before projects, under "Without a project").
+  // The sidebar: Colab, then the projects with their sessions under each (and the sessions from
+  // before projects, under "Without a project").
   function renderSidebarCode() {
     const list = $("#chat-list");
     const q = S.search.trim().toLowerCase();
     const sessions = [...C.sessions.values()].filter((s) => !q || s.title.toLowerCase().includes(q)
       || (s.project || "").toLowerCase().includes(q) || s.repos.some((r) => r.name.toLowerCase().includes(q))).sort((a, b) => b.updated - a.updated);
-    const open = C.prs.filter((p) => p.state === "open").length;
     const v = S.view;
     const nav = (hash, ic, label, active, extra) => h("button", { class: `nav-item${active ? " active" : ""}`, onclick: () => { location.hash = hash; } },
       icon(ic), h("span", { style: "flex:1;text-align:left" }, label), extra || null);
     const nodes = [
-      nav("#prs", "pr", "Pull requests", v.kind === "prs" || v.kind === "pr", open ? h("span", { class: "count-badge" }, String(open)) : null),
-      nav("#repos", "repo", "Repositories", v.kind === "repos" || v.kind === "repo"),
       nav("#colab", "colab", "Colab", v.kind === "colab", colabBadge()),
       h("div", { class: "group-title row-title" }, h("span", { style: "flex:1" }, "Projects"),
         h("button", { class: "icon small-icon", title: "New project", "aria-label": "New project", onclick: () => newProject() }, icon("plus"))),
@@ -205,10 +211,6 @@ const Code = (() => {
     if (v.kind === "code" && v.id) return viewSession(v.id);
     if (v.kind === "project") return viewProject(v.id);
     if (v.kind === "code") return viewHome();
-    if (v.kind === "repos") return viewRepos();
-    if (v.kind === "repo") return viewRepo(v.id);
-    if (v.kind === "prs") return viewPRs();
-    if (v.kind === "pr") return viewPR(Number(v.id));
     if (v.kind === "colab") return viewColab();
   }
 
@@ -232,10 +234,6 @@ const Code = (() => {
       if (s.guard?.violation) nodes.push(guardChip(s));
       if (s.unmatched_inputs) nodes.push(inputsChip(s));
     } else if (v.kind === "code") nodes.push(title("Code"));
-    else if (v.kind === "repos") nodes.push(title("Repositories"));
-    else if (v.kind === "repo") nodes.push(title(v.id));
-    else if (v.kind === "prs") nodes.push(title("Pull requests"));
-    else if (v.kind === "pr") nodes.push(title(`Pull request`));
     else if (v.kind === "colab") nodes.push(title("Colab"));
   }
 
@@ -334,7 +332,6 @@ const Code = (() => {
     if (!s) return null;
     const pi = agentOf(s) === "pi";
     const acct = accountOf(s.account);
-    const prs = C.prs.filter((p) => p.session === s.id);
     const field = (text) => h("label", { class: "field" }, text);
     const chips = (...kids) => h("div", { class: "set-chips" }, kids);
     return [
@@ -359,8 +356,7 @@ const Code = (() => {
         chips(
           s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
           s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
-          h("button", { class: "chip", title: s.project ? "Attach another repository (it's mounted in the project folder; tell the agent)" : "Attach another repository (it appears in the workspace; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository")),
-        prs.length ? [field("Pull requests"), chips(prs.map((p) => h("a", { class: `chip pr-chip ${p.state}`, href: `#pr/${p.id}` }, icon("pr"), `#${p.number} ${p.repo}`)))] : null),
+          h("button", { class: "chip", title: "Attach another repository from the project folder (it's mounted in the project folder; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository"))),
       alarmsCard(s, field),
       pi ? linksCard(s, field) : null,
       h("div", { class: "card" },
@@ -719,7 +715,7 @@ const Code = (() => {
         h("button", { onclick: () => newProject() }, icon("plus"), "New project"),
         h("button", { class: "primary", disabled: !!problem || !signedIn() || !projects.length || null, title: projects.length ? null : "Make a project first",
           onclick: () => newSession() }, icon("plus"), "New session")),
-      h("p", { class: "help" }, "Code is organized in projects. A project has a folder of its own that's kept (in the data folder, under projects/), and isn't a git repository: each session of the project works in it, with the repositories it works on inside it, each the session's own clone on a branch of its own. The agent finishes by opening a pull request, which you review and merge here; files kept in the project folder outside the repositories stay for the project's next sessions."),
+      h("p", { class: "help" }, "Code is organized in projects. A project has a folder of its own that's kept (in the data folder, under projects/), and isn't a git repository: it holds the GitHub clones the project works on, and each session works in it with the session's own clone of each repository on a branch of its own. The agent pushes its branch to GitHub and opens a pull request there; files kept in the project folder outside the repositories stay for the project's next sessions."),
       problem ? h("div", { class: "notice bad" }, h("b", {}, "Can't run agy or pi. "), problem) : null,
       h("div", { class: "notice" }, h("b", {}, "agy: telemetry stays off. "),
         "Every request from an agy session goes through a guard: uploads and reporting never leave, and nothing you write leaves until agy's own check says telemetry is off for your account. A session stops if it isn't. ",
@@ -836,34 +832,30 @@ const Code = (() => {
 
   // ------------------------------------------------------------ projects
   function repoPicker(repos, chosen) {
-    // chosen: [{name, base}] ticked to start with.
+    // repos: the GitHub clones in the project folder; chosen: [{name, base}] ticked to start with.
     const picked = new Map();
     const rows = h("div", { class: "repo-pick" }, repos.length ? repos.map((r) => {
-      const was = chosen.find((c) => c.name === r.name);
+      const was = (chosen || []).find((c) => c.name === r.name);
       const base = h("input", { type: "text", value: (was && was.base) || r.default, title: "The branch the session starts from (and its pull requests go into)", style: "width:9em" });
       const cb = h("input", { type: "checkbox", checked: was ? true : null, onchange: () => { cb.checked ? picked.set(r.name, base) : picked.delete(r.name); } });
       if (was) picked.set(r.name, base);
-      return h("label", { class: "repo-row" }, cb, h("span", { class: "name" }, r.name), h("span", { class: "muted" }, "from"), base);
-    }) : h("p", { class: "help" }, "No repositories yet: add them under Repositories."));
+      return h("label", { class: "repo-row" }, cb, h("span", { class: "name" }, r.name), h("span", { class: "muted" }, r.slug ? `(${r.slug})` : "from"), base);
+    }) : h("p", { class: "help" }, "No GitHub clones in the project folder yet: clone one on the project page."));
     rows.value = () => [...picked].map(([name, base]) => ({ name, base: base.value.trim() }));
     return rows;
   }
 
   async function newProject(after) {
-    let repos = [];
-    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
     const desc = h("input", { type: "text", placeholder: "Optional: what it is" });
-    const pick = repoPicker(repos, []);
     modal("New project", [
       h("label", { class: "field" }, "Name"), name,
       h("label", { class: "field" }, "Description"), desc,
-      h("label", { class: "field" }, "Repositories"), pick,
-      h("p", { class: "help" }, "Its new sessions start with these (you can change them for each). The project's folder is made in the data folder, under projects/; it isn't a git repository, and each session mounts its own clones of the repositories in it."),
+      h("p", { class: "help" }, "Its folder is made in the data folder, under projects/, and isn't a git repository: the repository clones it works on are kept in it (clone them from GitHub on the project page), and each session gets its own clone of each on a branch of its own."),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
-        const p = await api("POST", "api/code/projects", { name: name.value.trim(), description: desc.value, repos: pick.value() });
+        const p = await api("POST", "api/code/projects", { name: name.value.trim(), description: desc.value, repos: [] });
         close();
         await load();
         if (after) after(p);
@@ -873,10 +865,10 @@ const Code = (() => {
   }
 
   async function editProject(p) {
-    let repos = [];
-    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
+    let clones = [];
+    try { clones = (await api("GET", `api/code/projects/${encodeURIComponent(p.name)}`)).clones || []; } catch (e) { return fail(e); }
     const desc = h("input", { type: "text", value: p.description || "" });
-    const pick = repoPicker(repos, p.repos);
+    const pick = repoPicker(clones, p.repos);
     modal(`Project ${p.name}`, [
       h("label", { class: "field" }, "Description"), desc,
       h("label", { class: "field" }, "Repositories for new sessions"), pick,
@@ -884,6 +876,25 @@ const Code = (() => {
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
       try { await api("PATCH", `api/code/projects/${encodeURIComponent(p.name)}`, { description: desc.value, repos: pick.value() }); close(); await load(); rerender(); } catch (e) { fail(e); }
     } }, "Save")]);
+  }
+
+  function cloneProjectRepo(p) {
+    const repo = h("input", { type: "text", placeholder: "owner/repo or https://github.com/owner/repo", autocomplete: "off", spellcheck: "false" });
+    const name = h("input", { type: "text", placeholder: "Optional: folder name (default: the repository's)" });
+    modal("Clone from GitHub", [
+      h("label", { class: "field" }, "GitHub repository"), repo,
+      h("label", { class: "field" }, "Folder name"), name,
+      h("p", { class: "help" }, `It's cloned into the project folder (${p.path}) with the connected GitHub account, as an ordinary clone whose origin is GitHub. Sessions clone from it and push to GitHub.`),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await api("POST", `api/code/projects/${encodeURIComponent(p.name)}/clone`, { repo: repo.value.trim(), name: name.value.trim() });
+        close();
+        toast(`Cloned ${r.slug} as ${r.name}`);
+        await load();
+        viewProject(p.name);
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }, "Clone")]);
   }
 
   async function deleteProject(p) {
@@ -907,6 +918,7 @@ const Code = (() => {
     const sessions = [...C.sessions.values()].filter((s) => s.project === name).sort((a, b) => b.updated - a.updated);
     const repoNames = new Set(p.repos.map((r) => r.name));
     const sessionRepos = new Set(sessions.flatMap((s) => s.repos.map((r) => r.name)));
+    const cloneNames = new Set((p.clones || []).map((c) => c.name));
     const fmtSize = (n) => (n == null ? "" : n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
     page(
       h("div", { class: "page-head" }, h("h1", {}, p.name),
@@ -918,9 +930,21 @@ const Code = (() => {
         h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" },
           h("code", { class: "mono", style: "flex:1;word-break:break-all" }, p.path),
           h("button", { class: "small", onclick: () => { navigator.clipboard?.writeText(p.path).then(() => toast("Copied"), fail); } }, "Copy path")),
-        h("p", { class: "help" }, "Kept between sessions, and not a git repository: every session of the project works in it (it's the agent's working folder), with the session's own clone of each of its repositories mounted inside it by the repository's name. Put data, models and other big files here, outside the repositories; the agent is told not to commit them or make the folder a repository. Sessions of the project running at the same time share it.")),
+        h("p", { class: "help" }, "Kept between sessions, and not a git repository: the GitHub clones the project works on live here, and every session of the project works in the folder (the agent's working folder), with the session's own clone of each repository mounted inside it by its name. Put data, models and other big files here, outside the repositories; the agent is told not to commit them or make the folder a repository. Sessions of the project running at the same time share it.")),
+      h("h3", {}, "GitHub clones in the folder"),
+      p.clones?.length ? h("table", { class: "list" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Folder"), h("th", {}, "GitHub"), h("th", {}, "Branch"))),
+        h("tbody", {}, p.clones.map((c) => h("tr", {},
+          h("td", { class: "mono" }, c.name),
+          h("td", {}, h("a", { href: `https://github.com/${c.slug}`, target: "_blank", rel: "noopener" }, c.slug)),
+          h("td", { class: "mono" }, c.default)))))
+        : h("p", { class: "help" }, "None yet."),
+      h("div", { class: "row", style: "gap:8px;margin:6px 0 12px;align-items:center;flex-wrap:wrap" },
+        h("button", { class: "small", disabled: !C.github?.connected || null, title: C.github?.connected ? null : "Connect GitHub first (Settings › Code)", onclick: () => cloneProjectRepo(p) }, icon("plus"), "Clone from GitHub"),
+        h("span", { class: "help" }, C.github?.connected ? "Clones a repository into the project folder; sessions clone from there and push to GitHub."
+          : "Connect GitHub in Settings › Code to clone repositories here.")),
       h("h3", {}, "Repositories for new sessions"),
-      p.repos.length ? h("div", { class: "set-chips", style: "margin:2px 0 8px" }, p.repos.map((r) => h("a", { class: "chip", href: `#repo/${encodeURIComponent(r.name)}` }, icon("repo"), r.name, r.base ? ` · from ${r.base}` : "")))
+      p.repos.length ? h("div", { class: "set-chips", style: "margin:2px 0 8px" }, p.repos.map((r) => h("span", { class: "chip", title: r.base ? `starts from ${r.base}` : "its default branch" }, icon("repo"), r.name, r.base ? ` · from ${r.base}` : "")))
         : h("p", { class: "help" }, "None: pick them for each session, or Edit."),
       h("h3", {}, `Sessions (${sessions.length})`),
       sessions.length ? sessionTable(sessions) : h("p", { class: "help" }, "None yet."),
@@ -929,7 +953,7 @@ const Code = (() => {
         h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Changed"))),
         h("tbody", {}, p.files.map((f) => h("tr", {},
           h("td", { class: "mono" }, f.name + (f.dir ? "/" : ""), f.link ? h("span", { class: "help" }, " (link)") : null,
-            f.dir && (repoNames.has(f.name) || sessionRepos.has(f.name)) ? h("span", { class: "help" }, " · a repository goes here") : null,
+            f.dir && (cloneNames.has(f.name) || repoNames.has(f.name) || sessionRepos.has(f.name)) ? h("span", { class: "help" }, cloneNames.has(f.name) ? " · a GitHub clone" : " · a repository goes here") : null,
             f.name === "GEMINI.md" || f.name === "AGENTS.md" ? h("span", { class: "help" }, f.size ? ` · yours: its ${f.name === "GEMINI.md" ? "agy" : "pi"} sessions read it as the project's notes`
               : ` · where a running ${f.name === "GEMINI.md" ? "agy" : "pi"} session's own ${f.name} goes`) : null),
           h("td", {}, f.dir ? "" : fmtSize(f.size)),
@@ -945,8 +969,6 @@ const Code = (() => {
       return toast(agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : "Sign in to agy, or set up pi, first (Settings › Accounts)", { bad: true, ms: 6000 });
     }
     if (!projectList().length) return newProject((p) => newSession(p.name));
-    let repos = [];
-    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
     const projects = projectList();
     const current = projectName || (S.view.kind === "project" ? S.view.id : null) || store("code:lastProject") || projects[0].name;
     const proj = h("select", {}, projects.map((p) => h("option", { value: p.name, selected: p.name === current || null }, p.name)));
@@ -965,14 +987,19 @@ const Code = (() => {
     };
     const title = h("input", { type: "text", placeholder: "Optional: your first message names it otherwise" });
     const box = h("div");
-    let pick = null;
-    const drawRepos = () => {
-      const p = projects.find((x) => x.name === proj.value) || { repos: [] };
-      pick = repoPicker(repos, p.repos);
+    let pick = null, pickReady = Promise.resolve();
+    const drawRepos = async () => {
+      const pname = proj.value;
+      const p = projects.find((x) => x.name === pname) || { repos: [] };
+      fill(box, h("p", { class: "help" }, "Loading the project's repositories…"));
+      let clones = [];
+      try { clones = (await api("GET", `api/code/projects/${encodeURIComponent(pname)}`)).clones || []; } catch { /* none shown */ }
+      if (proj.value !== pname) return;
+      pick = repoPicker(clones, p.repos);
       fill(box, pick);
     };
-    proj.addEventListener("change", drawRepos);
-    drawRepos();
+    proj.addEventListener("change", () => { pickReady = drawRepos(); });
+    pickReady = drawRepos();
     const colab = h("input", { type: "checkbox" });
     const colabNote = h("span", { class: "help", style: "margin-left:6px" });
     const telemetryNote = h("div", { class: "notice warn", style: "display:none;margin-top:6px" });
@@ -1010,7 +1037,7 @@ const Code = (() => {
       acctLabel, acct, telemetryNote,
       h("label", { class: "field" }, "Title"), title,
       h("label", { class: "field" }, "Repositories"), box,
-      h("p", { class: "help" }, "Each is cloned for the session on a branch of its own, and mounted in the project folder by its name."),
+      h("p", { class: "help" }, "Each is cloned from the project folder for the session on a branch of its own, with origin on GitHub, and mounted in the project folder by its name."),
       colabRow,
       googleRow,
     ], (close) => [
@@ -1021,11 +1048,12 @@ const Code = (() => {
           store("code:lastProject", proj.value);
           store("code:lastAgent", agentSel.value);
           const pi = agentSel.value === "pi";
+          await pickReady;
           const s = await api("POST", "api/code/sessions", {
             title: title.value, start: true, ...termSize(),
             colab: pi ? gColab.checked && !gColab.disabled : colab.checked && !colab.disabled,
             drive: pi && gDrive.checked && !gDrive.disabled,
-            project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
+            project: proj.value, account: acct.value, agent: agentSel.value, repos: pick ? pick.value() : [] });
           C.sessions.set(s.id, s);
           close();
           location.hash = `#code/${s.id}`;
@@ -1129,7 +1157,7 @@ const Code = (() => {
   }
 
   async function deleteSession(s) {
-    const ok = await confirmDialog("Delete this session?", `“${s.title}”, its workspace and ${agentOf(s)}'s state for it (its conversations) are deleted. Its pull requests and the branches already handed back stay.`, "Delete", true);
+    const ok = await confirmDialog("Delete this session?", `“${s.title}”, its workspace and ${agentOf(s)}'s state for it (its conversations) are deleted. Branches already pushed to GitHub stay.`, "Delete", true);
     if (!ok) return;
     try { await api("DELETE", `api/code/sessions/${s.id}`); location.hash = "#code"; } catch (e) { fail(e); }
   }
@@ -1247,16 +1275,16 @@ const Code = (() => {
   }
 
   async function attachRepo(s) {
-    let repos = [];
-    try { repos = (await api("GET", "api/repos")).filter((r) => !s.repos.some((x) => x.name === r.name)); } catch (e) { return fail(e); }
-    if (!repos.length) return toast("No other repositories: add one under Repositories");
-    const sel = h("select", {}, repos.map((r) => h("option", { value: r.name }, r.name)));
+    if (!s.project) return toast("Repositories come from a project folder: this session isn't in a project", { bad: true, ms: 5000 });
+    let clones = [];
+    try { clones = ((await api("GET", `api/code/projects/${encodeURIComponent(s.project)}`)).clones || []).filter((c) => !s.repos.some((x) => x.name === c.name)); } catch (e) { return fail(e); }
+    if (!clones.length) return toast("No other GitHub clones in the project folder: clone one on the project page", { ms: 5000 });
+    const sel = h("select", {}, clones.map((r) => h("option", { value: r.name }, r.name + (r.slug ? ` (${r.slug})` : ""))));
     const base = h("input", { type: "text", placeholder: "its default branch" });
     modal("Attach a repository", [
       h("label", { class: "field" }, "Repository"), sel,
       h("label", { class: "field" }, "Start from branch"), base,
-      h("p", { class: "help" }, s.project ? `It's cloned for the session on a branch of its own and mounted in the project folder as ${s.project}/<name>/${s.running ? ", from the session's next start (Stop, then Resume): a running sandbox's mounts are fixed" : ""}. Tell the agent it's there.`
-        : "It's cloned into the workspace on a branch of this session's own. Tell the agent it's there."),
+      h("p", { class: "help" }, `It's cloned for the session from the project folder on a branch of its own, with origin on GitHub${s.running ? ", from the session's next start (Stop, then Resume): a running sandbox's mounts are fixed" : ""}. Tell the agent it's there.`),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
       try { C.sessions.set(s.id, await api("POST", `api/code/sessions/${s.id}/repos`, { name: sel.value, base: base.value.trim() })); close(); rerender(); } catch (e) { fail(e); }
     } }, "Attach")]);
@@ -1464,139 +1492,6 @@ const Code = (() => {
     C.sid = null;
   }
 
-  // ------------------------------------------------------------ repositories
-  async function viewRepos() {
-    page(h("div", { class: "skeleton", style: "width:60%" }));
-    let repos;
-    try { repos = await api("GET", "api/repos"); } catch (e) { return fail(e); }
-    C.repos = repos;
-    page(
-      h("div", { class: "page-head" }, h("h1", {}, "Repositories"),
-        h("button", { class: "primary", onclick: newRepo }, icon("plus"), "New repository")),
-      h("p", { class: "help" }, "Kept here, in plain git: nothing is hosted anywhere. Sessions get a clone each; their work comes back as branches with a pull request."),
-      repos.length ? h("table", { class: "list" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Default branch"), h("th", {}, "Branches"), h("th", {}, "Open pull requests"))),
-        h("tbody", {}, repos.map((r) => h("tr", { onclick: () => { location.hash = `#repo/${encodeURIComponent(r.name)}`; } },
-          h("td", {}, h("b", {}, r.name), r.description ? h("div", { class: "help" }, r.description) : null),
-          h("td", { class: "mono" }, r.default), h("td", {}, r.branch_count), h("td", {}, r.open_prs || "—")))))
-        : h("div", { class: "notice" }, "No repositories yet. Make an empty one, or bring a folder (a git repository's branches, or plain files as a first commit), or a git bundle."));
-  }
-
-  function newRepo() {
-    const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
-    const desc = h("input", { type: "text", placeholder: "Optional" });
-    const folder = h("input", { type: "text", placeholder: "Optional: ~/src/project (a git repository or plain files)" });
-    const bundle = h("input", { type: "file", accept: ".bundle,application/octet-stream" });
-    modal("New repository", [
-      h("label", { class: "field" }, "Name"), name,
-      h("label", { class: "field" }, "Description"), desc,
-      h("label", { class: "field" }, "Bring a folder"), folder,
-      h("label", { class: "field" }, "…or a git bundle"), bundle,
-      h("p", { class: "help" }, "With neither, the repository starts empty on main."),
-    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
-      ev.target.disabled = true;
-      try {
-        let r;
-        if (bundle.files[0]) {
-          const res = await fetch(`api/repos/bundle?name=${encodeURIComponent(name.value.trim())}&description=${encodeURIComponent(desc.value)}`,
-            { method: "POST", body: bundle.files[0], headers: { "Content-Type": "application/octet-stream" } });
-          r = await res.json();
-          if (!res.ok) throw new Error(r.detail || res.statusText);
-        } else r = await api("POST", "api/repos", { name: name.value.trim(), description: desc.value, folder: folder.value.trim() });
-        close();
-        location.hash = `#repo/${encodeURIComponent(r.name)}`;
-      } catch (e) { ev.target.disabled = false; fail(e); }
-    } }, "Create")]);
-  }
-
-  async function viewRepo(name) {
-    page(h("div", { class: "skeleton", style: "width:60%" }));
-    let r;
-    try { r = await api("GET", `api/repos/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
-    const act = async (method, path, body) => { try { await api(method, path, body); viewRepo(name); } catch (e) { fail(e); } };
-    page(
-      h("div", { class: "page-head" }, h("h1", {}, r.name),
-        h("button", { class: "small", onclick: () => newBranch(r) }, icon("branch"), "New branch"),
-        h("button", { class: "small", onclick: () => newPR(r) }, icon("pr"), "New pull request"),
-        h("button", { class: "small danger", onclick: async () => {
-          if (!await confirmDialog(`Delete ${r.name}?`, "The repository and its pull requests are deleted here. Sessions' own clones stay until the sessions are deleted.", "Delete", true)) return;
-          act("DELETE", `api/repos/${encodeURIComponent(name)}`).then(() => { location.hash = "#repos"; });
-        } }, "Delete")),
-      r.description ? h("p", { class: "help" }, r.description) : null,
-      h("h3", {}, "Remote"),
-      remoteBox(r),
-      h("h3", {}, "Branches"),
-      h("table", { class: "list" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Branch"), h("th", {}, "Last commit"), h("th", {}, `vs ${r.default}`), h("th", {}, ""))),
-        h("tbody", {}, r.branches.map((b) => h("tr", {},
-          h("td", { class: "mono" }, b.name, b.default ? h("span", { class: "tag", style: "margin-left:6px" }, "default") : null),
-          h("td", {}, b.subject, h("div", { class: "help" }, `${b.sha.slice(0, 8)} · ${since(b.when)}`)),
-          h("td", {}, b.default ? "—" : `${b.ahead} ahead · ${b.behind} behind`),
-          h("td", { class: "row-actions" }, r.origin ? h("button", { class: "small", title: `Push ${b.name} to origin`, onclick: (ev) => remoteRun(r, "push", { branches: [b.name] }, ev.target) }, "Push") : null, b.default ? null : [
-            h("button", { class: "small", title: "Make this the default branch", onclick: () => act("PUT", `api/repos/${encodeURIComponent(name)}/default`, { branch: b.name }) }, "Default"),
-            h("button", { class: "small danger", title: "Delete branch", onclick: async () => {
-              if (await confirmDialog(`Delete ${b.name}?`, "Its commits stay only if another branch has them.", "Delete", true)) act("DELETE", `api/repos/${encodeURIComponent(name)}/branches?branch=${encodeURIComponent(b.name)}`);
-            } }, "Delete")]))))),
-      h("h3", {}, "Pull requests"),
-      prTable(r.prs));
-  }
-
-  // Push and pull run your own git (r.git) with your config: credential managers, ssh keys.
-  let remoteOut = null;
-  async function remoteRun(r, action, body, btn) {
-    const label = btn?.textContent;
-    if (btn) { btn.disabled = true; btn.textContent = action === "push" ? "Pushing…" : "Pulling…"; }
-    let res, err;
-    try { res = await api("POST", `api/repos/${encodeURIComponent(r.name)}/${action}`, body); } catch (e) { err = e; }
-    if (btn) { btn.disabled = false; btn.textContent = label; }
-    remoteOut = { ok: !err, text: err ? (err.message || String(err)) : `${action === "push" ? "Pushed" : "Pulled"} ${res.branches.join(", ")}.\n${res.output || ""}`.trim() };
-    if (location.hash === `#repo/${encodeURIComponent(r.name)}`) viewRepo(r.name);
-  }
-
-  function remoteBox(r) {
-    const url = h("input", { type: "text", value: r.origin || "", placeholder: "https://github.com/you/project.git or git@github.com:you/project.git", style: "flex:1" });
-    const save = async () => {
-      try { await api("PUT", `api/repos/${encodeURIComponent(r.name)}/origin`, { url: url.value.trim() }); remoteOut = null; viewRepo(r.name); } catch (e) { fail(e); }
-    };
-    url.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-    const out = remoteOut;
-    remoteOut = null;
-    return h("div", {},
-      h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
-        h("label", { class: "field", style: "margin:0" }, "origin"), url,
-        h("button", { class: "small", onclick: save }, r.origin ? "Save" : "Set")),
-      r.origin ? h("div", { style: "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap" },
-        h("button", { class: "small", title: `Push ${r.default} to origin`, onclick: (ev) => remoteRun(r, "push", {}, ev.target) }, `Push ${r.default}`),
-        h("button", { class: "small", title: "Every branch but the sessions' session/…", onclick: (ev) => remoteRun(r, "push", { all: true }, ev.target) }, "Push all branches"),
-        h("button", { class: "small", title: `Fast-forward ${r.default} from origin`, onclick: (ev) => remoteRun(r, "pull", {}, ev.target) }, `Pull ${r.default}`)) : null,
-      out ? h("pre", { class: `remote-out${out.ok ? "" : " bad"}` }, out.text) : null,
-      h("p", { class: "help" }, `With your own git (${r.git}), as in your terminal: your git config, credential manager and ssh keys. `
-        + "Nothing is forced: a push the remote refuses stays refused, and pull only fast-forwards. Sessions never see the remote."));
-  }
-
-  function newBranch(r) {
-    const name = h("input", { type: "text", placeholder: "feature/x" });
-    const from = h("input", { type: "text", value: r.default });
-    modal("New branch", [h("label", { class: "field" }, "Name"), name, h("label", { class: "field" }, "From (branch or commit)"), from],
-      (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-        try { await api("POST", `api/repos/${encodeURIComponent(r.name)}/branches`, { name: name.value.trim(), start: from.value.trim() }); close(); viewRepo(r.name); } catch (e) { fail(e); }
-      } }, "Create")]);
-  }
-
-  function newPR(r) {
-    const branches = r.branches.map((b) => b.name);
-    const src = h("select", {}, branches.filter((b) => b !== r.default).map((b) => h("option", { value: b }, b)));
-    const tgt = h("select", {}, branches.map((b) => h("option", { value: b, selected: b === r.default || null }, b)));
-    const title = h("input", { type: "text" });
-    const body = h("textarea", { rows: 4 });
-    modal("New pull request", [h("label", { class: "field" }, "From"), src, h("label", { class: "field" }, "Into"), tgt,
-      h("label", { class: "field" }, "Title"), title, h("label", { class: "field" }, "Description"), body],
-    (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
-      try { const p = await api("POST", "api/prs", { repo: r.name, source: src.value, target: tgt.value, title: title.value, body: body.value }); close(); location.hash = `#pr/${p.id}`; } catch (e) { fail(e); }
-    } }, "Open")]);
-  }
-
-  // ------------------------------------------------------------ pull requests
   // ------------------------------------------------------------ Colab (server/colab.py)
   const fmtUnits = (n) => (n == null ? "–" : n >= 100 ? Math.round(n).toLocaleString() : (Math.round(n * 100) / 100).toLocaleString());
   const fmtHours = (hrs) => (hrs == null ? "–" : hrs >= 48 ? `${Math.round(hrs / 24)} days` : hrs >= 1 ? `${Math.round(hrs * 10) / 10} h` : `${Math.round(hrs * 60)} min`);
@@ -1686,120 +1581,49 @@ const Code = (() => {
       h("p", { class: "help" }, `Read from Colab through Firefox, as ${c.account}${c.authuser != null ? ` (u/${c.authuser} in Firefox${c.account_seen === c.account ? ", checked on the page" : ""})` : ""}, whatever started the runtime (a code session or a notebook in your browser). The account is in Settings › Code. Units are drops of the balance between checks; with more than one runtime running they are split evenly, as Colab doesn't say which used what.`));
   }
 
-  function prTable(prs) {
-    if (!prs.length) return h("p", { class: "help" }, "None.");
-    return h("table", { class: "list" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Pull request"), h("th", {}, "Branches"), h("th", {}, "State"), h("th", {}, "Updated"))),
-      h("tbody", {}, prs.map((p) => h("tr", { onclick: () => { location.hash = `#pr/${p.id}`; } },
-        h("td", {}, h("b", {}, `#${p.number} `), p.title, h("div", { class: "help" }, p.repo, p.session ? ` · from session ${C.sessions.get(p.session)?.title || p.session}` : "")),
-        h("td", { class: "mono" }, `${p.source} → ${p.target}`),
-        h("td", {}, h("span", { class: `pr-state ${p.state}` }, p.state)),
-        h("td", {}, since(p.updated))))));
-  }
-
-  async function viewPRs() {
-    try { C.prs = await api("GET", "api/prs"); } catch (e) { return fail(e); }
-    const f = C.prFilter;
-    const seg = h("div", { class: "seg usage-seg", role: "radiogroup" }, ["open", "merged", "closed", "all"].map((k) =>
-      h("button", { class: f === k ? "on" : "", onclick: () => { C.prFilter = k; store("code:prFilter", k); viewPRs(); } }, k[0].toUpperCase() + k.slice(1))));
-    seg.style.gridTemplateColumns = "repeat(4, auto)";
-    const shown = C.prs.filter((p) => f === "all" || p.state === f);
-    page(h("div", { class: "page-head" }, h("h1", {}, "Pull requests"), seg),
-      shown.length ? prTable(shown) : h("div", { class: "empty-state" },
-        h("p", {}, C.prs.length ? `No ${f === "all" ? "" : `${f} `}pull requests.`
-          : "No pull requests yet. A session's agent opens one when its work is ready, and you review and merge it here.")));
-    renderSidebar();
-  }
-
-  async function viewPR(pid) {
-    page(h("div", { class: "skeleton", style: "width:60%" }));
-    let p;
-    try { p = await api("GET", `api/prs/${pid}`); } catch (e) { return fail(e); }
-    const act = async (a) => {
-      try { await api("POST", `api/prs/${pid}/${a}`); toast(a === "merge" ? `Merged into ${p.target}` : a === "close" ? "Closed" : "Reopened"); viewPR(pid); load(); } catch (e) { fail(e); }
-    };
-    const m = p.mergeable;
-    const files = (p.stat || "").split("\n").filter(Boolean).map((l) => { const [a, d, ...f] = l.split("\t"); return { add: a, del: d, file: f.join("\t") }; });
-    const sess = p.session ? C.sessions.get(p.session) : null;
-    page(
-      h("div", { class: "page-head" }, h("h1", {}, `#${p.number} ${p.title}`), h("span", { class: `pr-state ${p.state}` }, p.state)),
-      h("p", { class: "help" }, h("a", { href: `#repo/${encodeURIComponent(p.repo)}` }, p.repo), " · ", h("span", { class: "mono" }, `${p.source} → ${p.target}`),
-        p.session ? [" · from session ", sess ? h("a", { href: `#code/${p.session}` }, sess.title) : p.session] : null,
-        ` · opened ${since(p.created)}`),
-      p.body ? h("div", { class: "card pr-body" }, renderMd(p.body)) : null,
-      p.state === "open" ? h("div", { class: `notice ${m?.ok ? "" : m?.kind === "conflict" ? "bad" : "warn"}`, style: "margin-top:12px" },
-        m?.ok ? h("b", {}, m.kind === "fast-forward" ? `Can be merged: ${p.target} moves forward to ${p.source}.` : `Can be merged with a merge commit.`)
-          : h("b", {}, m?.detail || "Can't be merged"),
-        m?.files?.length ? h("div", { class: "help mono" }, m.files.join(", ")) : null,
-        h("div", { class: "row" },
-          h("button", { class: "small primary", disabled: !m?.ok || null, onclick: () => act("merge") }, icon("merge"), `Merge into ${p.target}`),
-          h("button", { class: "small", onclick: () => act("close") }, "Close"))) : null,
-      p.state === "open" && p.merge_request ? mergeAsk(p, m, act, pid) : null,
-      p.state === "closed" ? h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "small", onclick: () => act("reopen") }, "Reopen")) : null,
-      p.state === "merged" ? h("p", { class: "help" }, `Merged ${since(p.merged_at)} as ${String(p.merge_commit).slice(0, 10)}`, mergedBy(p.merged_by), ".") : null,
-      p.error ? h("div", { class: "notice warn" }, p.error) : null,
-      h("h3", {}, `Commits (${p.commits.length})`),
-      h("ul", { class: "commit-list" }, p.commits.map((c) => h("li", {}, h("span", { class: "mono" }, c.sha.slice(0, 8)), " ", c.subject, h("span", { class: "help" }, ` · ${c.author} · ${since(c.when)}`)))),
-      h("h3", {}, `Files (${files.length})`),
-      diffView(p.patch, files, p.truncated));
-  }
-
-  // Who merged it (pr.merged_by): empty, you; "you, as asked by the agent in session <sid>: <words>",
-  // you, when the agent asked; and in older data "session <sid>: <words>", the agent itself.
-  function mergedBy(by) {
-    const quote = (w) => (w ? `: “${w}”` : "");
-    if (!by) return ", by you";
-    const asked = String(by).match(/^you, as asked by the agent in (session [^:]+?)\s*(?::\s*([\s\S]*))?$/);
-    if (asked) return `, by you, as the agent in ${asked[1]} asked${quote(asked[2])}`;
-    const old = String(by).match(/^([^:]*?)\s*(?::\s*([\s\S]*))?$/);
-    return `, by the agent in ${old[1]}${old[2] ? `, asked${quote(old[2])}` : ""}`;
-  }
-
-  // An agent asked to merge this pull request (pr.merge_request): only you can, here. Merge is the
-  // same merge as the button above; Decline clears the request.
-  function mergeAsk(p, m, act, pid) {
-    const r = p.merge_request;
-    const sid = String(r.by || "").replace(/^session\s+/, "");
-    const sess = C.sessions.get(sid);
-    const at = r.at ? new Date(r.at * 1000) : null;
-    const decline = async (ev) => {
+  // ------------------------------------------------------------ GitHub (Settings › Code)
+  // One GitHub OAuth App of your own; connect once, and Jardin holds the account's token on the
+  // server. Sessions push and open pull requests over their own socket; no token is in a sandbox.
+  function githubPanel() {
+    const g = C.github || { configured: false, connected: false, client_id: "", login: null };
+    const callback = new URL("api/github/callback", location.href.split("#")[0]).href;
+    const id = h("input", { type: "text", value: g.client_id || "", placeholder: "OAuth App Client ID", autocomplete: "off", spellcheck: "false" });
+    const secret = h("input", { type: "password", placeholder: g.configured ? "Client secret (empty: keep the saved one)" : "Client secret", autocomplete: "new-password", spellcheck: "false" });
+    const saveClient = async (ev) => {
       ev.target.disabled = true;
-      try { await api("POST", `api/prs/${pid}/merge-request/decline`); toast("Declined: the pull request stays open"); viewPR(pid); load(); }
-      catch (e) { ev.target.disabled = false; fail(e); }
+      try {
+        C.github = await api("PUT", "api/github/client", { client_id: id.value.trim(), client_secret: secret.value.trim() });
+        secret.value = "";
+        toast("GitHub OAuth App saved");
+        showPrefsTab("code");
+      } catch (e) { ev.target.disabled = false; fail(e); }
     };
-    return h("div", { class: "card merge-ask", role: "region", "aria-label": "Merge request from the agent" },
-      h("h3", {}, h("span", { class: "ask-mark", "aria-hidden": "true" }, icon("merge")),
-        h("span", {}, "The agent in session ", sess ? h("a", { href: `#code/${sid}`, title: sess.title }, sid) : sid, " asks to merge this")),
-      r.asked ? [h("div", { class: "help" }, "The agent quotes you:"), h("blockquote", {}, `“${r.asked}”`)] : null,
-      at ? h("div", { class: "help" }, `Asked ${since(r.at)}, ${at.toLocaleString()}.`) : null,
-      h("p", { class: "help" }, `Only you can merge it. Merge puts it into ${p.target}; Decline clears the request and the pull request stays open.`),
-      h("div", { class: "row" },
-        h("button", { class: "small primary", disabled: !m?.ok || null, title: m?.ok ? null : m?.detail || "Can't be merged", onclick: () => act("merge") }, icon("merge"), "Merge"),
-        h("button", { class: "small", onclick: decline }, "Decline")));
+    const connect = async () => {
+      const w = window.open("about:blank", "jardin-github", "width=720,height=760");
+      try {
+        const r = await api("POST", "api/github/connect", { redirect_uri: callback });
+        if (w) w.location = r.url; else location.href = r.url;
+      } catch (e) { if (w) w.close(); fail(e); }
+    };
+    const disconnect = async () => {
+      if (!await confirmDialog(`Disconnect ${g.login || "GitHub"}?`, "Jardin forgets the account's token here. Sessions can no longer push or open pull requests until you connect again. (It isn't revoked at GitHub.)", "Disconnect", true)) return;
+      try { C.github = await api("DELETE", "api/github"); toast("GitHub disconnected"); showPrefsTab("code"); } catch (e) { fail(e); }
+    };
+    return h("div", { id: "code-github" },
+      h("h3", {}, "Code: GitHub"),
+      h("p", { class: "help" }, "Repositories are ordinary GitHub clones in a project's folder; a session pushes its branch and opens pull requests through Jardin's connection. The token stays on the server: a session's sandbox gets a push credential per request over its own socket, never a token in a file or its environment."),
+      h("div", { class: "pref-row" }, h("div", {},
+        h("b", {}, "Connection"), h("div", { class: "help" }, g.connected ? `Connected as ${g.login}.` : g.configured ? "OAuth App set up; not connected yet." : "Create a GitHub OAuth App first (below), then paste its Client ID and secret here.")),
+        g.connected ? h("button", { class: "small danger", onclick: disconnect }, "Disconnect") : h("button", { class: "small primary", disabled: !g.configured || null, title: g.configured ? null : "Save the OAuth App's Client ID and secret first", onclick: connect }, "Connect GitHub")),
+      h("div", { class: "pref-row", style: "align-items:flex-start;flex-wrap:wrap" }, h("div", { style: "flex:1;min-width:220px" },
+        h("b", {}, "OAuth App"),
+        h("div", { class: "help" }, "At GitHub: Settings › Developer settings › OAuth Apps › New OAuth App (any name and homepage). Set its Authorization callback URL to exactly:"),
+        h("div", { class: "help mono", style: "word-break:break-all" }, callback),
+        h("div", { class: "help" }, "Jardin makes its own sign-in with it (the code is exchanged here); nothing else is needed.")),
+        h("div", { class: "row", style: "gap:6px;flex-wrap:wrap" }, id, secret,
+          h("button", { class: "small", onclick: saveClient }, g.configured ? "Save changes" : "Save"))));
   }
 
-  function diffView(patch, files, truncated) {
-    const parts = (patch || "").split(/^(?=diff --git )/m).filter(Boolean);
-    const box = h("div", { class: "diff" });
-    for (const part of parts) {
-      const lines = part.replace(/\n$/, "").split("\n");
-      const name = (lines[0].match(/ b\/(.+)$/) || [])[1] || lines[0];
-      const st = files.find((f) => f.file === name);
-      const body = h("pre", { class: "diff-body" });
-      for (const l of lines.slice(1)) {
-        if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(l)) continue;
-        const cls = l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
-        body.append(h("span", { class: `dl ${cls}` }, l || " "));
-      }
-      box.append(h("details", { class: "diff-file", open: parts.length <= 12 || null },
-        h("summary", {}, h("span", { class: "mono" }, name), st ? h("span", { class: "help" }, ` +${st.add} −${st.del}`) : null), body));
-    }
-    if (!parts.length) box.append(h("p", { class: "help" }, "No changes."));
-    if (truncated) box.append(h("p", { class: "notice warn" }, "The diff is long; only the first part is shown."));
-    return box;
-  }
-
-  // Exa Lite search's API key: kept on the server, never shown again, passed to pi sessions.
   function exaRow() {
     const state = h("span", {}, C.overview.exa_configured ? "Configured." : "Not set.");
     const inp = h("input", { type: "password", autocomplete: "off", spellcheck: "false",
@@ -1859,7 +1683,8 @@ const Code = (() => {
         txt("colab_account", "Colab account (email)", "Whose compute units and runtimes Code › Colab shows, read through Firefox. With several Google accounts signed in there, this picks the one."),
         num("colab_poll_min", "Check Colab every (min)", "Opens a Colab tab in the server's window for a moment; every 2 minutes while a runtime runs, with the tab kept open."),
         txt("code_colab_credentials", "Colab credential (agy's Colab MCP)", `The file for sessions with Colab access, nothing else: agy-example-flake's colab-login writes it. An agy account can have its own (Settings › Accounts). ${C.overview.colab_available ? "Found." : "Not found."}`),
-        exaRow());
+        exaRow(),
+        githubPanel());
     })();
     return panel;
   }

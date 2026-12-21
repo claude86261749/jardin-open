@@ -1,5 +1,5 @@
-//! `jardin`: the server. Everything on this computer: chats, tools, repositories and code
-//! sessions, the web UI on http://127.0.0.1:8787, and the Firefox extension's connection.
+//! `jardin`: the server. Everything on this computer: chats, tools, the GitHub connection and
+//! code sessions, the web UI on http://127.0.0.1:8787, and the Firefox extension's connection.
 //!
 //! ```text
 //! jardin [--port N] [--host ADDR]      (PORT also sets the port)
@@ -64,7 +64,9 @@ async fn main() -> anyhow::Result<()> {
         tools.clone() as Arc<dyn FunctionHost>,
     )?;
 
-    let git = Arc::new(jardin_git::GitStore::new(&paths.data, db.clone())?);
+    let github = jardin_github::Github::new(db.clone(), ui.clone())?;
+    let repos: Arc<dyn jardin_code::repos::Repos> =
+        Arc::new(jardin_code::repos::GithubRepos::new(github.clone()));
     let mut code_opts = jardin_code::CodeOptions::from_env(&paths.data);
     if std::env::var_os("JARDIN_PI_LIVE_EXT").is_none() {
         code_opts.pi_live_ext = repo_path("agents/pi_live.ts");
@@ -82,10 +84,10 @@ async fn main() -> anyhow::Result<()> {
         db.clone(),
         ui.clone(),
         config.clone(),
-        git.clone(),
+        repos,
         code_opts,
     )?;
-    git.link_sessions(code.session_link());
+    code.link_github(github.clone());
     // Google sign-ins (Settings › Accounts › Google): access tokens for you, and for pi sessions
     // with Drive or Colab on, through their own token sockets.
     let google = jardin_google::Google::with_endpoints(db.clone(), ui.clone(), google_endpoints())?;
@@ -132,7 +134,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(web::routes(web.clone()))
         .merge(jardin_chat::routes(chat.clone()))
         .merge(jardin_tools::routes(tools.clone()))
-        .merge(jardin_git::routes(git.clone(), ui.clone()))
+        .merge(jardin_github::routes(github.clone()))
         .merge(jardin_colab::routes(colab.clone()))
         .merge(jardin_google::routes(google.clone()))
         .merge(jardin_code::routes::routes(code.clone()))

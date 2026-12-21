@@ -176,6 +176,13 @@ struct ProjectPatch {
 }
 
 #[derive(Deserialize)]
+struct CloneRepo {
+    repo: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct ExaKey {
     #[serde(default)]
     api_key: String,
@@ -230,6 +237,7 @@ pub fn routes(code: Arc<Code>) -> Router {
                 .patch(update_project)
                 .delete(delete_project),
         )
+        .route("/api/code/projects/{name}/clone", post(clone_repo))
         .with_state(code)
 }
 
@@ -471,6 +479,12 @@ async fn update_project(State(c): S, Path(name): Path<String>, Body(b): Body<Pro
         c.update_project(&name, b.description.as_deref(), b.repos.as_deref())
     })
     .await?;
+    c.notify_projects();
+    ok(r)
+}
+
+async fn clone_repo(State(c): S, Path(name): Path<String>, Body(b): Body<CloneRepo>) -> J {
+    let r = blocking(&c, move |c| c.clone_project_repo(&name, &b.repo, &b.name)).await?;
     c.notify_projects();
     ok(r)
 }

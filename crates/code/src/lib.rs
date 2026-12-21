@@ -4,8 +4,8 @@
 //! Sessions belong to projects (a kept folder, the session's working folder) and run as an
 //! account (an agy sign-in or a pi configuration). Each session has a folder
 //! `<data>/code/sessions/<id>/`: `workspace/` (one clone per attached repository, its
-//! instructions file, `.pr/`), `state/` (the agent's own), `guard/` (agy's guard), `mounts.tsv`,
-//! and `inputs.jsonl`, the ledger of every input written to its terminal.
+//! instructions file), `state/` (the agent's own), `guard/` (agy's guard), `mounts.tsv`,
+//! `gitconfig`, and `inputs.jsonl`, the ledger of every input written to its terminal.
 //!
 //! **Everything the agent receives through its terminal comes from you.** The only ways in are
 //! [`Code::submit`] (keys and pastes from the terminal view), [`Code::send_message`] (the chat
@@ -30,7 +30,6 @@ pub mod db;
 pub mod fsx;
 pub mod guard;
 mod peers;
-pub mod pr;
 pub mod projects;
 pub mod repos;
 pub mod routes;
@@ -202,7 +201,9 @@ pub struct Code {
     agy_check: Mutex<Option<Value>>,
     /// The Google sign-ins (the server links them; tests may not).
     google: std::sync::OnceLock<Arc<jardin_google::Google>>,
-    /// The Jardin sockets of running pi sessions (sock.rs).
+    /// The GitHub connection (the server links it; tests may not).
+    github: std::sync::OnceLock<Arc<jardin_github::Github>>,
+    /// The Jardin sockets of running sessions (sock.rs).
     sockets: Mutex<HashMap<String, sock::SessionSocket>>,
     /// Who waits for messages between connected sessions, and how often each was woken.
     peers: peers::Peers,
@@ -251,6 +252,7 @@ impl Code {
             signin: Mutex::new(Signin::default()),
             agy_check: Mutex::new(None),
             google: std::sync::OnceLock::new(),
+            github: std::sync::OnceLock::new(),
             sockets: Mutex::new(HashMap::new()),
             peers: peers::Peers::default(),
             me: me.clone(),
@@ -299,6 +301,15 @@ impl Code {
 
     fn google(&self) -> Option<&Arc<jardin_google::Google>> {
         self.google.get()
+    }
+
+    /// The GitHub connection code sessions push with and open pull requests through.
+    pub fn link_github(&self, github: Arc<jardin_github::Github>) {
+        let _ = self.github.set(github);
+    }
+
+    fn github(&self) -> Option<&Arc<jardin_github::Github>> {
+        self.github.get()
     }
 
     /// Whether a new pi session starts with Drive, and with Colab, on (Settings › Accounts ›
@@ -654,7 +665,47 @@ impl Code {
     pub fn project(&self, name: &str) -> ApiResult<Value> {
         let mut p = self.projects.get(name, &|s| self.is_running(s))?;
         p["files"] = json!(self.projects.files(name, 300)?);
+        p["clones"] = json!(jardin_github::git::list_clones(&self.projects.path(name)));
         Ok(p)
+    }
+
+    /// Clones a GitHub repository into a project's folder, with the connected account. `repo` is
+    /// `owner/repo` or a GitHub URL; `name` its folder there (empty: the repository's name).
+    pub fn clone_project_repo(&self, project: &str, repo: &str, name: &str) -> ApiResult<Value> {
+        self.projects.get(project, &|s| self.is_running(s))?;
+        let github = self.github().ok_or_else(|| {
+            ApiError::bad_request("GitHub isn't available in this server")
+        })?;
+        let slug = jardin_github::git::parse_github(repo).ok_or_else(|| {
+            ApiError::bad_request(
+                "That isn't a GitHub repository: give owner/repo or https://github.com/owner/repo",
+            )
+        })?;
+        let default_name = slug.split_once('/').map(|(_, r)| r.to_string()).unwrap_or_default();
+        let name = if name.trim().is_empty() {
+            default_name
+        } else {
+            name.trim().to_string()
+        };
+        jardin_core::names::check_name("repository", &name)?;
+        if projects::is_reserved(&name) {
+            return Err(ApiError::bad_request(format!(
+                "A repository named {name} can't go in a project folder (the session's GEMINI.md or AGENTS.md is there)"
+            )));
+        }
+        let token = github.token()?;
+        let dir = self.projects.path(project);
+        std::fs::create_dir_all(&dir)?;
+        let dest = dir.join(&name);
+        jardin_github::git::clone_from_github(&slug, &dest, &token)?;
+        let branch = jardin_github::git::current_branch(&dest).unwrap_or_else(|| "main".into());
+        tracing::info!(project, repo = %slug, "cloned into the project folder");
+        Ok(json!({
+            "name": name,
+            "slug": slug,
+            "origin": jardin_github::git::github_url(&slug),
+            "default": branch,
+        }))
     }
 
     pub fn create_project(
@@ -664,7 +715,7 @@ impl Code {
         repos: &[Value],
     ) -> ApiResult<Value> {
         self.projects
-            .create(name, description, repos, self.git.as_ref())?;
+            .create(name, description, repos)?;
         self.projects.get(name.trim(), &|s| self.is_running(s))
     }
 
@@ -675,7 +726,7 @@ impl Code {
         repos: Option<&[Value]>,
     ) -> ApiResult<Value> {
         self.projects
-            .update(name, description, repos, self.git.as_ref())?;
+            .update(name, description, repos)?;
         self.projects.get(name, &|s| self.is_running(s))
     }
 
@@ -796,14 +847,22 @@ impl Code {
                 "{name} is already in this session"
             )));
         }
+        let project = row.project.as_deref().ok_or_else(|| {
+            ApiError::bad_request(
+                "Repositories come from a project's folder: this session isn't in a project",
+            )
+        })?;
+        jardin_core::names::check_name("repository", name)?;
         if row.project.is_some() && projects::is_reserved(name) {
             return Err(ApiError::bad_request(format!(
                 "A repository named {name} can't go in a project folder (the session's GEMINI.md or AGENTS.md is there)"
             )));
         }
-        self.git.path(name)?;
+        let project_dir = self.projects.path(project);
+        let info = self.git.info(name, &project_dir)?;
+        let base = base.trim();
         let base = if base.is_empty() {
-            self.git.default_branch(name)?
+            info.default_branch
         } else {
             base.to_string()
         };
@@ -817,8 +876,9 @@ impl Code {
             if short.is_empty() { "work" } else { &short }
         );
         let dest = self.sessions_dir.join(sid).join("workspace").join(name);
-        let sha = self.git.clone_repo(
+        let cloned = self.git.clone_repo(
             name,
+            &project_dir,
             &dest,
             &base,
             &branch,
@@ -828,8 +888,9 @@ impl Code {
         let entry = SessionRepo {
             name: name.to_string(),
             base,
-            base_sha: sha,
+            base_sha: cloned.base_sha,
             branch,
+            slug: cloned.slug,
         };
         let mut repos = row.repos.clone();
         repos.push(entry.clone());
@@ -838,11 +899,6 @@ impl Code {
             sid,
             &[("repos", serde_json::to_string(&repos)?.into())],
         )?;
-        let row = self.row(sid)?;
-        let pr = SafeDir::open(&self.sessions_dir.join(sid).join("workspace"))
-            .and_then(|w| w.subdir(".pr", true))
-            .map_err(bad)?;
-        pr::write_repos(&row, &pr)?;
         Ok(entry)
     }
 
@@ -1087,7 +1143,7 @@ impl Code {
                 env.push(("JARDIN_PI_BIN".into(), pi.to_string_lossy().into()));
             }
             if let Some(row) = &row {
-                let (s, vars) = self.open_socket(row, &folder).await?;
+                let (s, vars) = self.open_socket(row, &folder, "pi").await?;
                 env.extend(vars);
                 socket = Some(s);
             }
@@ -1163,6 +1219,9 @@ impl Code {
                             .into(),
                     ));
                 }
+                let (s, vars) = self.open_socket(row, &folder, "agy").await?;
+                env.extend(vars);
+                socket = Some(s);
             }
             let g = guard::GuardSession::start(
                 &folder,
@@ -1228,80 +1287,113 @@ impl Code {
         Ok(json!({"ok": true}))
     }
 
-    /// A pi session's Jardin socket (sock.rs), and what its sandbox is told about it
-    /// (pi-sandbox.sh mounts the socket, and loads pi's extensions for it): messages with the
-    /// sessions you connect it to, always (connections may come while it runs), and access tokens
-    /// for the Google services it has on, each needing a sign-in now: a session with one on doesn't
-    /// start without it.
+    /// The session's Jardin socket (sock.rs), and what its sandbox is told about it (both
+    /// sandbox scripts mount it): for pi, its extensions load on it — messages with the sessions
+    /// you connected it to, and access tokens for the Google services it has on (each needing a
+    /// sign-in now: a session with one on doesn't start without it) — and Exa's key; for either
+    /// agent, the GitHub routes: the push credential for the session's own repositories, and
+    /// `pr` opening, listing and (only when you asked) merging its pull requests.
     async fn open_socket(
         &self,
         row: &SessionRow,
         folder: &Path,
+        agent: &str,
     ) -> ApiResult<(sock::SessionSocket, Vec<(String, String)>)> {
         use jardin_google::Service;
-        let services = Self::google_services(row);
-        let mut app = peers::routes(self.me.clone(), &row.id);
+        let mut app = axum::Router::new();
         let mut env = Vec::new();
-        if !services.is_empty() {
-            let google = self.google().ok_or_else(|| {
-                ApiError::bad_request("Google Drive and Colab aren't available in this server")
-            })?;
-            for s in &services {
-                if !google.available(*s) {
+        if agent == "pi" {
+            app = app.merge(peers::routes(self.me.clone(), &row.id));
+            let services = Self::google_services(row);
+            if !services.is_empty() {
+                let google = self.google().ok_or_else(|| {
+                    ApiError::bad_request("Google Drive and Colab aren't available in this server")
+                })?;
+                for s in &services {
+                    if !google.available(*s) {
+                        return Err(ApiError::bad_request(format!(
+                            "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
+                            s.name()
+                        )));
+                    }
+                }
+                if !self.opts.pi_google_ext.is_file() {
                     return Err(ApiError::bad_request(format!(
-                        "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
-                        s.name()
+                        "pi's Google extension isn't at {} (run the server with nix run .#serve)",
+                        self.opts.pi_google_ext.display()
                     )));
                 }
+                app = app.merge(jardin_google::token_routes(
+                    google.clone(),
+                    jardin_google::Grant {
+                        session: row.id.clone(),
+                        services: services.clone(),
+                    },
+                    &folder.join("google.jsonl"),
+                ));
+                let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
+                env.push(("JARDIN_GOOGLE".into(), names.join(",")));
+                env.push((
+                    "PI_GOOGLE_EXT".into(),
+                    self.opts.pi_google_ext.to_string_lossy().into_owned(),
+                ));
+                if services.contains(&Service::Drive) {
+                    let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
+                    env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+                }
             }
-            if !self.opts.pi_google_ext.is_file() {
+            if !self.opts.pi_sessions_ext.is_file() {
                 return Err(ApiError::bad_request(format!(
-                    "pi's Google extension isn't at {} (run the server with nix run .#serve)",
-                    self.opts.pi_google_ext.display()
+                    "pi's extension for connected sessions isn't at {} (run the server with nix run .#serve)",
+                    self.opts.pi_sessions_ext.display()
                 )));
             }
-            app = app.merge(jardin_google::token_routes(
-                google.clone(),
-                jardin_google::Grant {
-                    session: row.id.clone(),
-                    services: services.clone(),
-                },
-                &folder.join("google.jsonl"),
-            ));
-            let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
-            env.push(("JARDIN_GOOGLE".into(), names.join(",")));
             env.push((
-                "PI_GOOGLE_EXT".into(),
-                self.opts.pi_google_ext.to_string_lossy().into_owned(),
+                "PI_SESSIONS_EXT".into(),
+                self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
             ));
-            if services.contains(&Service::Drive) {
-                let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
-                env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+            if !self.opts.pi_exa_ext.is_file() {
+                return Err(ApiError::bad_request(format!(
+                    "pi's Exa extension isn't at {} (run the server with nix run .#serve)",
+                    self.opts.pi_exa_ext.display()
+                )));
+            }
+            env.push((
+                "PI_EXA_EXT".into(),
+                self.opts.pi_exa_ext.to_string_lossy().into_owned(),
+            ));
+            if let Some(key) = self.exa_key() {
+                env.push(("EXA_API_KEY".into(), key));
             }
         }
-        if !self.opts.pi_sessions_ext.is_file() {
-            return Err(ApiError::bad_request(format!(
-                "pi's extension for connected sessions isn't at {} (run the server with nix run .#serve)",
-                self.opts.pi_sessions_ext.display()
-            )));
+        if let Some(github) = self.github() {
+            let grant = jardin_github::SessionGrant {
+                session: row.id.clone(),
+                repos: row
+                    .repos
+                    .iter()
+                    .filter(|r| !r.slug.is_empty())
+                    .map(|r| jardin_github::RepoGrant {
+                        name: r.name.clone(),
+                        slug: r.slug.clone(),
+                        base: r.base.clone(),
+                        branch: r.branch.clone(),
+                    })
+                    .collect(),
+            };
+            app = app.merge(jardin_github::session_routes(github.clone(), grant));
         }
+        // Git in the sandbox sees only this file as its global configuration: the credential
+        // helper that asks this socket for a push credential (no token is ever in the sandbox).
+        let gitconfig = folder.join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            "[credential]\n\thelper = jardin\n[credential \"https://github.com\"]\n\tuseHttpPath = true\n",
+        )?;
         env.push((
-            "PI_SESSIONS_EXT".into(),
-            self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
+            "JARDIN_GITCONFIG".into(),
+            gitconfig.to_string_lossy().into_owned(),
         ));
-        if !self.opts.pi_exa_ext.is_file() {
-            return Err(ApiError::bad_request(format!(
-                "pi's Exa extension isn't at {} (run the server with nix run .#serve)",
-                self.opts.pi_exa_ext.display()
-            )));
-        }
-        env.push((
-            "PI_EXA_EXT".into(),
-            self.opts.pi_exa_ext.to_string_lossy().into_owned(),
-        ));
-        if let Some(key) = self.exa_key() {
-            env.push(("EXA_API_KEY".into(), key));
-        }
         // A socket left from before (the session can't be running) goes first.
         let old = lock(&self.sockets).remove(&row.id);
         if let Some(s) = old {
@@ -1329,10 +1421,7 @@ impl Code {
             .map(|(m, a, b)| format!("{m}\t{a}\t{b}\n"))
             .collect();
         std::fs::write(folder.join("mounts.tsv"), text)?;
-        Ok(vec![
-            ("AGY_CWD".into(), p.to_string_lossy().into()),
-            ("AGY_PR_DIR".into(), consts::PR_AT.into()),
-        ])
+        Ok(vec![("AGY_CWD".into(), p.to_string_lossy().into())])
     }
 
     /// agy in a terminal, in its sandbox, to sign in an account (agy), or set one up (pi: /login,
@@ -1416,7 +1505,6 @@ impl Code {
             if t.agent == "agy" {
                 guarded(&t.sid, "log", || self.read_log(t));
             }
-            guarded(&t.sid, "pr", || self.take_prs(t));
             guarded(&t.sid, "inputs", || self.reconcile(t));
         }
         if let Some(g) = t.guard.lock().await.take() {
@@ -1485,8 +1573,8 @@ impl Code {
     }
 
     /// Watches a running session: its exit, agy's guard, its screen or pi's live file, its log,
-    /// its pr requests, its conversation, and whether everything it received was sent by you.
-    /// It never writes to the agent.
+    /// its conversation, and whether everything it received was sent by you. It never writes to
+    /// the agent.
     async fn watch(self: Arc<Self>, t: Arc<Term>) {
         let mut tick: u64 = 0;
         let mut last_state = Value::Null;
@@ -1549,9 +1637,6 @@ impl Code {
             }
             if t.agent == "pi" {
                 guarded(&t.sid, "pi", || self.follow_pi(&t, &st));
-            }
-            if t.agent == "pi" || tick % 2 == 0 {
-                guarded(&t.sid, "pr", || self.take_prs(&t));
             }
             if t.clients.load(Ordering::Relaxed) > 0 {
                 guarded(&t.sid, "chat", || self.push_steps(&t, false));
@@ -1702,31 +1787,6 @@ impl Code {
             }
         }
         let _ = db::set(&self.db, &t.sid, &cols);
-    }
-
-    fn take_prs(&self, t: &Term) {
-        let Ok(row) = self.row(&t.sid) else { return };
-        let Ok(pr) = SafeDir::open(&t.folder.join("workspace")).and_then(|w| w.subdir(".pr", true))
-        else {
-            return;
-        };
-        let outcomes = pr::take(&row, &pr, &t.folder.join("pr-private"), self.git.as_ref());
-        if outcomes.is_empty() {
-            return;
-        }
-        let mut error = None;
-        for o in outcomes {
-            match o {
-                pr::Outcome::Pr(v) => self.ui.send(json!({"type": "prs", "pr": v})),
-                pr::Outcome::Refused { repo, error: e } => error = Some((repo, e)),
-            }
-        }
-        pr::write_status(
-            &row,
-            &pr,
-            self.git.as_ref(),
-            error.as_ref().map(|(r, e)| (r.as_str(), e.as_str())),
-        );
     }
 
     /// Inputs the agent recorded receiving that no person sent from this app, kept in the
@@ -2053,47 +2113,6 @@ impl Code {
 
     pub fn ui(&self) -> &UiHub {
         &self.ui
-    }
-}
-
-/// What the repositories ask code sessions (jardin-git's `SessionLink`): which running sessions
-/// use a repository (it isn't deleted then), and telling a session's agent, through `pr status`,
-/// that one of its pull requests changed here (you merged it, declined its merge request).
-struct Link(Weak<Code>);
-
-impl jardin_git::SessionLink for Link {
-    fn running_sessions_using(&self, repo: &str) -> Vec<String> {
-        let Some(code) = self.0.upgrade() else {
-            return Vec::new();
-        };
-        let sids: Vec<String> = lock(&code.terms)
-            .values()
-            .filter(|t| t.sid != "account" && t.running())
-            .map(|t| t.sid.clone())
-            .collect();
-        sids.into_iter()
-            .filter(|s| {
-                code.row(s)
-                    .is_ok_and(|r| r.repos.iter().any(|x| x.name == repo))
-            })
-            .collect()
-    }
-
-    fn pull_request_changed(&self, session: &str) {
-        let Some(code) = self.0.upgrade() else { return };
-        let Ok(row) = code.row(session) else { return };
-        if let Ok(pr) = SafeDir::open(&code.sessions_dir.join(session).join("workspace"))
-            .and_then(|w| w.subdir(".pr", true))
-        {
-            pr::write_status(&row, &pr, code.git.as_ref(), None);
-        }
-    }
-}
-
-impl Code {
-    /// For [`jardin_git::GitStore::link_sessions`].
-    pub fn session_link(&self) -> Arc<dyn jardin_git::SessionLink> {
-        Arc::new(Link(self.me.clone()))
     }
 }
 

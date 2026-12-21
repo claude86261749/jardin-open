@@ -79,13 +79,18 @@
       pi = pkgs: nixpkgs-pi.legacyPackages.${pkgs.stdenv.hostPlatform.system}.pi-coding-agent;
 
       prTool = pkgs: pkgs.writeShellApplication {
-        name = "pr"; runtimeInputs = with pkgs; [ git jq coreutils gawk gnused ]; text = builtins.readFile ./sandbox/pr.sh;
+        name = "pr"; runtimeInputs = with pkgs; [ git jq curl coreutils gawk gnused ]; text = builtins.readFile ./sandbox/pr.sh;
+      };
+      # git's credential helper in a session's sandbox: asks the session's Jardin socket for the
+      # push credential of its GitHub repositories (no token is ever in the sandbox).
+      credTool = pkgs: pkgs.writeShellApplication {
+        name = "git-credential-jardin"; runtimeInputs = with pkgs; [ jq curl coreutils ]; text = builtins.readFile ./sandbox/git-credential-jardin.sh;
       };
       # What the agent (and its shell tool) can run inside a session's sandbox.
       agentTools = pkgs: with pkgs; [
         bashInteractive coreutils findutils diffutils gnugrep gnused gawk gnutar gzip xz
         patch less which file git ripgrep fd jq curl wget nix socat procps python3
-        (prTool pkgs)
+        (prTool pkgs) (credTool pkgs)
       ];
       agyTools = pkgs: agentTools pkgs ++ [
         (agy pkgs)

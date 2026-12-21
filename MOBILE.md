@@ -413,7 +413,9 @@ The audit setup:
    KEY=$(sed 's/.*key=//' /tmp/jm/data/signin-url)
    A() { curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$@"; }
    A -X POST localhost:8898/api/code/projects -d '{"name":"demo","description":"A demo project","repos":[]}'
-   A -X POST localhost:8898/api/repos -d '{"name":"site","description":"website"}'
+   git init -q -b main /tmp/jm/data/projects/demo/site
+   git -C /tmp/jm/data/projects/demo/site -c user.name=t -c user.email=t@e commit -q --allow-empty -m init
+   git -C /tmp/jm/data/projects/demo/site remote add origin https://github.com/example/site.git
    mkdir -p /tmp/jm/pi-src
    echo '{"openai":{"type":"api_key","key":"sk-test"}}' > /tmp/jm/pi-src/auth.json
    echo '{"defaultProvider":"openai","defaultModel":"gpt-5"}' > /tmp/jm/pi-src/settings.json

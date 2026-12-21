@@ -2,7 +2,7 @@
 # terminal of its own. Built by the Nix flake, which fills in the @...@ store paths.
 #
 # As agy's, only what the server mounts writable is (mounts.tsv: the project folder, the
-# session's clones in it, its AGENTS.md read only, its pr folder), plus pi's own: its account's
+# session's clones in it, its AGENTS.md read only), plus pi's own: its account's
 # configuration folder (PI_AGENT_DIR, ~/.pi/agent: sign-ins, models, settings, shared by the
 # account's sessions), the session's conversations, and the live file the chat view's extension
 # (PI_LIVE_EXT, read only) writes.
@@ -16,14 +16,16 @@
 #
 # A session has its own socket to the server (JARDIN_SOCK, read only at /run/jardin/jardin.sock),
 # answering only for that session: messages with the sessions you connected it to, which pi's
-# extension for them (PI_SESSIONS_EXT, read only) adds to the conversation; and, with Google Drive
+# extension for them (PI_SESSIONS_EXT, read only) adds to the conversation; with Google Drive
 # or Colab on (JARDIN_GOOGLE: drive,colab), short-lived access tokens, which pi's Google extension
-# (PI_GOOGLE_EXT, read only) asks for. The Google sign-ins stay with the server: nothing here
-# holds a refresh token. Every session also gets pi's Exa Lite search extension (PI_EXA_EXT, read
-# only); the server passes the Exa API key it keeps (Settings › Code) as EXA_API_KEY when set.
+# (PI_GOOGLE_EXT, read only) asks for (the Google sign-ins stay with the server: nothing here
+# holds a refresh token); and the GitHub routes: the push credential for the session's own
+# repositories (git's credential helper `jardin`, through JARDIN_GITCONFIG) and `pr`. No GitHub
+# token lives in the sandbox. Every session also gets pi's Exa Lite search extension (PI_EXA_EXT,
+# read only); the server passes the Exa API key it keeps (Settings › Code) as EXA_API_KEY when set.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
-cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
+cwd="${AGY_CWD:-$ws}"
 mkdir -p "$st/pi-sessions" "$st/pi-live" "$PI_AGENT_DIR"
 # The sandbox's /etc/passwd, group and hosts, as files in the session's state folder (which the
 # sandbox can't reach: it only gets pi-sessions and pi-live in it). Not as file descriptors, as
@@ -33,6 +35,10 @@ echo "pi:x:$(id -u):$(id -g)::$home:/bin/sh" > "$etc/passwd"
 echo "pi:x:$(id -g):" > "$etc/group"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$etc/hosts"
 ca=@cacert@/etc/ssl/certs/ca-bundle.crt
+# git's global configuration in here: the server's own (credential.helper = jardin) when it
+# made one for this session, else none at all.
+gitcfg=/dev/null
+if [ -n "${JARDIN_GITCONFIG:-}" ] && [ -f "$JARDIN_GITCONFIG" ]; then gitcfg=/run/jardin/gitconfig; fi
 args=(
   # pasta made this namespace: --share-net shares it, not this computer's. pasta's own user
   # namespace makes you root in it; --uid and --gid make pi you again, as /etc/passwd says.
@@ -50,6 +56,9 @@ args=(
   --bind "$st/pi-live" /run/pi-live
   --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
 )
+if [ "$gitcfg" = /run/jardin/gitconfig ]; then
+  args+=(--ro-bind "$JARDIN_GITCONFIG" /run/jardin/gitconfig)
+fi
 # A machine's GPU queue, when it offers one (JARDIN_GPUQ, the gpuq command; nixbox): its socket and its command,
 # so that the agent can queue GPU jobs (`gpuq run -- COMMAND`). The queue knows the caller by Jardin's unit, and runs
 # each job in a sandbox of its own, with the GPU, the project folder it was started from, and no network.
@@ -106,9 +115,9 @@ args+=(
   --setenv BROWSER xdg-open
   --setenv PI_CODING_AGENT_DIR "$home/.pi/agent" --setenv PI_CODING_AGENT_SESSION_DIR "$home/.pi/sessions"
   --setenv JARDIN_PI_LIVE /run/pi-live/live.json --setenv PI_SKIP_VERSION_CHECK 1
-  --setenv AGY_WORKSPACE "$cwd" --setenv AGY_PR_DIR "$prdir" --setenv AGY_SESSION_ID "${AGY_SESSION_ID:-}"
+  --setenv AGY_WORKSPACE "$cwd" --setenv AGY_SESSION_ID "${AGY_SESSION_ID:-}"
   --setenv SSL_CERT_FILE "$ca" --setenv NIX_SSL_CERT_FILE "$ca" --setenv NODE_EXTRA_CA_CERTS "$ca"
-  --setenv GIT_CONFIG_GLOBAL /dev/null --setenv NIX_PATH "nixpkgs=@nixpkgs@"
+  --setenv GIT_CONFIG_GLOBAL "$gitcfg" --setenv NIX_PATH "nixpkgs=@nixpkgs@"
 )
 # The ports on this computer the account lists, each forwarded from the namespace's own
 # 127.0.0.1 to this computer's. Nothing else of this computer is reachable.

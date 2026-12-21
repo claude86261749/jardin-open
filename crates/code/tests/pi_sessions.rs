@@ -4,10 +4,10 @@
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use jardin_code::repos::Repos;
+use jardin_code::repos::{Cloned, RepoInfo, Repos};
 use jardin_code::{Code, CodeOptions};
 use jardin_core::ApiResult;
 use jardin_core::config::StaticConfig;
@@ -22,64 +22,41 @@ fn minter() -> &'static IntentMinter {
 }
 
 #[derive(Default)]
-struct FakeRepos {
-    prs: Mutex<Vec<Value>>,
-    merge_requests: Mutex<Vec<(i64, String, String)>>,
-}
+struct FakeRepos;
 
 impl Repos for FakeRepos {
-    fn path(&self, name: &str) -> ApiResult<PathBuf> {
+    fn info(&self, name: &str, _: &Path) -> ApiResult<RepoInfo> {
         if name == "demo" {
-            Ok(PathBuf::from("/nonexistent/demo.git"))
+            Ok(RepoInfo {
+                default_branch: "main".into(),
+                slug: "owner/demo".into(),
+            })
         } else {
             Err(jardin_core::ApiError::bad_request(format!(
                 "No repository {name}"
             )))
         }
     }
-    fn default_branch(&self, _: &str) -> ApiResult<String> {
-        Ok("main".into())
-    }
     fn clone_repo(
         &self,
-        _: &str,
+        name: &str,
+        _: &Path,
         dest: &Path,
         _: &str,
         _: &str,
         _: &str,
         _: &str,
-    ) -> ApiResult<String> {
+    ) -> ApiResult<Cloned> {
+        if name != "demo" {
+            return Err(jardin_core::ApiError::bad_request(format!(
+                "No repository {name}"
+            )));
+        }
         std::fs::create_dir_all(dest.join(".git")).unwrap();
-        Ok("0123abcd".into())
-    }
-    fn import_session_branch(&self, _: &str, _: &Path, _: &str, _: &str) -> ApiResult<()> {
-        Ok(())
-    }
-    fn open_pr(
-        &self,
-        name: &str,
-        branch: &str,
-        into: &str,
-        title: &str,
-        _: &str,
-        session: &str,
-    ) -> ApiResult<Value> {
-        let pr = json!({"id": 1, "repo": name, "number": 1, "title": title, "state": "open", "source": branch, "target": into, "session": session, "merge_request": null});
-        self.prs.lock().unwrap().push(pr.clone());
-        Ok(pr)
-    }
-    fn prs(&self) -> ApiResult<Vec<Value>> {
-        Ok(self.prs.lock().unwrap().clone())
-    }
-    fn request_merge(&self, pr_id: i64, by: &str, asked: &str) -> ApiResult<Value> {
-        self.merge_requests
-            .lock()
-            .unwrap()
-            .push((pr_id, by.into(), asked.into()));
-        let mut prs = self.prs.lock().unwrap();
-        let pr = prs.iter_mut().find(|p| p["id"] == pr_id).unwrap();
-        pr["merge_request"] = json!({"by": by, "asked": asked});
-        Ok(pr.clone())
+        Ok(Cloned {
+            base_sha: "0123abcd".into(),
+            slug: "owner/demo".into(),
+        })
     }
 }
 
@@ -90,9 +67,9 @@ const FAKE_PI: &str = r#"
 import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
-    ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR",
-     "JARDIN_SOCK", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT",
-     "PI_EXA_EXT", "EXA_API_KEY")}))
+    ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD",
+     "JARDIN_SOCK", "JARDIN_GITCONFIG", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS",
+     "PI_GOOGLE_EXT", "PI_EXA_EXT", "EXA_API_KEY")}))
 # As pi's Google extension does: access tokens from the session's socket, for each service on.
 if os.environ.get("JARDIN_GOOGLE"):
     import socket
@@ -158,7 +135,6 @@ struct World {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     code: Arc<Code>,
-    repos: Arc<FakeRepos>,
 }
 
 fn world() -> World {
@@ -192,12 +168,11 @@ fn world() -> World {
         json!({"code_max_running": 2, "code_nix_daemon": false}),
     ));
     let repos = Arc::new(FakeRepos::default());
-    let code = Code::new(db, UiHub::new(), config, repos.clone(), opts).unwrap();
+    let code = Code::new(db, UiHub::new(), config, repos, opts).unwrap();
     World {
         _tmp: tmp,
         root,
         code,
-        repos,
     }
 }
 
@@ -354,7 +329,12 @@ async fn a_pi_session_from_start_to_stop() {
     );
     assert_eq!(env["EXA_API_KEY"], exa_key);
     assert_eq!(env["JARDIN_GOOGLE"], Value::Null);
-    assert_eq!(env["AGY_PR_DIR"], "/run/pr");
+    assert!(
+        env["JARDIN_GITCONFIG"]
+            .as_str()
+            .unwrap()
+            .ends_with("gitconfig")
+    );
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
     until(15, "pi idle", || {
         (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())
@@ -443,48 +423,6 @@ async fn a_pi_session_from_start_to_stop() {
             .iter()
             .any(|s| s.to_string().contains("please inject"))
     );
-
-    // pr intake: a merge request waits for a person; a symlinked request isn't read.
-    let pr_dir = folder.join("workspace/.pr");
-    std::fs::create_dir_all(pr_dir.join("requests")).unwrap();
-    w.repos
-        .open_pr(
-            "demo",
-            &format!("session/{sid}/work"),
-            "main",
-            "Add hello",
-            "",
-            &sid,
-        )
-        .unwrap();
-    std::fs::write(
-        pr_dir.join("requests/1.json"),
-        r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "please   merge it"}"#,
-    )
-    .unwrap();
-    let outside = w.root.join("outside.json");
-    std::fs::write(
-        &outside,
-        r#"{"action": "merge", "repo": "demo", "number": 1, "asked": "planted"}"#,
-    )
-    .unwrap();
-    symlink(&outside, pr_dir.join("requests/2.json")).unwrap();
-    until(10, "the merge request", || {
-        (!w.repos.merge_requests.lock().unwrap().is_empty()).then_some(())
-    })
-    .await;
-    let mr = w.repos.merge_requests.lock().unwrap().clone();
-    assert_eq!(
-        mr,
-        vec![(1, format!("session {sid}"), "please merge it".to_string())],
-        "asked once, and not merged here"
-    );
-    assert!(
-        outside.exists(),
-        "a symlinked request is neither read nor removed through"
-    );
-    let status = std::fs::read_to_string(pr_dir.join("status.json")).unwrap();
-    assert!(status.contains("merge asked"), "{status}");
 
     // Stopped because we ask; the ledger stays intact.
     code.stop(&sid, "Stopped by you").await;
