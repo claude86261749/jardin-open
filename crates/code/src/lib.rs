@@ -954,6 +954,10 @@ impl Code {
         self.projects.preview(name, path)
     }
 
+    pub fn project_download(&self, name: &str, path: &str) -> ApiResult<(std::fs::File, u64)> {
+        self.projects.download(name, path)
+    }
+
     // ------------------------------------------------------------ sessions
 
     fn skills_lib(&self) -> ApiResult<jardin_skills::Skills> {
@@ -2329,7 +2333,7 @@ impl Code {
         AnyConversation::open(path, live)
     }
 
-    const CHAT_PAGE: usize = 80;
+    const CHAT_PAGE: usize = 30;
 
     pub fn chat(&self, sid: &str) -> ApiResult<Value> {
         self.chat_page(sid, None, None)

@@ -273,8 +273,8 @@ impl Projects {
         self.db
             .exec("delete from code_projects where name=?", [name])?;
         if files && root.is_dir() {
-            let dir = crate::fsx::SafeDir::open(&root)
-                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let dir =
+                crate::fsx::SafeDir::open(&root).map_err(|e| ApiError::internal(e.to_string()))?;
             dir.remove_tree(name)
                 .map_err(|e| ApiError::internal(e.to_string()))?;
         }
@@ -361,6 +361,35 @@ impl Projects {
         };
         let (entries, more) = Self::entries_of(&dir, rel, limit)?;
         Ok(json!({"path": rel, "entries": entries, "truncated": more}))
+    }
+
+    /// A file in the project folder for download: an open regular file and its size. Symlinks and
+    /// special files are refused; there is no preview size limit. The caller streams it.
+    pub fn download(&self, name: &str, rel: &str) -> ApiResult<(std::fs::File, u64)> {
+        let rel = rel.trim().trim_matches('/');
+        if rel.is_empty() || rel.contains('\0') {
+            return Err(ApiError::bad_request("No file path"));
+        }
+        let d = self.dir_of(name)?;
+        if !d.is_dir() {
+            return Err(ApiError::bad_request(format!(
+                "The project folder isn't available now (is its disk mounted?): {}",
+                d.display()
+            )));
+        }
+        let root = crate::fsx::SafeDir::open(&d).map_err(|e| ApiError::internal(e.to_string()))?;
+        let f = root.open_file(rel).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ApiError::not_found(format!("No such file in the project folder: {rel}"))
+            } else {
+                ApiError::bad_request(format!("{rel}: {}", e))
+            }
+        })?;
+        let size = f
+            .metadata()
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .len();
+        Ok((f, size))
     }
 
     /// A file in the project folder for a browser preview: its bytes and MIME type. Symlinks and

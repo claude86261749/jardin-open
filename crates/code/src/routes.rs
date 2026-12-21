@@ -12,14 +12,15 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body as ResponseBody, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use jardin_core::{ApiError, ApiResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio_util::io::ReaderStream;
 
 use crate::Code;
 
@@ -279,6 +280,7 @@ pub fn routes(code: Arc<Code>) -> Router {
         .route("/api/code/projects/{name}/clone", post(clone_repo))
         .route("/api/code/projects/{name}/files", get(project_files))
         .route("/api/code/projects/{name}/file", get(project_file))
+        .route("/api/code/projects/{name}/download", get(project_download))
         .with_state(code)
 }
 
@@ -605,7 +607,16 @@ async fn project_file(
 ) -> ApiResult<Response> {
     let path = q.path;
     let file = path.rsplit('/').next().unwrap_or("file").to_string();
-    let (bytes, mime) = blocking(&c, move |c| c.project_file(&name, &path)).await?;
+    let for_preview = path.clone();
+    let (bytes, mime) = match blocking(&c, move |c| c.project_file(&name, &for_preview)).await {
+        Ok(x) => x,
+        Err(e) if e.status == axum::http::StatusCode::PAYLOAD_TOO_LARGE => {
+            let encoded =
+                percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC);
+            return Ok(Redirect::to(&format!("download?path={encoded}")).into_response());
+        }
+        Err(e) => return Err(e),
+    };
     let encoded: String =
         percent_encoding::utf8_percent_encode(&file, percent_encoding::NON_ALPHANUMERIC)
             .to_string();
@@ -622,6 +633,37 @@ async fn project_file(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("sandbox"),
     );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(r)
+}
+
+async fn project_download(
+    State(c): S,
+    Path(name): Path<String>,
+    Query(q): Query<ProjectFile>,
+) -> ApiResult<Response> {
+    let path = q.path;
+    let file_name = path.rsplit('/').next().unwrap_or("file").to_string();
+    let (file, size) = blocking(&c, move |c| c.project_download(&name, &path)).await?;
+    let encoded =
+        percent_encoding::utf8_percent_encode(&file_name, percent_encoding::NON_ALPHANUMERIC);
+    let stream = ReaderStream::new(tokio::fs::File::from_std(file));
+    let mut r = ResponseBody::from_stream(stream).into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}")) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&size.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
