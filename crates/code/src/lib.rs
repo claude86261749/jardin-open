@@ -30,6 +30,7 @@ pub mod db;
 pub mod fsx;
 pub mod guard;
 mod live;
+pub mod opinions;
 mod peers;
 pub mod projects;
 pub mod repos;
@@ -57,6 +58,7 @@ use serde_json::{Map, Value, json};
 use crate::accounts::{ACCOUNT_ID, Accounts, Kind};
 use crate::db::{SessionRepo, SessionRow};
 use crate::fsx::SafeDir;
+use crate::opinions::SystemInstruction;
 use crate::projects::Projects;
 use crate::repos::Repos;
 use crate::term::{Spawn, Term, Written};
@@ -471,6 +473,74 @@ impl Code {
         }
         self.db.kv_set(Self::EXA_KEY, &key)?;
         Ok(true)
+    }
+
+    /// The global system instruction for code sessions (Settings › Code), stored with Jardin.
+    /// It starts from [`opinions::OPINION_DEFAULTS`] and each opinion stays individually tracked:
+    /// when a default changes, the setting reports the changed entries until the user dismisses
+    /// them or appends them to their text.
+    const SYSTEM_INSTRUCTION: &'static str = "code_system_instruction";
+
+    fn system_instruction_state(&self) -> ApiResult<SystemInstruction> {
+        if let Some(v) = self
+            .db
+            .kv_json(Self::SYSTEM_INSTRUCTION)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+        {
+            if let Ok(s) = serde_json::from_value::<SystemInstruction>(v) {
+                if s.text.is_some() {
+                    return Ok(s);
+                }
+            }
+        }
+        let s = SystemInstruction::fresh(opinions::OPINION_DEFAULTS);
+        self.db
+            .kv_set(Self::SYSTEM_INSTRUCTION, &s)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        Ok(s)
+    }
+
+    fn save_system_instruction_state(&self, s: &SystemInstruction) -> ApiResult<()> {
+        self.db
+            .kv_set(Self::SYSTEM_INSTRUCTION, s)
+            .map_err(|e| ApiError::internal(e.to_string()))
+    }
+
+    pub fn system_instruction_text(&self) -> ApiResult<String> {
+        Ok(self.system_instruction_state()?.text.unwrap_or_default())
+    }
+
+    pub fn system_instruction(&self) -> ApiResult<Value> {
+        Ok(self
+            .system_instruction_state()?
+            .info(opinions::OPINION_DEFAULTS))
+    }
+
+    pub fn set_system_instruction(&self, text: &str) -> ApiResult<Value> {
+        if text.chars().count() > opinions::SYSTEM_INSTRUCTION_MAX_CHARS {
+            return Err(ApiError::bad_request(format!(
+                "The system instruction is over {} characters",
+                opinions::SYSTEM_INSTRUCTION_MAX_CHARS
+            )));
+        }
+        let mut s = self.system_instruction_state()?;
+        s.text = Some(text.to_string());
+        self.save_system_instruction_state(&s)?;
+        Ok(s.info(opinions::OPINION_DEFAULTS))
+    }
+
+    pub fn dismiss_system_instruction_changes(&self) -> ApiResult<Value> {
+        let mut s = self.system_instruction_state()?;
+        s.dismiss(opinions::OPINION_DEFAULTS);
+        self.save_system_instruction_state(&s)?;
+        Ok(s.info(opinions::OPINION_DEFAULTS))
+    }
+
+    pub fn append_system_instruction_changes(&self) -> ApiResult<Value> {
+        let mut s = self.system_instruction_state()?;
+        s.append_changed(opinions::OPINION_DEFAULTS);
+        self.save_system_instruction_state(&s)?;
+        Ok(s.info(opinions::OPINION_DEFAULTS))
     }
 
     pub fn overview(&self) -> Value {
@@ -1126,6 +1196,7 @@ impl Code {
 
     fn write_instructions(&self, sid: &str) -> ApiResult<()> {
         let row = self.row(sid)?;
+        let global = self.system_instruction_text()?;
         let text = match &row.project {
             Some(p) => {
                 let proj = self
@@ -1134,9 +1205,9 @@ impl Code {
                     .unwrap_or_else(|_| json!({"name": p, "description": ""}));
                 let name = proj["name"].as_str().unwrap_or(p).to_string();
                 let about = proj["description"].as_str().unwrap_or("").to_string();
-                setup::instructions(&row, Some((&name, &about, &self.projects.path(p))))
+                setup::instructions(&row, Some((&name, &about, &self.projects.path(p))), &global)
             }
-            None => setup::instructions(&row, None),
+            None => setup::instructions(&row, None, &global),
         };
         let ws = SafeDir::open(&self.sessions_dir.join(sid).join("workspace")).map_err(bad)?;
         ws.write_atomic(setup::instructions_file(&row.agent), text.as_bytes())

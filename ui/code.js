@@ -1862,7 +1862,11 @@ const Code = (() => {
   function settingsPanel() {
     const panel = h("div", { id: "code-prefs" }, h("div", { class: "skeleton", style: "width:60%" }));
     (async () => {
-      try { if (!C.overview) await load(); } catch (e) { return fail(e); }
+      let si;
+      try {
+        if (!C.overview) await load();
+        si = await api("GET", "api/code/system-instruction");
+      } catch (e) { return fail(e); }
       const a = C.overview.agy || {};
       const r = S.runner || {};
       const num = (key, label, help) => {
@@ -1879,12 +1883,46 @@ const Code = (() => {
         return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, label), help ? h("div", { class: "help" }, help) : null),
           h("label", { class: "toggle" }, inp, h("span")));
       };
+      const systemInstructionCard = (() => {
+        const ta = h("textarea", { id: "code-system-instruction-text", rows: 10, spellcheck: "false", "aria-label": "System instructions for code sessions",
+          style: "width:100%;font-family:var(--mono, monospace);font-size:13px", value: si.text || "" });
+        const changed = si.changed || [];
+        const act = async (body, done) => {
+          try {
+            si = await api("PUT", "api/code/system-instruction", body);
+            toast(done);
+            showPrefsTab("code");
+          } catch (e) { fail(e); }
+        };
+        const warning = si.warning && changed.length ? h("div", { class: "notice warn", id: "code-system-instruction-warning" },
+          h("b", {}, "The default system instructions changed since yours were saved."),
+          h("div", { class: "help" }, "Dismiss them to keep your text as it is, or append the changed defaults below it."),
+          h("ul", { style: "margin:6px 0" }, changed.map((c) => h("li", {}, h("b", {}, c.label || c.id), ": ", c.text))),
+          h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:8px" },
+            h("button", { class: "small", onclick: () => act({ action: "dismiss" }, "Changes dismissed") }, "Dismiss"),
+            h("button", { class: "small primary", onclick: () => act({ action: "append" }, "Appended to the system instructions") }, "Append"))) : null;
+        return h("div", { class: "card", id: "code-system-instruction" },
+          h("label", { class: "field", for: "code-system-instruction-text", style: "margin-top:0" }, "System instructions"),
+          h("p", { class: "help", style: "margin-top:0" }, "Global instructions for every code session, put into its AGENTS.md/GEMINI.md. New sessions read what is saved here; the default starts with Jardin's opinion defaults. Only changes to the defaults show a warning here, and it stays until you dismiss or append it."),
+          warning, ta,
+          h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:8px" },
+            h("button", { class: "small", onclick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              try {
+                si = await api("PUT", "api/code/system-instruction", { text: ta.value });
+                toast("Saved");
+                btn.disabled = false;
+              } catch (e) { btn.disabled = false; fail(e); }
+            } }, "Save")));
+      })();
       fill(panel,
         h("p", { class: "help", style: "margin-top:0" }, "Code sessions run agy (the Antigravity CLI) in a sandbox, behind a guard that keeps telemetry off, or pi (any provider pi supports) in the same sandbox, with the network and no guard."),
         h("div", { class: `notice ${a.verified ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : "agy: not usable. "),
           a.verified ? "" : (agyProblem() || ""), h("div", { class: "help mono" }, a.path || "not found")),
         h("div", { class: `notice ${agentProblem("pi") ? "bad" : ""}` }, h("b", {}, agentProblem("pi") ? "pi: not usable. " : "pi: ready. "),
           agentProblem("pi") || "", h("div", { class: "help mono" }, C.overview.pi?.path || "not found")),
+        systemInstructionCard,
         accountsCard(),
         num("code_max_running", "Sessions running at once", null),
         bool("code_nix_daemon", "Sessions may use this computer's Nix",

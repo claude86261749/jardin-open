@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use jardin_core::{ApiError, ApiResult};
 use serde_json::{Map, Value, json};
 
-use crate::consts::{COLAB_ALLOW, COLAB_MCP, INSTRUCTIONS, LEGACY_TOP, PROJECT_NOTES, PROJECT_TOP};
+use crate::consts::{
+    COLAB_ALLOW, COLAB_MCP, GITHUB_INSTRUCTIONS, GLOBAL_INSTRUCTIONS, INSTRUCTIONS, LEGACY_TOP,
+    PROJECT_NOTES, PROJECT_TOP,
+};
 use crate::db::SessionRow;
 use crate::fsx::SafeDir;
 
@@ -27,8 +30,13 @@ pub fn instructions_file(agent: &str) -> &'static str {
     }
 }
 
-/// The text of a session's instructions file.
-pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> String {
+/// The text of a session's instructions file: factual workspace/session details, then the global
+/// system instructions setting when it has text, then the project's own notes.
+pub fn instructions(
+    row: &SessionRow,
+    project: Option<(&str, &str, &Path)>,
+    global: &str,
+) -> String {
     let lines = if row.repos.is_empty() {
         "- (none yet)".to_string()
     } else {
@@ -72,15 +80,21 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
         None => LEGACY_TOP.replace("{repos}", &lines),
     };
     let git = if row.repos.is_empty() {
-        "No repositories are attached. Don't push or open pull requests. Never merge on your own.\n"
+        "No repositories are attached. Pushing and pull requests aren't available.\n"
     } else if row.github {
-        crate::consts::GITHUB_INSTRUCTIONS
+        GITHUB_INSTRUCTIONS
     } else {
-        "GitHub is off. Commit in the attached repositories locally; don't push, open or merge pull requests.\n"
+        "GitHub is off: commits stay local in the attached repositories; pushing and pull requests aren't available.\n"
+    };
+    let global = if global.trim().is_empty() {
+        String::new()
+    } else {
+        GLOBAL_INSTRUCTIONS.replace("{text}", global.trim())
     };
     INSTRUCTIONS
         .replace("{git}", git)
         .replace("{top}", &top)
+        .replace("{global}", &global)
         .replace("{notes}", &notes)
 }
 
