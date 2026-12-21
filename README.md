@@ -28,6 +28,10 @@ code sessions: agy behind its guard, pi in a network namespace of its own, both 
 
 Code sessions with a project's conversation, agent reasoning and tool work, and the session panel.
 
+A code session in its terminal view:
+
+![Code session terminal](docs/screenshots/code-terminal.png)
+
 ## Running it
 
 ```bash
