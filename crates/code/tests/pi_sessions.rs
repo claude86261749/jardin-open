@@ -1578,6 +1578,12 @@ async fn project_files_tree_and_preview() {
         "{}",
         big.detail
     );
+    let (mut f, size) = code.project_download("p", "big.txt").unwrap();
+    assert_eq!(size, (5 << 20) + 1);
+    let mut buf = [0u8; 1];
+    assert_eq!(std::io::Read::read(&mut f, &mut buf).unwrap(), 1);
+    assert!(code.project_download("p", "link.txt").is_err());
+    assert!(code.project_download("p", "../../secret.txt").is_err());
     assert!(
         code.project_file("p", "link.txt").is_err(),
         "symlinks aren't followed"

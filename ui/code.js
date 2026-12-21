@@ -968,13 +968,11 @@ const Code = (() => {
     const file = (e, cls = "tree-file") => {
       if (e.link) return h("span", { class: `${cls} is-link`, title: "A link: not followed" }, icon("file"), h("span", { class: "tree-name" }, e.name), h("span", { class: "tree-meta" }, "link"));
       const tooBig = e.size != null && e.size > PREVIEW_MAX;
-      const open = h("a", { class: cls, href: `${base}/file?path=${encodeURIComponent(e.path)}`, target: "_blank", rel: "noopener",
-        title: tooBig ? `${e.name} is ${fmt(e.size)}; too large to preview (limit 5 MB)` : `Open ${e.path} in a new tab`,
-        onclick: (ev) => {
-          if (!tooBig) return;
-          ev.preventDefault();
-          toast(`${e.name} is too large to preview (${fmt(e.size)}; limit 5 MB)`, { bad: true, ms: 5000 });
-        } }, icon("file"), h("span", { class: "tree-name" }, e.name), h("span", { class: "tree-meta" }, e.dir ? "" : fmt(e.size)));
+      const open = h("a", { class: cls,
+        href: `${base}/${tooBig ? "download" : "file"}?path=${encodeURIComponent(e.path)}`,
+        ...(tooBig ? { download: e.name } : { target: "_blank", rel: "noopener" }),
+        title: tooBig ? `${e.name} is ${fmt(e.size)}; too large to preview. Click to download.` : `Open ${e.path} in a new tab`,
+      }, icon(tooBig ? "download" : "file"), h("span", { class: "tree-name" }, e.name), h("span", { class: "tree-meta" }, e.dir ? "" : fmt(e.size)));
       return open;
     };
     const entries = (list) => list.length ? list.map(node) : [h("li", { class: "tree-note help" }, "Empty")];
@@ -1046,7 +1044,7 @@ const Code = (() => {
       sessions.length ? sessionTable(sessions) : h("p", { class: "help" }, "None yet."),
       h("h3", {}, "In the project folder"),
       projectFileTree(p),
-      h("p", { class: "help" }, "Folders open as you go; click a file to preview it in a new tab (files over 5 MB aren't shown). Files you or the agent keep here stay for the project's next sessions. A GEMINI.md here is read by its agy sessions as the project's notes, an AGENTS.md by its pi sessions."));
+      h("p", { class: "help" }, "Folders open as you go; click a file to preview it in a new tab (files over 5 MB download instead). Files you or the agent keep here stay for the project's next sessions. A GEMINI.md here is read by its agy sessions as the project's notes, an AGENTS.md by its pi sessions."));
   }
 
   // ------------------------------------------------------------ new session
