@@ -435,6 +435,16 @@ async function api(key, method, p, body) {
           note: !!document.querySelector(".cc-composer .composer-note") };
       });
       assert.ok(r.chat > 300 && r.inner <= 1121 && r.card <= 1170 && r.off < 2 && !r.note, JSON.stringify(r));
+      // Closing the side panel must not let the wide conversation push the composer below the window.
+      await page.evaluate(() => toggleSettings(false));
+      await frames(3);
+      const hidden = await page.evaluate(() => {
+        const c = document.querySelector(".cc-composer .composer-card").getBoundingClientRect();
+        const main = document.querySelector("#main").getBoundingClientRect();
+        return { top: c.top, bottom: c.bottom, height: c.height, window: innerHeight, main: main.height };
+      });
+      assert.ok(hidden.height > 50 && hidden.top >= 0 && hidden.bottom <= hidden.window + 1 && hidden.main <= hidden.window + 1, JSON.stringify(hidden));
+      await page.evaluate(() => toggleSettings(true));
       await page.setViewportSize({ width: 1280, height: 800 });
     });
     await check("no errors on the page", async () => assert.deepStrictEqual(errors, []));
