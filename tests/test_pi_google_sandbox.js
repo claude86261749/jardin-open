@@ -52,7 +52,7 @@ const jardin = http.createServer((req, res) => {
 const LOOK = [
   "ls -l /run/jardin",
   "test -S /run/jardin/jardin.sock && echo SOCKET_THERE",
-  "for e in pi_google pi_sessions pi_exa; do (echo x >> /run/jardin/$e.ts) 2>/dev/null && echo $e WRITABLE || echo $e READ_ONLY; done",
+  "for e in pi_google pi_sessions pi_exa pi_images; do (echo x >> /run/jardin/$e.ts) 2>/dev/null && echo $e WRITABLE || echo $e READ_ONLY; done",
   "rm -f /run/jardin/jardin.sock 2>/dev/null; test -S /run/jardin/jardin.sock && echo SOCKET_STAYS",
   `ls ${S} 2>&1`,
   `test -e ${path.join(S, "google.jsonl")} && echo HOST_LOG_VISIBLE || echo HOST_LOG_HIDDEN`,
@@ -123,6 +123,7 @@ export default function (pi: any) {
     assert.match(seen, /pi_google READ_ONLY/);
     assert.match(seen, /pi_sessions READ_ONLY/);
     assert.match(seen, /pi_exa READ_ONLY/);
+    assert.match(seen, /pi_images READ_ONLY/);
     assert.match(seen, /SOCKET_STAYS/);
   });
   check("nothing of the session's folder on this computer but its workspace", () => {
