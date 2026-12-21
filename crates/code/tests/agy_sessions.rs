@@ -247,14 +247,16 @@ async fn an_agy_session_behind_its_guard() {
     assert_eq!(declared["mcp"], json!(["colab"]));
     let gemini = std::fs::read_to_string(folder.join("workspace/GEMINI.md")).unwrap();
     assert!(
-        !gemini.contains("pr open --repo NAME")
-            && gemini.contains("project folder is not a git repository")
-            && gemini.contains("No repositories are attached"),
+        gemini.contains("project folder is not a git repository")
+            && gemini.contains(
+                "No repositories are attached. Pushing and pull requests aren't available."
+            )
+            && gemini.contains("## Global system instructions"),
         "{gemini}"
     );
     assert!(
         gemini.contains("Never merge on your own"),
-        "the agent is told a merge waits for you"
+        "the opinion defaults tell the agent a merge waits for you"
     );
 
     // Started behind its guard: on the session's socket (0600), the sandbox told where it is.

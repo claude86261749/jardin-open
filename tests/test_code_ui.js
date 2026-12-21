@@ -385,6 +385,21 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
       await page.shot("7-new-session");
     });
 
+    await check("Settings › Code edits the global system instruction", async () => {
+      await page.eval(`openPrefs("code")`);
+      await page.until(`document.querySelector("#code-system-instruction textarea")`, "the system instruction setting");
+      const start = await page.eval(`document.querySelector("#code-system-instruction textarea").value`);
+      assert.match(start, /Never merge on your own/);
+      assert.match(await page.eval(`document.querySelector("#code-system-instruction").textContent`), /Global instructions for every code session/);
+      await page.eval(`(${SET})(document.querySelector("#code-system-instruction textarea"), "Keep it brief.")`);
+      await page.eval(`${button("#code-system-instruction", "Save")}.click()`);
+      await page.until(`[...document.querySelectorAll(".toast")].some((t) => /Saved/.test(t.textContent))`, "the saved toast");
+      const saved = await api(key, "GET", "/api/code/system-instruction");
+      assert.strictEqual(saved.text, "Keep it brief.");
+      assert.strictEqual(saved.warning, false);
+      await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
+    });
+
     await check("phone: session, project, chat actions, status and run settings fit", async () => {
       const dismiss = `document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`;
       await page.eval(dismiss);
