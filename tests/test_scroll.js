@@ -343,21 +343,21 @@ async function api(key, method, p, body) {
       const start = Date.now();
       await page.evaluate(id => { location.hash = `#code/${id}`; }, other.id);
       const dataPage = await (await response).json();
-      assert.equal(dataPage.steps.length, 80);
-      assert.equal(dataPage.steps[0].id, 'm9920');
+      assert.equal(dataPage.steps.length, 30);
+      assert.equal(dataPage.steps[0].id, 'm9970');
       assert.ok(dataPage.before);
       await page.waitForSelector('[data-id="m9999"]');
       await frames();
       console.log('10k Pi entries', {fileBytes: fs.statSync(file).size, pageBytes: JSON.stringify(dataPage).length, routeToFramesMs: Date.now()-start});
       assert.ok(await scrollTop() > 0);
       await readAt(0);
-      const top = () => page.locator('[data-id="m9920"]').evaluate(el => el.getBoundingClientRect().top);
+      const top = () => page.locator('[data-id="m9970"]').evaluate(el => el.getBoundingClientRect().top);
       const y = await top();
       await page.click('.cc-history');
-      await page.waitForSelector('[data-id="m9840"]');
+      await page.waitForSelector('[data-id="m9940"]');
       await frames();
       assert.ok(Math.abs((await top()) - y) < 2, 'the first visible turn stayed in place');
-      assert.equal(await page.locator('.cc-steps .turn').count(), 160);
+      assert.equal(await page.locator('.cc-steps .turn').count(), 60);
       // A late page from the previous branch cannot resurrect deleted steps or
       // overwrite a reset, even if a transport ignores cancellation.
       await page.evaluate(async () => {

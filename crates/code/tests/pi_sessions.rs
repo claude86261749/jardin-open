@@ -476,23 +476,24 @@ async fn a_pi_session_from_start_to_stop() {
     // WebSocket initial and reconnect snapshots have the same bounded window as HTTP.
     let live = code.attach_client(&sid).unwrap().steps.unwrap();
     code.detach_client(&sid);
-    assert_eq!(live["steps"].as_array().unwrap().len(), 80);
+    assert_eq!(live["steps"].as_array().unwrap().len(), 30);
     assert_eq!(live["steps"][0]["id"], chat["steps"][0]["id"]);
-    let older = code
-        .chat_page(&sid, live["before"].as_str(), live["conversation"].as_str())
-        .unwrap();
-    assert!(older["before"].is_null());
-    assert!(
-        older["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["id"] == "reply0")
-    );
-    assert!(
-        older["steps"].as_array().unwrap().last().unwrap()["seq"].as_i64()
-            < live["steps"][0]["seq"].as_i64()
-    );
+    let mut older = Vec::new();
+    let mut cursor = live["before"].as_str().map(str::to_string);
+    let mut prev_seq = live["steps"][0]["seq"].as_i64().unwrap();
+    while let Some(before) = cursor {
+        let page = code
+            .chat_page(&sid, Some(&before), live["conversation"].as_str())
+            .unwrap();
+        let steps = page["steps"].as_array().unwrap();
+        let last_seq = steps.last().unwrap()["seq"].as_i64().unwrap();
+        assert!(last_seq < prev_seq);
+        prev_seq = steps[0]["seq"].as_i64().unwrap();
+        older.extend(steps.clone());
+        cursor = page["before"].as_str().map(str::to_string);
+    }
+    assert!(older.iter().any(|e| e["id"] == "reply0"));
+    assert!(older.last().unwrap()["seq"].as_i64() < live["steps"][0]["seq"].as_i64());
     assert!(
         code.chat_page(&sid, live["before"].as_str(), Some("other"))
             .is_err()

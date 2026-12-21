@@ -2258,7 +2258,7 @@ impl Code {
         AnyConversation::open(path, live)
     }
 
-    const CHAT_PAGE: usize = 80;
+    const CHAT_PAGE: usize = 30;
 
     pub fn chat(&self, sid: &str) -> ApiResult<Value> {
         self.chat_page(sid, None, None)
