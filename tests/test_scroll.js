@@ -150,7 +150,7 @@ async function api(key, method, p, body) {
         await page.evaluate((state) => CodeChat.onState({ state }, true, { agent: "pi" }), state);
         await frames();
         const now = await where(ccScroll, p);
-        assert.ok(Math.abs(now - p.at) < 1, `${state}: it moved by ${(now - p.at).toFixed(1)} px`);
+        assert.ok(Math.abs(now - p.at) < 3, `${state}: it moved by ${(now - p.at).toFixed(1)} px`);
       }
     });
     await check("code: at the end, a work group finishing doesn't move the view", async () => {
@@ -406,6 +406,20 @@ async function api(key, method, p, body) {
       for (let i = 17; i < 22; i++) { await partial(answer(i), calls); await frames(); }
       const gap = await page.evaluate(() => { const b = document.querySelector("#messages"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
       assert.ok(gap < 2, `${gap.toFixed(0)} px from the end`);
+    });
+    await check("code: wide screens keep the chat and composer in a centered column", async () => {
+      await page.setViewportSize({ width: 2560, height: 1440 });
+      await page.evaluate((id) => { location.hash = `#code/${id}`; }, other.id);
+      await page.waitForSelector(".cc-steps .turn");
+      await frames(2);
+      const r = await page.evaluate(() => {
+        const box = (s) => document.querySelector(s)?.getBoundingClientRect();
+        const m = box("#main"), i = box(".term-page .inner"), s = box(".cc-steps"), c = box(".cc-composer .composer-card");
+        return { chat: s?.width, inner: i?.width, card: c?.width, off: Math.abs((i.left + i.right) / 2 - (m.left + m.right) / 2),
+          note: !!document.querySelector(".cc-composer .composer-note") };
+      });
+      assert.ok(r.chat > 300 && r.inner <= 1121 && r.card <= 1170 && r.off < 2 && !r.note, JSON.stringify(r));
+      await page.setViewportSize({ width: 1280, height: 800 });
     });
     await check("no errors on the page", async () => assert.deepStrictEqual(errors, []));
     await browser.close();

@@ -95,7 +95,6 @@ const CodeChat = (() => {
     const attach = iconButton("attach", "Upload files to this session's /tmp", () => picker.click());
     const hint = h("span", { class: "hint", role: "status" });
     const filesEl = h("div", { class: "cc-files" });
-    const note = h("div", { class: "composer-note" });
     let sending = false;
     let uploading = 0;
     let files = [];
@@ -115,8 +114,6 @@ const CodeChat = (() => {
         h("span", {}, `${f.name} → ${f.path}`),
         h("button", { type: "button", title: "Remove from this message", "aria-label": `Remove ${f.name}`,
           onclick: () => { files = files.filter((x) => x !== f); refresh(); } }, "×"))));
-      note.textContent = TOUCH ? `Pasted into ${a}'s prompt, as you'd paste it`
-        : `Enter to send · Shift+Enter for a new line · drop files to upload them to /tmp · pasted into ${a}'s prompt, as you'd paste it; /commands are typed`;
     };
     const uploadFiles = async (list) => {
       const dropped = [...(list || [])];
@@ -177,7 +174,7 @@ const CodeChat = (() => {
       e.preventDefault(); dragDepth = 0; card.classList.remove("drop");
       uploadFiles(e.dataTransfer?.files);
     });
-    const box = h("div", { class: "composer cc-composer" }, card, note);
+    const box = h("div", { class: "composer cc-composer" }, card);
     box.refresh = refresh;
     setTimeout(() => { grow(); refresh(); });
     return box;

@@ -631,7 +631,7 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .chip.guard.warn { color: var(--warn); }
 .chip.guard.bad { color: var(--bad); }
 .chip.on { color: var(--accent-ink); background: var(--accent-soft); }
-.code-page .inner.wide { max-width: none; }
+.code-page .inner.wide { max-width: 1120px; margin-inline: auto; }
 .term-page { display: flex; flex-direction: column; padding-bottom: 12px; }
 .term-page .inner { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
 .pr-chip.merged { color: var(--tag-blue); }
