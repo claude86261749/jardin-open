@@ -20,6 +20,14 @@ extension/   Firefox extension, keeps no state; drives AI Studio, the Gemini app
 code sessions: agy behind its guard, pi in a network namespace of its own, both in bubblewrap
 ```
 
+## Screenshots
+
+| Light | Dark |
+| --- | --- |
+| ![Code sessions in light mode](docs/screenshots/code-light.png) | ![Code sessions in dark mode](docs/screenshots/code-dark.png) |
+
+Code sessions with a project's conversation, agent reasoning and tool work, and the session panel.
+
 ## Running it
 
 ```bash
