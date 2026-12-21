@@ -83,12 +83,13 @@ Their messages don't go through the terminal and are never taken for yours.)
   (`--dangerously-skip-permissions`: your choice for these sessions; the sandbox is the
   boundary), the folder it trusts, its own terminal sandbox off (it runs in ours), its network,
   the ports it may reach, whether it may use this computer's Nix, its MCP servers.
-- **GitHub is ours and stays on the server.** Repositories are ordinary GitHub clones in a project's
-  folder; a session pushes its branch and opens pull requests through its own Jardin socket.
-  Jardin runs the OAuth App sign-in itself (Settings › Code › GitHub) and keeps the token on the
-  server: a sandbox asks for a push credential per request, never a token in a file or its
-  environment. `pr merge` from the sandbox merges on GitHub only when the agent quotes what you
-  said asking for it (`--asked`), and never on its own.
+- **GitHub is for trusted sessions only.** Jardin stores the OAuth App sign-in on the server.
+  An enabled sandbox can request the actual OAuth token through its socket for an attached
+  repository. This is **not** a per-repository or branch-scoped token. Its GitHub permissions
+  follow the OAuth grant. `pr merge` requires `--asked`, the agent's record of your request,
+  not independent proof of approval. Use GitHub branch protection for enforced review.
+  GitHub and Exa are opt-in for new sessions in the UI and HTTP API. This does not revoke
+  existing grants. Review existing sessions and stop/restart after changing their switches.
 - **Only you connect sessions.** pi sessions talk to each other only over connections you made in
   the app, and only while you keep them (below).
 
@@ -156,9 +157,23 @@ new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com
 - Removing a sign-in here doesn't revoke it at Google: rclone, or wherever it came from, keeps
   working.
 
+### Gated previews for Pi (nixbox)
+
+When the host supplies `/run/jardin-forward.sock`, Pi code sessions have a `forward` tool.
+Start an HTTP server on `127.0.0.1` serving only the intended preview, keep it running, and
+call `forward` with `{ "port": 5173 }` (or its actual port). Never serve the project root,
+credentials or private data. A successful registration returns an HTTPS URL for a signed-in
+browser, not proof the page rendered. People with access through the browser gate can use it.
+Failures (including no free name) are tool errors. Repeat the same request to recover its URL.
+Stop the listener or Pi to end it. Closing a browser tab does not stop Pi.
+
+This needs both nixbox's preview broker and the updated `jardin-pi-sandbox`; no new network
+listener runs on the host. A machine without the broker has no tool. After deployment start a
+new session or stop/resume an existing one to pick up the socket and extension.
+
 ### Exa Lite web search for pi
 
-pi sessions get an `exa_search` tool (`agents/pi_exa.ts`) when an Exa API key is saved in
+Pi sessions with Exa enabled get `exa_search` (`agents/pi_exa.ts`) when a key is saved in
 Settings › Code (*Exa search API key*, from dashboard.exa.ai/api-keys). The server keeps the key
 in its database and never shows it back. It calls Exa's Search API with `type: "lite"` (fast,
 cached, no live crawl) and `contents: { highlights: true }`, and returns ranked titles, URLs,
@@ -204,7 +219,7 @@ chats, hot tabs and replay, retries with backoff, usage limits per account, func
 answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
 skills, files, the reader, Colab's compute units. Code mode has projects (their folders keep the
 GitHub clones the project works on), pull requests opened on GitHub through Jardin's own OAuth
-App connection (the token stays on the server), agy and pi accounts, per-session switches for
+App connection (see the credential scope above), agy and pi accounts, per-session switches for
 Jardin's own features (Google Drive, Colab, Exa search, connected sessions, GitHub), and Jardin's
 skills (the same library chats use; a pi session keeps a copy from when it starts). The Python version's
 README (as-plugin) describes the chat side in detail; it applies here as written.
@@ -238,6 +253,7 @@ tests/run-e2e.sh    # the server, headless Firefox with the extension, and a moc
 node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
 node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
 nix develop -c node tests/test_pi_google.js "$JARDIN_PI"           # pi's Google extension in real pi, against stand-ins for Drive and Colab
+nix develop -c node tests/test_pi_forward.js "$JARDIN_PI"         # real Pi, simulated preview broker
 nix develop -c node tests/test_pi_exa.js "$JARDIN_PI"              # pi's Exa search extension in real pi, against a stand-in for Exa
 nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in the real sandbox: what an agent there can see and do
 nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected sessions' messages in real pi: woken, labelled, replied to

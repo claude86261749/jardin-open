@@ -7,7 +7,7 @@
 # Each repository is checked out on a branch of this session's own (session/<id>/...), with
 # origin on GitHub. Commit, `git push origin HEAD`, then `pr open`: it asks Jardin (over the
 # session's own socket) to open a pull request on GitHub from that branch into the branch the
-# session started from, or --into, or to update the open one. No GitHub token is in this sandbox.
+# session started from, or --into, or to update the open one. `pr` itself needs no GitHub token.
 # pr merge merges one of this session's pull requests on GitHub, only when the user asked for it:
 # --asked is what they said, recorded with the merge.
 set -euo pipefail

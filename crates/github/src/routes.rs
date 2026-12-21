@@ -81,9 +81,9 @@ fn page(ok: bool, msg: &str) -> Response {
         "GitHub sign-in failed"
     };
     let script = if ok {
-        r#"<script>try{if(window.opener)window.opener.postMessage({type:"jardin-github",ok:true},"*");}catch(e){}setTimeout(function(){window.close();},600);</script>"#
+        r#"<script>try{if(window.opener)window.opener.postMessage({type:"jardin-github",ok:true},location.origin);}catch(e){}setTimeout(function(){window.close();},600);</script>"#
     } else {
-        r#"<script>try{if(window.opener)window.opener.postMessage({type:"jardin-github",ok:false},"*");}catch(e){}</script>"#
+        r#"<script>try{if(window.opener)window.opener.postMessage({type:"jardin-github",ok:false},location.origin);}catch(e){}</script>"#
     };
     let status = if ok {
         StatusCode::OK

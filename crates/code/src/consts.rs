@@ -5,7 +5,21 @@
 pub const INSTRUCTIONS: &str = r#"# This workspace
 
 {top}
-Each repository is checked out on a branch of this session's own, with its origin on GitHub. Work
+{git}
+## Showing images
+
+Your replies are read as Markdown in a chat view, which shows images. Whenever the user
+asks for a screenshot or wants to see an image (a plot you made, a screenshot, a diagram, a
+picture you found), show it this way: save it in this folder and put it in your reply with
+Markdown image syntax, on a line of its own, its path relative to this folder or absolute:
+
+    ![Loss per epoch](myrepo/out/loss.png)
+
+PNG, JPEG, GIF, WebP, SVG, AVIF and BMP are shown, only from this folder: an image from the
+web (https://...) isn't, so download it here first.
+{notes}"#;
+
+pub const GITHUB_INSTRUCTIONS: &str = r#"Each repository is checked out on a branch of this session's own, with its origin on GitHub. Work
 and commit there; when the task is done, push the branch and open a pull request for each
 repository you changed:
 
@@ -27,19 +41,7 @@ user explicitly asks for it, in this conversation:
 Never merge on your own: not to finish a task, not because the tests pass, not because the user
 approved the change or said "looks good" without asking you to merge. If in doubt, ask.
 `--asked` is recorded with the merge; `pr status` shows the pull requests and their state.
-
-## Showing images
-
-Your replies are read as Markdown in a chat view, which shows images. Whenever the user
-asks for a screenshot or wants to see an image (a plot you made, a screenshot, a diagram, a
-picture you found), show it this way: save it in this folder and put it in your reply with
-Markdown image syntax, on a line of its own, its path relative to this folder or absolute:
-
-    ![Loss per epoch](myrepo/out/loss.png)
-
-PNG, JPEG, GIF, WebP, SVG, AVIF and BMP are shown, only from this folder: an image from the
-web (https://...) isn't, so download it here first.
-{notes}"#;
+"#;
 
 pub const PROJECT_TOP: &str = r#"You are working in a Jardin code session of the project **{name}**{about}.
 This folder is the project folder, `{path}`. The repositories are folders in it:
@@ -59,7 +61,7 @@ The project folder is kept between sessions: what you keep here outside the repo
 downloads, models, build caches, notes) is still here in the project's later sessions, and other
 sessions of this project may be using it at the same time. It is not version controlled and
 isn't part of any repository, so anything that belongs to the code goes in a repository and is
-committed (and pushed) there. Big files (data, downloads) belong here, outside the repositories,
+committed there. Big files (data, downloads) belong here, outside the repositories,
 not in git.
 "#;
 

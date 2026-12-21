@@ -389,8 +389,6 @@ impl Code {
             "path": path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             "version": version, "verified": version.is_some(), "sha256": sha,
             "sandbox": which::which(&self.opts.agy_launcher).ok().map(|p| p.to_string_lossy().into_owned()),
-            // The guard is built in now; kept for the UI, which checks it's there.
-            "mitmdump": "built in",
         });
         *c = Some(v.clone());
         v

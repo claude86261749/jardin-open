@@ -56,7 +56,12 @@ const CodeChat = (() => {
     const key = `code:draft:${sid}`;
     const ta = h("textarea", { rows: 1, placeholder: "Message the agent", "aria-label": "Message to the agent", value: store(key) || "" });
     const send = h("button", { class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
-    const hint = h("span", { class: "hint" });
+    const picker = h("input", { type: "file", multiple: true, hidden: true, onchange: () => {
+      uploadFiles(picker.files);
+      picker.value = "";
+    } });
+    const attach = iconButton("attach", "Upload files to this session's /tmp", () => picker.click());
+    const hint = h("span", { class: "hint", role: "status" });
     const filesEl = h("div", { class: "cc-files" });
     const note = h("div", { class: "composer-note" });
     let sending = false;
@@ -72,6 +77,7 @@ const CodeChat = (() => {
       ta.setAttribute("aria-label", `Message to ${a}`);
       hint.textContent = !X?.running ? "The session is stopped" : asking ? `${a} is asking you something above`
         : uploading ? `Uploading ${uploading} file${uploading > 1 ? "s" : ""}…` : "";
+      attach.disabled = sending || !X?.running;
       send.disabled = sending || uploading > 0 || !X?.running || asking || (!ta.value.trim() && files.length === 0);
       fill(filesEl, files.map((f) => h("span", { class: "file-chip", title: `In the sandbox at ${f.path}` },
         h("span", {}, `${f.name} → ${f.path}`),
@@ -111,9 +117,12 @@ const CodeChat = (() => {
         : "";
       const text = typed.trimEnd() && manifest ? `${typed.trimEnd()}\n\n${manifest}` : (typed.trimEnd() || manifest);
       try {
-        await X.hooks.request({ type: "message", text });
+        const session = X;
+        await session.hooks.request({ type: "message", text });
+        if (X !== session) return;
         X.pending.push({ text, at: Date.now() / 1000, known: new Set([...X.steps.values()].filter((s) => s.role === "user").map((s) => s.id)) });
-        ta.value = ""; store(key, null); files = []; grow();
+        if (ta.value === typed) { ta.value = ""; store(key, null); grow(); }
+        files = files.filter((f) => !attached.includes(f));
         render(true); // to what you sent
       } catch (e) { fail(e); }
       finally { sending = false; refresh(); }
@@ -122,7 +131,7 @@ const CodeChat = (() => {
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !TOUCH) { e.preventDefault(); submit(); } });
     send.addEventListener("click", submit);
     const card = h("div", { class: "composer-card" }, filesEl, ta, h("div", { class: "bar" },
-      hint, h("span", { class: "grow" }), send));
+      picker, attach, hint, h("span", { class: "grow" }), send));
     const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
     card.addEventListener("dragenter", (e) => {
       if (!hasFiles(e)) return;

@@ -21,7 +21,7 @@
 # (PI_GOOGLE_EXT, read only) asks for (the Google sign-ins stay with the server: nothing here
 # holds a refresh token); and the GitHub routes: the push credential for the session's own
 # repositories (git's credential helper `jardin`, through JARDIN_GITCONFIG) and `pr`. No GitHub
-# token lives in the sandbox. Every session also gets pi's Exa Lite search extension (PI_EXA_EXT,
+# token file is mounted; a GitHub-enabled session may obtain the OAuth token. Pi also gets its Exa Lite search extension (PI_EXA_EXT,
 # read only); the server passes the Exa API key it keeps (Settings › Code) as EXA_API_KEY when set.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
@@ -123,6 +123,13 @@ if [ -n "${JARDIN_SOCK:-}" ]; then
     --ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock
     --setenv JARDIN_SOCK /run/jardin/jardin.sock
   )
+  # The preview broker identifies the connecting Pi process, not Jardin's server.
+  if [ -S /run/jardin-forward.sock ]; then
+    args+=(--ro-bind /run/jardin-forward.sock /run/jardin/forward.sock
+      --ro-bind @piForward@ /run/jardin/pi_forward.ts
+      --setenv JARDIN_FORWARD_SOCK /run/jardin/forward.sock)
+    ext+=(-e /run/jardin/pi_forward.ts)
+  fi
   if [ -n "${PI_SESSIONS_EXT:-}" ] && [ -f "$PI_SESSIONS_EXT" ]; then
     args+=(--ro-bind "$PI_SESSIONS_EXT" /run/jardin/pi_sessions.ts)
     ext+=(-e /run/jardin/pi_sessions.ts)
@@ -164,5 +171,8 @@ for p in "${ports[@]}"; do
   case "$p" in ''|*[!0-9]*) continue ;; esac
   forward+=(-T "$p")
 done
-exec pasta --config-net --quiet --no-map-gw "${dns_opts[@]}" "${forward[@]}" -- \
+# Disable both directions of automatic port discovery. Preview traffic enters
+# through the gated connector, never a new listener on the host.
+if [ "${#forward[@]}" -eq 0 ]; then forward+=(-T none); fi
+exec pasta --config-net --quiet --no-map-gw -t none -u none -U none "${dns_opts[@]}" "${forward[@]}" -- \
   bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "${ext[@]}" "$@"

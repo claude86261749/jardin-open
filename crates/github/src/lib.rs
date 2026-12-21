@@ -7,10 +7,9 @@
 //!   GitHub OAuth App (callback URL: this app's `api/github/callback`), press Connect, and
 //!   approve in the browser window that opens. Jardin exchanges the code for a token itself
 //!   ([`Github::callback`]).
-//! - **A code session never holds the token.** Its sandbox talks to the session's Jardin
-//!   socket (`session`): a git credential helper asks it for the push credential (only for the
-//!   session's own repositories), and `pr` opens, lists and (only when you asked) merges this
-//!   session's pull requests; the server calls GitHub each time.
+//! - **Enable GitHub only in trusted sessions.** The socket (`session`) checks the requested
+//!   repository, then hands git the OAuth token itself. GitHub does not narrow its scope to
+//!   that repository. `pr` uses server-side API calls for the session's pull requests.
 //! - **Repositories are ordinary clones whose origin is GitHub** ([`git`]): a session's branch
 //!   is `session/<id>/...`; the server pushes nothing itself, the sandbox does with the
 //!   credential it was lent.

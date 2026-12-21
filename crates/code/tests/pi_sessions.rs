@@ -304,6 +304,20 @@ async fn a_pi_session_from_start_to_stop() {
     assert!(!code.overview().to_string().contains(exa_key));
     assert!(!code.summary(&sid).unwrap().to_string().contains(exa_key));
 
+    // A real project clone occupies the mount point. Unrelated data must not be
+    // hidden; a matching clone must be allowed and left intact.
+    let project_repo = w.root.join("data/projects/proj/demo");
+    std::fs::create_dir_all(&project_repo).unwrap();
+    std::fs::write(project_repo.join("keep"), "project").unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").current_dir(&project_repo)
+            .args(args).status().unwrap().success());
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["remote", "add", "origin", "https://github.com/owner/other.git"]);
+    assert!(code.start(&sid, 120, 36).await.is_err());
+    git(&["remote", "set-url", "origin", "https://github.com/owner/demo.git"]);
+
     // Started (only because we ask), told its working folder, ports, and that Nix is off.
     code.start(&sid, 120, 36).await.unwrap();
     let folder = w.root.join("data/code/sessions").join(&sid);
@@ -337,6 +351,8 @@ async fn a_pi_session_from_start_to_stop() {
             .ends_with("gitconfig")
     );
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
+    assert_eq!(std::fs::read_to_string(project_repo.join("keep")).unwrap(), "project");
+    assert!(std::fs::read_to_string(folder.join("mounts.tsv")).unwrap().contains("/workspace/demo\t"));
     let tmp = folder.join("tmp");
     assert_eq!(env["JARDIN_TMP_DIR"], json!(tmp.to_string_lossy()));
     assert!(

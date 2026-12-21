@@ -70,10 +70,15 @@ pub async fn guard(State(w): State<Web>, req: Request, next: Next) -> Response {
     }
     let mut res = next.run(req).await;
     let hs = res.headers_mut();
-    if path == "/" || path == "/login" || path.starts_with("/static/") {
+    hs.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    hs.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if path.starts_with("/static/") {
         // The UI's files are small: have the browser check for a newer one every time, so an
         // update never leaves an old script running against a new server.
         hs.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    } else {
+        // The signed-in page and API responses can contain private data.
+        hs.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     if path == "/" || path == "/login" {
         // No other site may frame the app (clickjacking).

@@ -20,13 +20,14 @@ use tower::ServiceExt;
 #[derive(Clone, Default)]
 struct Mock {
     merged: Arc<AtomicBool>,
+    opened: Arc<AtomicBool>,
 }
 
 fn pr(state: &str, merged: bool) -> Value {
     json!({
         "number": 7, "title": "Add x", "state": state, "merged": merged,
         "html_url": "https://github.com/owner/repo/pull/7",
-        "head": {"ref": "session/s1/work"}, "base": {"ref": "main"}
+        "head": {"ref": "session/s1/work", "sha":"abc123", "repo":{"full_name":"Owner/Repo"}}, "base": {"ref": "main"}
     })
 }
 
@@ -38,21 +39,29 @@ async fn user() -> Json<Value> {
     Json(json!({"login": "octocat", "avatar_url": "https://avatars.example/1"}))
 }
 
-async fn list_pulls(uri: Uri) -> Json<Value> {
+async fn list_pulls(State(m): State<Mock>, uri: Uri) -> Json<Value> {
     let q = uri.query().unwrap_or("");
-    if q.contains("state=all") {
+    if q.contains("state=all") || m.opened.load(Ordering::SeqCst) {
         Json(json!([pr("open", false)]))
     } else {
         Json(json!([]))
     }
 }
 
-async fn create_pull() -> Json<Value> {
-    Json(pr("open", false))
+async fn create_pull(State(m): State<Mock>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+    if body["title"] == "Unpushed" {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "message": "Validation Failed", "errors": [{"message": "No commits between main and session/s1/work"}]
+        })));
+    }
+    m.opened.store(true, Ordering::SeqCst);
+    (StatusCode::CREATED, Json(pr("open", false)))
 }
 
-async fn patch_pull() -> Json<Value> {
-    Json(pr("open", false))
+async fn patch_pull(Json(body): Json<Value>) -> Json<Value> {
+    let mut updated = pr("open", false);
+    updated["base"]["ref"] = body["base"].clone();
+    Json(updated)
 }
 
 async fn get_pull(State(m): State<Mock>) -> Json<Value> {
@@ -60,7 +69,8 @@ async fn get_pull(State(m): State<Mock>) -> Json<Value> {
     Json(pr(if merged { "closed" } else { "open" }, merged))
 }
 
-async fn merge_pull(State(m): State<Mock>) -> Json<Value> {
+async fn merge_pull(State(m): State<Mock>, Json(body): Json<Value>) -> Json<Value> {
+    assert_eq!(body["sha"], "abc123");
     m.merged.store(true, Ordering::SeqCst);
     Json(json!({"merged": true, "message": "Pull Request successfully merged"}))
 }
@@ -206,6 +216,14 @@ async fn oauth_and_session_socket() {
     let (st, v) = call(
         "POST",
         "/github/pr",
+        json!({"repo": "repo", "branch": "session/s1/work", "title": "Unpushed"}),
+    ).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(v["detail"].as_str().unwrap().contains("push it first"));
+
+    let (st, v) = call(
+        "POST",
+        "/github/pr",
         json!({"repo": "repo", "branch": "session/s1/work", "title": "Add x", "body": "why"}),
     )
     .await;
@@ -213,6 +231,12 @@ async fn oauth_and_session_socket() {
     assert_eq!(v["number"], 7);
     assert_eq!(v["url"], "https://github.com/owner/repo/pull/7");
     assert_eq!(v["target"], "main");
+    let (st, v) = call(
+        "POST", "/github/pr",
+        json!({"repo": "repo", "branch": "session/s1/work", "title": "Update", "into": "release"}),
+    ).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["target"], "release");
     let (st, _) = call(
         "POST",
         "/github/pr",

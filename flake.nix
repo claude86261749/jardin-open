@@ -88,7 +88,7 @@
         name = "pr"; runtimeInputs = with pkgs; [ git jq curl coreutils gawk gnused ]; text = builtins.readFile ./sandbox/pr.sh;
       };
       # git's credential helper in a session's sandbox: asks the session's Jardin socket for the
-      # push credential of its GitHub repositories (no token is ever in the sandbox).
+      # OAuth credential for an attached repository (trusted sessions only).
       credTool = pkgs: pkgs.writeShellApplication {
         name = "git-credential-jardin"; runtimeInputs = with pkgs; [ jq curl coreutils ]; text = builtins.readFile ./sandbox/git-credential-jardin.sh;
       };
@@ -135,6 +135,7 @@
         text = fill pkgs {
           bash = "${pkgs.bashInteractive}"; coreutils = "${pkgs.coreutils}"; cacert = "${pkgs.cacert}";
           piPath = pkgs.lib.makeBinPath (piTools pkgs); nixpkgs = "${pkgs.path}";
+          piForward = "${./agents/pi_forward.ts}";
         } ./sandbox/pi-sandbox.sh;
       };
 
