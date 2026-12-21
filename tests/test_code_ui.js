@@ -27,8 +27,8 @@ const { spawn, execFileSync } = require("child_process");
 const BIN = process.argv[2];
 const SHOTS = process.argv[3] || null;
 if (!BIN) { console.error("usage: node tests/test_code_ui.js <jardin> [screenshots-folder]"); process.exit(2); }
-const PORT = 8900 + Math.floor(Math.random() * 100);
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0; // a free one, below
+let BASE = "";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jardin-google-ui-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DRIVE_REFRESH = "1//0gUiDriveRefresh";
@@ -46,11 +46,19 @@ function underPath(port) {
   const proxy = http.createServer((req, res) => {
     const target = strip(req.url);
     if (target === null) { outside.push(`${req.method} ${req.url}`); res.writeHead(404); return res.end(); }
-    const up = http.request({ host: "127.0.0.1", port, method: req.method, path: target, headers: req.headers }, (r) => {
-      const headers = { ...r.headers };
-      if (headers.location?.startsWith("/")) headers.location = UNDER.slice(0, -1) + headers.location;
-      res.writeHead(r.statusCode, headers);
-      r.pipe(res);
+    // Each answer read whole from Jardin, then sent whole (small page files; WebSockets stream below).
+    const up = http.request({ host: "127.0.0.1", port, method: req.method, path: target, headers: req.headers, agent: false }, (r) => {
+      const chunks = [];
+      r.on("data", (c) => chunks.push(c));
+      r.on("end", () => {
+        const body = Buffer.concat(chunks);
+        const headers = { ...r.headers, "content-length": String(body.length) };
+        delete headers["transfer-encoding"];
+        if (headers.location?.startsWith("/")) headers.location = UNDER.slice(0, -1) + headers.location;
+        res.writeHead(r.statusCode, headers);
+        res.end(body);
+      });
+      r.on("error", () => res.destroy());
     });
     up.on("error", () => { res.writeHead(502); res.end(); });
     req.pipe(up);
@@ -97,10 +105,12 @@ async function api(key, method, p, body) {
 }
 
 // ------------------------------------------------------------ Chromium, over the DevTools protocol
-async function chromium() {
+// The page opens at `url` itself: a tab created blank and sent navigating over DevTools sometimes
+// never finishes loading in this Chromium.
+async function chromium(url) {
   const bin = execFileSync("sh", ["-c", "command -v chromium || command -v chromium-browser"]).toString().trim();
   const proc = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0",
-    `--user-data-dir=${path.join(tmp, "chromium")}`, "--window-size=1280,900", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    `--user-data-dir=${path.join(tmp, "chromium")}`, "--window-size=1280,900", url], { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((ok, fail) => {
     let buf = "";
     proc.stderr.on("data", (c) => { buf += c; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]); });
@@ -111,6 +121,8 @@ async function chromium() {
   let seq = 0;
   const pending = new Map();
   const errors = [];
+  const waiting = []; // [method, resolve]: the next event of that kind
+  const next = (method) => new Promise((ok) => waiting.push([method, ok]));
   ws.addEventListener("message", (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && pending.has(m.id)) {
@@ -119,30 +131,38 @@ async function chromium() {
     } else if (m.method === "Runtime.exceptionThrown") {
       errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     }
+    if (m.method) for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i][0] === m.method) waiting.splice(i, 1)[0][1](m.params);
   });
-  // Every call answered within 30 s, or it fails (a page that hangs fails its check).
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+  // Every call answered within 30 s (or what it's given), or it fails.
+  const send = (method, params = {}, sessionId, ms = 30_000) => new Promise((ok, fail) => {
     const id = ++seq;
-    const t = setTimeout(() => { pending.delete(id); fail(new Error(`${method}: no answer`)); }, 30_000);
+    const t = setTimeout(() => { pending.delete(id); fail(new Error(`${method}: no answer`)); }, ms);
     pending.set(id, { ok: (v) => { clearTimeout(t); ok(v); }, fail: (e) => { clearTimeout(t); fail(e); } });
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  let sessionId;
+  for (let i = 0; i < 100 && !sessionId; i++) {
+    const { targetInfos } = await send("Target.getTargets");
+    const tab = targetInfos.find((t) => t.type === "page");
+    if (tab) sessionId = (await send("Target.attachToTarget", { targetId: tab.targetId, flatten: true })).sessionId;
+    else await sleep(100);
+  }
+  if (!sessionId) throw new Error("Chromium opened no page");
   await send("Runtime.enable", {}, sessionId);
   await send("Page.enable", {}, sessionId);
   const page = {
     errors,
-    async eval(expr) {
-      const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+    async eval(expr, ms = 3_000) {
+      const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId, ms);
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     },
-    goto: (url) => send("Page.navigate", { url }, sessionId),
-    async until(expr, what, ms = 10_000) {
+    // Asks again until it holds; a question not answered in 3 s (asked while the page is going,
+    // it may never be) is asked again.
+    async until(expr, what, ms = 15_000) {
       const end = Date.now() + ms;
       for (;;) {
-        try { const v = await page.eval(expr); if (v) return v; } catch { /* not yet */ }
+        try { const v = await page.eval(expr, 3_000); if (v) return v; } catch { /* not yet */ }
         if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
         await sleep(100);
       }
@@ -172,6 +192,8 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
   JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].join("\\n")`;
 
 (async () => {
+  PORT = await new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  BASE = `http://127.0.0.1:${PORT}`;
   await new Promise((ok) => google.listen(0, "127.0.0.1", ok));
   const gport = google.address().port;
   const data = path.join(tmp, "data");
@@ -204,10 +226,9 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
       site = `http://127.0.0.1:${proxy.address().port}${UNDER.slice(0, -1)}`;
       console.log(`note the browser reaches Jardin under ${UNDER}`);
     }
-    browser = await chromium();
+    browser = await chromium(`${site}/?key=${key}`);
     const page = browser.page;
-    await page.goto(`${site}/?key=${key}`);
-    await page.until(`typeof Code !== "undefined" && typeof openPrefs === "function" && !!document.querySelector("#app")`, "the app");
+    await page.until(`typeof Code !== "undefined" && typeof openPrefs === "function" && !!document.querySelector("#app")`, "the app", 30_000);
     await sleep(500);
 
     await check("Settings › Accounts has the Google card, empty", async () => {
@@ -362,7 +383,10 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
   } finally {
     browser?.close();
     proxy?.close();
+    const exited = new Promise((ok) => server.once("exit", ok));
     server.kill("SIGTERM");
+    await Promise.race([exited, sleep(5000)]);
+    server.kill("SIGKILL");
     google.close();
     await sleep(300);
     fs.rmSync(tmp, { recursive: true, force: true });
