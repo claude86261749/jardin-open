@@ -34,6 +34,25 @@ etc="$st/etc"; mkdir -p "$etc"
 echo "pi:x:$(id -u):$(id -g)::$home:/bin/sh" > "$etc/passwd"
 echo "pi:x:$(id -g):" > "$etc/group"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$etc/hosts"
+# With pasta keeping this computer's services out (--no-map-gw), a loopback host resolver
+# (systemd-resolved's 127.0.0.53) is unreachable from its namespace. Give the sandbox a
+# documentation address and have pasta forward only DNS to the host's nameserver.
+dns_opts=()
+if [ -e /dev/net/tun ]; then
+  host_ns4=$(awk '$1 == "nameserver" && $2 ~ /^[0-9]+(\.[0-9]+){3}$/ { print $2; exit }' /etc/resolv.conf 2>/dev/null || true)
+  host_ns6=$(awk '$1 == "nameserver" && $2 ~ /:/ && $2 !~ /%/ { print $2; exit }' /etc/resolv.conf 2>/dev/null || true)
+  {
+    if [ -n "$host_ns4" ]; then printf 'nameserver 192.0.2.53\n'; fi
+    if [ -n "$host_ns6" ]; then printf 'nameserver 2001:db8::53\n'; fi
+    if [ -r /etc/resolv.conf ]; then awk '$1 == "search" || $1 == "options"' /etc/resolv.conf; fi
+  } > "$etc/resolv.conf"
+  dns_opts=(--dns 192.0.2.53 --dns 2001:db8::53)
+  if [ -n "$host_ns4" ]; then dns_opts+=(--dns-forward 192.0.2.53 --dns-host "$host_ns4"); fi
+  if [ -n "$host_ns6" ]; then dns_opts+=(--dns-forward 2001:db8::53 --dns-host "$host_ns6"); fi
+  resolv=(--ro-bind "$etc/resolv.conf" /etc/resolv.conf)
+else
+  resolv=(--ro-bind-try /etc/resolv.conf /etc/resolv.conf)
+fi
 ca=@cacert@/etc/ssl/certs/ca-bundle.crt
 # git's global configuration in here: the server's own (credential.helper = jardin) when it
 # made one for this session, else none at all.
@@ -46,7 +65,7 @@ args=(
   --uid "$(id -u)" --gid "$(id -g)"
   --ro-bind /nix/store /nix/store
   --ro-bind "$etc/passwd" /etc/passwd --ro-bind "$etc/group" /etc/group --ro-bind "$etc/hosts" /etc/hosts
-  --ro-bind-try /etc/resolv.conf /etc/resolv.conf
+  "${resolv[@]}"
   --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
   --symlink @bash@/bin/sh /bin/sh --symlink @coreutils@/bin/env /usr/bin/env
   --dev /dev --proc /proc
@@ -145,5 +164,5 @@ for p in "${ports[@]}"; do
   case "$p" in ''|*[!0-9]*) continue ;; esac
   forward+=(-T "$p")
 done
-exec pasta --config-net --quiet --no-map-gw "${forward[@]}" -- \
+exec pasta --config-net --quiet --no-map-gw "${dns_opts[@]}" "${forward[@]}" -- \
   bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "${ext[@]}" "$@"

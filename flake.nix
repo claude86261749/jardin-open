@@ -15,6 +15,12 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       linux = pkgs: pkgs.stdenv.hostPlatform.isLinux;
 
+      # pasta drops CAP_SETFCAP before running the command in its user namespace; bubblewrap,
+      # started there, needs it to create a user namespace of its own and map UID 0 (Linux >= 5.12).
+      patchedPasst = pkgs: pkgs.passt.overrideAttrs (old: {
+        patches = (old.patches or []) ++ [ ./patches/passt-keep-setfcap.patch ];
+      });
+
       # ------------------------------------------------------------ the server
       jardin = pkgs: pkgs.rustPlatform.buildRustPackage {
         pname = "jardin";
@@ -125,7 +131,7 @@
       };
       piSandbox = pkgs: pkgs.writeShellApplication {
         name = "jardin-pi-sandbox";
-        runtimeInputs = with pkgs; [ bubblewrap passt coreutils ];
+        runtimeInputs = [ pkgs.bubblewrap pkgs.coreutils pkgs.gawk (patchedPasst pkgs) ];
         text = fill pkgs {
           bash = "${pkgs.bashInteractive}"; coreutils = "${pkgs.coreutils}"; cacert = "${pkgs.cacert}";
           piPath = pkgs.lib.makeBinPath (piTools pkgs); nixpkgs = "${pkgs.path}";
@@ -134,7 +140,7 @@
 
       # Programs the server runs, and the environment it needs, on Linux.
       runtimeInputs = pkgs: [ pkgs.git pkgs.python3 ] ++ pkgs.lib.optionals (linux pkgs) [
-        pkgs.bubblewrap pkgs.passt pkgs.xvfb-run pkgs.xorg-server pkgs.chromium
+        pkgs.bubblewrap (patchedPasst pkgs) pkgs.xvfb-run pkgs.xorg-server pkgs.chromium
         (agySandbox pkgs) (piSandbox pkgs)
       ];
       runtimeEnv = pkgs: pkgs.lib.optionalString (linux pkgs) ''

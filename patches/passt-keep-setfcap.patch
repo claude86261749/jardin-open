@@ -1,0 +1,14 @@
+--- a/isolation.c
++++ b/isolation.c
+@@ -324,6 +324,11 @@
+ 		 * existing process */
+ 		if (*userns || !use_userns)
+ 			ns_caps |= BIT(CAP_SYS_PTRACE);
++		/* A command started in our new user namespace (bubblewrap)
++		 * may create one of its own and map UID 0 (Linux >= 5.12).
++		 */
++		if (use_userns)
++			ns_caps |= BIT(CAP_SETFCAP);
+ 	}
+ 
+ 	drop_caps_ep_except(ns_caps);
