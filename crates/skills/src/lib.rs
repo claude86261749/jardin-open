@@ -1,11 +1,11 @@
-//! Skills: Markdown instructions (a `SKILL.md` with a name and description up top) that a chat
-//! switches on when it starts.
+//! Jardin's skills: Markdown instructions (a `SKILL.md` with a name and description up top)
+//! that a chat or a code session switches on.
 //!
-//! A chat keeps a copy of each skill's text from that moment ([`Skills::snapshot`]), so it can't
-//! change afterwards, not even by editing or deleting the file; the server refuses a change of a
-//! started chat's skills (see the chats routes). They live in the data folder's `skills/` as
-//! `<id>.md`. The runner sends a chat's skills with its instructions ([`instructions`]): in the
-//! Gemini app they lead the first message, in AI Studio they go into the system instructions.
+//! One library for both: the data folder's `skills/` as `<id>.md`. A chat keeps a copy of each
+//! skill's text from when it starts ([`Skills::snapshot`]), and so does a code session (its copy
+//! is written out as `SKILL.md` files for pi, see [`snapshot_file`]): editing or deleting a skill
+//! afterwards changes neither. Chats get their skills in their instructions ([`instructions`]);
+//! a code session's pi gets them as skill files.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -14,7 +14,32 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::util::py;
+fn strip_chars<'a>(s: &'a str, chars: &[char]) -> &'a str {
+    s.trim_matches(|c| chars.contains(&c))
+}
+
+fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn or<'a>(a: Option<&'a Value>, b: Option<&'a Value>) -> Option<&'a Value> {
+    match a {
+        Some(v) if jardin_core::json::truthy(Some(v)) => Some(v),
+        _ => b,
+    }
+}
+
 
 static FRONT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\A---\s*\n(.*?)\n---\s*\n?").unwrap());
@@ -74,7 +99,7 @@ pub fn parse(text: &str, fallback: &str) -> Parsed {
             if k.is_empty() {
                 continue;
             }
-            let v = py::strip_chars(v.trim(), &['"', '\'']).to_string();
+            let v = strip_chars(v.trim(), &['"', '\'']).to_string();
             match k.as_str() {
                 "name" => name = Some(v),
                 "description" => description = v,
@@ -150,7 +175,7 @@ impl Skills {
                     id,
                     name: s.name,
                     description: s.description,
-                    chars: py::char_len(&s.body),
+                    chars: char_len(&s.body),
                 })
             })
             .collect()
@@ -184,7 +209,7 @@ impl Skills {
             id,
             name: s.name,
             description: s.description,
-            chars: py::char_len(&s.body),
+            chars: char_len(&s.body),
         })
     }
 
@@ -206,14 +231,68 @@ impl Skills {
         ids.iter()
             .map(|x| {
                 let id = match x {
-                    Value::Object(o) => py::py_str(o.get("id").unwrap_or(&Value::Null)),
-                    other => py::py_str(other),
+                    Value::Object(o) => py_str(o.get("id").unwrap_or(&Value::Null)),
+                    other => py_str(other),
                 };
                 let s = self.get(&id).map_err(|_| SkillError::NotFound(id.clone()))?;
                 Ok(json!({"id": s.id, "name": s.name, "description": s.description, "text": s.body}))
             })
             .collect()
     }
+}
+
+/// A snapshot as a `SKILL.md` file: the front matter (name and description) and the
+/// instructions, as pi reads them.
+pub fn snapshot_file(snapshot: &Value) -> Option<String> {
+    let o = snapshot.as_object()?;
+    let id = o.get("id").and_then(Value::as_str).unwrap_or("");
+    if !ID.is_match(id) {
+        return None;
+    }
+    let name = o.get("name").and_then(Value::as_str).unwrap_or(id);
+    let description = o
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace(['\n', '\r'], " ");
+    let text = o.get("text").and_then(Value::as_str).unwrap_or("");
+    Some(format!(
+        "---\nname: {}\ndescription: {}\n---\n\n{}\n",
+        serde_json::to_string(name).unwrap_or_else(|_| "\"skill\"".into()),
+        serde_json::to_string(&description).unwrap_or_else(|_| "\"\"".into()),
+        text.trim()
+    ))
+}
+
+/// Writes a session's skill snapshots into `dir` as `<id>/SKILL.md`, replacing what was there;
+/// returns the ids written (in order). Paths are the session's own; ids are checked slugs.
+pub fn write_snapshots(dir: &Path, snapshots: &[Value]) -> std::io::Result<Vec<String>> {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
+    let mut ids = Vec::new();
+    for snap in snapshots {
+        let Some(text) = snapshot_file(snap) else {
+            continue;
+        };
+        let Some(id) = snap.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let d = dir.join(id);
+        std::fs::create_dir_all(&d)?;
+        std::fs::write(d.join("SKILL.md"), text)?;
+        ids.push(id.to_string());
+    }
+    Ok(ids)
+}
+
+/// A snapshot's id and display name, for summaries (never its whole text).
+pub fn brief(snapshot: &Value) -> Value {
+    json!({
+        "id": snapshot.get("id").cloned().unwrap_or(Value::Null),
+        "name": snapshot.get("name").cloned().unwrap_or(Value::Null),
+        "description": snapshot.get("description").cloned().unwrap_or(Value::Null),
+    })
 }
 
 /// The ids of a chat's skills (ids or snapshots).
@@ -223,8 +302,8 @@ pub fn ids_of(skills: Option<&Value>) -> Vec<String> {
         .map(|a| {
             a.iter()
                 .map(|x| match x {
-                    Value::Object(o) => py::py_str(o.get("id").unwrap_or(&Value::Null)),
-                    other => py::py_str(other),
+                    Value::Object(o) => py_str(o.get("id").unwrap_or(&Value::Null)),
+                    other => py_str(other),
                 })
                 .collect()
         })
@@ -243,12 +322,12 @@ pub fn instructions(skills: Option<&Value>) -> String {
                 .get("text")
                 .and_then(Value::as_str)
                 .filter(|t| !t.is_empty())?;
-            let name = py::or(s.get("name"), s.get("id"))
-                .map(py::py_str)
+            let name = or(s.get("name"), s.get("id"))
+                .map(py_str)
                 .unwrap_or_else(|| "None".into());
             let when = match s.get("description") {
                 Some(d) if jardin_core::json::truthy(Some(d)) => {
-                    format!("When to use: {}\n\n", py::py_str(d))
+                    format!("When to use: {}\n\n", py_str(d))
                 }
                 _ => String::new(),
             };

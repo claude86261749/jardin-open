@@ -11,6 +11,7 @@ jardin-core.workspace = true
 jardin-store.workspace = true
 jardin-bridge.workspace = true
 jardin-pages.workspace = true
+jardin-skills.workspace = true
 tokio.workspace = true
 futures.workspace = true
 async-trait.workspace = true

@@ -77,6 +77,15 @@ struct NewSession {
     colab: Option<bool>,
     /// pi's Google Drive tools; the same default.
     drive: Option<bool>,
+    /// pi's Exa search tool (when its key is set); not given: on.
+    exa: Option<bool>,
+    /// pi: messages with connected sessions; not given: on.
+    sessions: Option<bool>,
+    /// GitHub over the session's socket (push and `pr`); not given: on.
+    github: Option<bool>,
+    /// pi: Jardin's skills (ids), kept as a snapshot from now on.
+    #[serde(default)]
+    skills: Vec<Value>,
     project: Option<String>,
     account: Option<String>,
     #[serde(default = "agy")]
@@ -94,6 +103,10 @@ struct SessionPatch {
     title: Option<String>,
     colab: Option<bool>,
     drive: Option<bool>,
+    exa: Option<bool>,
+    sessions: Option<bool>,
+    github: Option<bool>,
+    skills: Option<Vec<Value>>,
     account: Option<String>,
 }
 
@@ -263,11 +276,15 @@ async fn create_session(State(c): S, Body(b): Body<NewSession>) -> J {
         } else {
             (false, false)
         };
-        c.create(
+        c.create_with(
             &title,
             &repos,
             colab.unwrap_or(colab_default),
             drive.unwrap_or(drive_default),
+            b.exa.unwrap_or(true),
+            b.sessions.unwrap_or(true),
+            b.github.unwrap_or(true),
+            &b.skills,
             project.as_deref(),
             account.as_deref(),
             &agent,
@@ -300,7 +317,16 @@ async fn update_session(State(c): S, Path(sid): Path<String>, Body(b): Body<Sess
             if let Some(a) = &b.account {
                 c.set_account(&sid, a)?;
             }
-            c.update(&sid, b.title.as_deref(), b.colab, b.drive)
+            c.update_with(
+                &sid,
+                b.title.as_deref(),
+                b.colab,
+                b.drive,
+                b.exa,
+                b.sessions,
+                b.github,
+                b.skills.as_deref(),
+            )
         })
         .await?
     };

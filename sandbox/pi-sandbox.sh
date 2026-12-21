@@ -82,20 +82,30 @@ else
 fi
 args+=(--chdir "$cwd")
 # The session's socket and pi's extensions for it, when the server set them up (a session; not
-# the terminal where you set up an account).
+# the terminal where you set up an account). Each Jardin feature is loaded only when the server
+# set it up for this session: connected sessions (PI_SESSIONS_EXT), Exa (PI_EXA_EXT), Google
+# Drive and Colab (JARDIN_GOOGLE). Jardin's skills chosen for the session are mounted read-only
+# at /run/jardin/skills and passed by the server with --skill.
 ext=()
+if [ -d "$PI_SESSION/skills" ]; then
+  args+=(--ro-bind "$PI_SESSION/skills" /run/jardin/skills)
+fi
 if [ -n "${JARDIN_SOCK:-}" ]; then
-  : "${PI_SESSIONS_EXT:?pi_sessions.ts}" "${PI_EXA_EXT:?pi_exa.ts}"
   [ -S "$JARDIN_SOCK" ] || { echo "jardin-pi-sandbox: no socket at $JARDIN_SOCK" >&2; exit 1; }
   args+=(
     --ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock
-    --ro-bind "$PI_SESSIONS_EXT" /run/jardin/pi_sessions.ts
-    --ro-bind "$PI_EXA_EXT" /run/jardin/pi_exa.ts
     --setenv JARDIN_SOCK /run/jardin/jardin.sock
   )
-  ext+=(-e /run/jardin/pi_sessions.ts -e /run/jardin/pi_exa.ts)
-  if [ -n "${EXA_API_KEY:-}" ]; then
-    args+=(--setenv EXA_API_KEY "$EXA_API_KEY")
+  if [ -n "${PI_SESSIONS_EXT:-}" ] && [ -f "$PI_SESSIONS_EXT" ]; then
+    args+=(--ro-bind "$PI_SESSIONS_EXT" /run/jardin/pi_sessions.ts)
+    ext+=(-e /run/jardin/pi_sessions.ts)
+  fi
+  if [ -n "${PI_EXA_EXT:-}" ] && [ -f "$PI_EXA_EXT" ]; then
+    args+=(--ro-bind "$PI_EXA_EXT" /run/jardin/pi_exa.ts)
+    ext+=(-e /run/jardin/pi_exa.ts)
+    if [ -n "${EXA_API_KEY:-}" ]; then
+      args+=(--setenv EXA_API_KEY "$EXA_API_KEY")
+    fi
   fi
   if [ -n "${JARDIN_GOOGLE:-}" ]; then
     : "${PI_GOOGLE_EXT:?pi_google.ts}"

@@ -533,6 +533,8 @@ impl Code {
                 "colab": self.google_available(jardin_google::Service::Colab),
             }),
         );
+        d.insert("exa_configured".into(), self.exa_configured().into());
+        d.insert("skills_fixed".into(), row.ledger_since.is_some().into());
         let cwd = self.cwd(&row);
         d.insert("cwd".into(), cwd.to_string_lossy().into());
         let ports = row
@@ -553,9 +555,22 @@ impl Code {
         };
         d.insert("links".into(), json!(links));
         d.insert("wake_paused".into(), self.wake_paused(sid).into());
+        let exa_on = row.agent == "pi" && row.exa && self.exa_configured();
+        let sessions_on = row.agent == "pi" && row.sessions;
+        let github_on = row.github;
         d.insert(
             "declared".into(),
-            setup::declared(&row, &cwd, self.nix_daemon(), &ports, drive_access, &links),
+            setup::declared(
+                &row,
+                &cwd,
+                self.nix_daemon(),
+                &ports,
+                drive_access,
+                &links,
+                exa_on,
+                sessions_on,
+                github_on,
+            ),
         );
         d.insert("alarms".into(), self.alarms_json(sid));
         Ok(Value::Object(d))
@@ -736,8 +751,28 @@ impl Code {
 
     // ------------------------------------------------------------ sessions
 
+    fn skills_lib(&self) -> ApiResult<jardin_skills::Skills> {
+        jardin_skills::Skills::new(self.opts.data.join("skills"))
+            .map_err(|e| ApiError::internal(format!("the skills folder: {e}")))
+    }
+
+    /// Reads the chosen skill ids from Jardin's library as they are now (snapshots: id, name,
+    /// description, text).
+    fn snapshot_skills(&self, skills: &[Value]) -> ApiResult<Vec<Value>> {
+        if skills.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.skills_lib()?.snapshot(skills).map_err(|e| match e {
+            jardin_skills::SkillError::NotFound(id) => {
+                ApiError::bad_request(format!("No such skill: {id}"))
+            }
+            other => ApiError::bad_request(other.to_string()),
+        })
+    }
+
     /// A new session. `colab`: agy's Colab access (its credential file), or for pi, Colab's MCP
-    /// with access tokens from the server; `drive`: pi's Google Drive tools.
+    /// with access tokens from the server; `drive`: pi's Google Drive tools. The other Jardin
+    /// features (Exa, connected sessions, GitHub) start on; skills: none. See [`Self::create_with`].
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         &self,
@@ -745,6 +780,30 @@ impl Code {
         repos: &[Value],
         colab: bool,
         drive: bool,
+        project: Option<&str>,
+        account: Option<&str>,
+        agent: &str,
+    ) -> ApiResult<Value> {
+        self.create_with(
+            title, repos, colab, drive, true, true, true, &[], project, account, agent,
+        )
+    }
+
+    /// A new session with Jardin's features chosen: `exa` (pi's Exa search tool, when its key is
+    /// set), `sessions` (pi: messages with connected sessions), `github` (either agent: push and
+    /// `pr` over its socket) and `skills` (pi: ids from Jardin's skills, kept as a snapshot of
+    /// their text from now on).
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with(
+        &self,
+        title: &str,
+        repos: &[Value],
+        colab: bool,
+        drive: bool,
+        exa: bool,
+        sessions: bool,
+        github: bool,
+        skills: &[Value],
         project: Option<&str>,
         account: Option<&str>,
         agent: &str,
@@ -770,6 +829,16 @@ impl Code {
             )));
         }
         let drive = drive && kind == Kind::Pi; // Jardin's Drive tools are pi's
+        let exa = exa && kind == Kind::Pi;
+        let sessions = sessions && kind == Kind::Pi;
+        if kind != Kind::Pi && !skills.is_empty() {
+            return Err(ApiError::bad_request("Skills are for pi sessions"));
+        }
+        let skills = if kind == Kind::Pi {
+            self.snapshot_skills(skills)?
+        } else {
+            Vec::new()
+        };
         if kind == Kind::Pi {
             for (on, service) in [
                 (drive, jardin_google::Service::Drive),
@@ -810,9 +879,9 @@ impl Code {
         let now = jardin_core::time::now();
         let t = title.trim();
         self.db.exec(
-            "insert into code_sessions(id, title, title_auto, created, updated, repos, colab, drive, state, project, account, agent) \
-             values(?,?,?,?,?,?,?,?, 'stopped', ?, ?, ?)",
-            jardin_store::params![sid, if t.is_empty() { "New session" } else { t }, i64::from(t.is_empty()), now, now, "[]", i64::from(colab), i64::from(drive), project, aid, agent],
+            "insert into code_sessions(id, title, title_auto, created, updated, repos, colab, drive, exa, sessions, github, skills, state, project, account, agent) \
+             values(?,?,?,?,?,?,?,?,?,?,?,?, 'stopped', ?, ?, ?)",
+            jardin_store::params![sid, if t.is_empty() { "New session" } else { t }, i64::from(t.is_empty()), now, now, "[]", i64::from(colab), i64::from(drive), i64::from(exa), i64::from(sessions), i64::from(github), serde_json::to_string(&skills)?, project, aid, agent],
         )?;
         let made = (|| -> ApiResult<()> {
             for r in repos {
@@ -947,6 +1016,23 @@ impl Code {
         colab: Option<bool>,
         drive: Option<bool>,
     ) -> ApiResult<Value> {
+        self.update_with(sid, title, colab, drive, None, None, None, None)
+    }
+
+    /// Changes a session's title and Jardin features (all from its next start except a skill
+    /// choice, which is fixed once the session has started). See [`Self::create_with`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with(
+        &self,
+        sid: &str,
+        title: Option<&str>,
+        colab: Option<bool>,
+        drive: Option<bool>,
+        exa: Option<bool>,
+        sessions: Option<bool>,
+        github: Option<bool>,
+        skills: Option<&[Value]>,
+    ) -> ApiResult<Value> {
         let row = self.row(sid)?;
         if row.agent == "pi" {
             for (on, service) in [
@@ -960,8 +1046,31 @@ impl Code {
                     )));
                 }
             }
-        } else if drive == Some(true) {
-            return Err(ApiError::bad_request("Google Drive's tools are pi's"));
+        } else {
+            if drive == Some(true) {
+                return Err(ApiError::bad_request("Google Drive's tools are pi's"));
+            }
+            if exa == Some(true) {
+                return Err(ApiError::bad_request("Exa search is pi's"));
+            }
+            if sessions == Some(true) {
+                return Err(ApiError::bad_request("Connected sessions are pi's"));
+            }
+            if skills.is_some_and(|s| !s.is_empty()) {
+                return Err(ApiError::bad_request("Skills are for pi sessions"));
+            }
+        }
+        let mut chosen_skills: Option<Vec<Value>> = None;
+        if let Some(want) = skills {
+            let snap = self.snapshot_skills(want)?;
+            if snap != row.skills {
+                if row.ledger_since.is_some() {
+                    return Err(ApiError::bad_request(
+                        "Skills are chosen when a session starts and stay fixed after that",
+                    ));
+                }
+                chosen_skills = Some(snap);
+            }
         }
         if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
             let t: String = t.chars().take(120).collect();
@@ -971,11 +1080,23 @@ impl Code {
                 &[("title", t.into()), ("title_auto", 0.into())],
             )?;
         }
-        if let Some(c) = colab {
-            db::set(&self.db, sid, &[("colab", i64::from(c).into())])?;
+        for (col, v) in [
+            ("colab", colab),
+            ("drive", drive),
+            ("exa", exa),
+            ("sessions", sessions),
+            ("github", github),
+        ] {
+            if let Some(b) = v {
+                db::set(&self.db, sid, &[(col, i64::from(b).into())])?;
+            }
         }
-        if let Some(d) = drive {
-            db::set(&self.db, sid, &[("drive", i64::from(d).into())])?;
+        if let Some(snap) = chosen_skills {
+            db::set(
+                &self.db,
+                sid,
+                &[("skills", serde_json::to_string(&snap)?.into())],
+            )?;
         }
         self.summary(sid)
     }
@@ -1110,6 +1231,16 @@ impl Code {
                 }
                 self.write_instructions(sid)?;
                 env.extend(self.write_mounts(row)?);
+                // Jardin's skills chosen for this session: written from its snapshot as
+                // SKILL.md files, mounted read-only at /run/jardin/skills, loaded with --skill.
+                let sdir = folder.join("skills");
+                let ids = jardin_skills::write_snapshots(&sdir, &row.skills).map_err(|e| {
+                    ApiError::internal(format!("writing the session's skills: {e}"))
+                })?;
+                for id in ids {
+                    args.push("--skill".into());
+                    args.push(format!("/run/jardin/skills/{id}/SKILL.md"));
+                }
             } else {
                 args = vec!["--no-session".into()];
             }
@@ -1303,7 +1434,9 @@ impl Code {
         let mut app = axum::Router::new();
         let mut env = Vec::new();
         if agent == "pi" {
-            app = app.merge(peers::routes(self.me.clone(), &row.id));
+            if row.sessions {
+                app = app.merge(peers::routes(self.me.clone(), &row.id));
+            }
             let services = Self::google_services(row);
             if !services.is_empty() {
                 let google = self.google().ok_or_else(|| {
@@ -1342,58 +1475,64 @@ impl Code {
                     env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
                 }
             }
-            if !self.opts.pi_sessions_ext.is_file() {
-                return Err(ApiError::bad_request(format!(
-                    "pi's extension for connected sessions isn't at {} (run the server with nix run .#serve)",
-                    self.opts.pi_sessions_ext.display()
-                )));
+            if row.sessions {
+                if !self.opts.pi_sessions_ext.is_file() {
+                    return Err(ApiError::bad_request(format!(
+                        "pi's extension for connected sessions isn't at {} (run the server with nix run .#serve)",
+                        self.opts.pi_sessions_ext.display()
+                    )));
+                }
+                env.push((
+                    "PI_SESSIONS_EXT".into(),
+                    self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
+                ));
             }
-            env.push((
-                "PI_SESSIONS_EXT".into(),
-                self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
-            ));
-            if !self.opts.pi_exa_ext.is_file() {
-                return Err(ApiError::bad_request(format!(
-                    "pi's Exa extension isn't at {} (run the server with nix run .#serve)",
-                    self.opts.pi_exa_ext.display()
-                )));
-            }
-            env.push((
-                "PI_EXA_EXT".into(),
-                self.opts.pi_exa_ext.to_string_lossy().into_owned(),
-            ));
-            if let Some(key) = self.exa_key() {
-                env.push(("EXA_API_KEY".into(), key));
+            if row.exa && self.exa_configured() {
+                if !self.opts.pi_exa_ext.is_file() {
+                    return Err(ApiError::bad_request(format!(
+                        "pi's Exa extension isn't at {} (run the server with nix run .#serve)",
+                        self.opts.pi_exa_ext.display()
+                    )));
+                }
+                env.push((
+                    "PI_EXA_EXT".into(),
+                    self.opts.pi_exa_ext.to_string_lossy().into_owned(),
+                ));
+                if let Some(key) = self.exa_key() {
+                    env.push(("EXA_API_KEY".into(), key));
+                }
             }
         }
-        if let Some(github) = self.github() {
-            let grant = jardin_github::SessionGrant {
-                session: row.id.clone(),
-                repos: row
-                    .repos
-                    .iter()
-                    .filter(|r| !r.slug.is_empty())
-                    .map(|r| jardin_github::RepoGrant {
-                        name: r.name.clone(),
-                        slug: r.slug.clone(),
-                        base: r.base.clone(),
-                        branch: r.branch.clone(),
-                    })
-                    .collect(),
-            };
-            app = app.merge(jardin_github::session_routes(github.clone(), grant));
+        if row.github {
+            if let Some(github) = self.github() {
+                let grant = jardin_github::SessionGrant {
+                    session: row.id.clone(),
+                    repos: row
+                        .repos
+                        .iter()
+                        .filter(|r| !r.slug.is_empty())
+                        .map(|r| jardin_github::RepoGrant {
+                            name: r.name.clone(),
+                            slug: r.slug.clone(),
+                            base: r.base.clone(),
+                            branch: r.branch.clone(),
+                        })
+                        .collect(),
+                };
+                app = app.merge(jardin_github::session_routes(github.clone(), grant));
+            }
+            // Git in the sandbox sees only this file as its global configuration: the credential
+            // helper that asks this socket for a push credential (no token is ever in the sandbox).
+            let gitconfig = folder.join("gitconfig");
+            std::fs::write(
+                &gitconfig,
+                "[credential]\n\thelper = jardin\n[credential \"https://github.com\"]\n\tuseHttpPath = true\n",
+            )?;
+            env.push((
+                "JARDIN_GITCONFIG".into(),
+                gitconfig.to_string_lossy().into_owned(),
+            ));
         }
-        // Git in the sandbox sees only this file as its global configuration: the credential
-        // helper that asks this socket for a push credential (no token is ever in the sandbox).
-        let gitconfig = folder.join("gitconfig");
-        std::fs::write(
-            &gitconfig,
-            "[credential]\n\thelper = jardin\n[credential \"https://github.com\"]\n\tuseHttpPath = true\n",
-        )?;
-        env.push((
-            "JARDIN_GITCONFIG".into(),
-            gitconfig.to_string_lossy().into_owned(),
-        ));
         // A socket left from before (the session can't be running) goes first.
         let old = lock(&self.sockets).remove(&row.id);
         if let Some(s) = old {

@@ -49,7 +49,7 @@ pub mod page_config;
 pub mod provider;
 pub mod runner;
 pub mod settings;
-pub mod skills;
+pub use jardin_skills as skills;
 pub mod store;
 pub mod tasks;
 pub mod ui;

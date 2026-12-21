@@ -14,6 +14,7 @@ jardin-provenance.workspace = true
 jardin-agents.workspace = true
 jardin-guard.workspace = true
 jardin-github.workspace = true
+jardin-skills.workspace = true
 jardin-google.workspace = true
 axum.workspace = true
 hyper.workspace = true

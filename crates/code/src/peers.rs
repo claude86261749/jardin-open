@@ -158,6 +158,11 @@ impl Code {
         if a.agent != "pi" || b.agent != "pi" {
             return Err(ApiError::bad_request("Only pi sessions can be connected"));
         }
+        if !a.sessions || !b.sessions {
+            return Err(ApiError::bad_request(
+                "Connected sessions are off for one of these sessions",
+            ));
+        }
         let (x, y) = pair(&a.id, &b.id);
         self.db
             .exec(

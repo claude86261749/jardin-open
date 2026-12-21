@@ -44,12 +44,14 @@ const Code = (() => {
   }
 
   async function load() {
-    const [ov, colab, google, github] = await Promise.all([api("GET", "api/code"), api("GET", "api/colab"),
-      api("GET", "api/google").catch(() => null), api("GET", "api/github").catch(() => null)]);
+    const [ov, colab, google, github, skills] = await Promise.all([api("GET", "api/code"), api("GET", "api/colab"),
+      api("GET", "api/google").catch(() => null), api("GET", "api/github").catch(() => null),
+      api("GET", "api/skills").catch(() => null)]);
     C.overview = ov;
     C.colab = colab;
     C.google = google;
     C.github = github;
+    if (skills) S.skills = skills;
     C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
     if (mode() === "code") renderSidebar();
   }
@@ -357,8 +359,15 @@ const Code = (() => {
           s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
           s.repos.map((r) => h("span", { class: "chip", title: `${r.name}: on ${r.branch}, from ${r.base}${s.project ? `, at ${s.project}/${r.name}/` : ""}` }, icon("branch"), `${r.name} · ${r.branch.split("/").slice(2).join("/") || r.branch}`)),
           h("button", { class: "chip", title: "Attach another repository from the project folder (it's mounted in the project folder; tell the agent)", onclick: () => attachRepo(s) }, icon("plus"), "Repository"))),
+      h("div", { class: "card" },
+        field("Jardin features"),
+        chips(
+          pi ? featureChip(s, "exa", "Exa search", C.overview?.exa_configured ? null : "no Exa API key (Settings › Code)") : null,
+          pi ? featureChip(s, "sessions", "Connected sessions", null) : null,
+          featureChip(s, "github", "GitHub", C.github?.connected ? null : "GitHub isn't connected (Settings › Code)"))),
+      pi ? skillsCard(s, field) : null,
       alarmsCard(s, field),
-      pi ? linksCard(s, field) : null,
+      pi && s.sessions ? linksCard(s, field) : null,
       h("div", { class: "card" },
         field("Runs with"),
         h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
@@ -1015,10 +1024,32 @@ const Code = (() => {
       h("label", { class: "check" }, gColab, h("span", {}, "Colab"),
         h("span", { class: "help", style: "margin-left:6px" }, gs.colab?.credential ? "Google's MCP server" : "no sign-in for it")),
       h("p", { class: "help", style: "margin:4px 0 0" }, "With short-lived access tokens from Jardin; the Google sign-ins stay with Jardin (Settings › Accounts › Google)."));
+    // Jardin's other features for a pi session: Exa, connected sessions; and the skills it
+    // starts with (Jardin's library, the same chats use).
+    const gExa = h("input", { type: "checkbox", checked: true });
+    const gSess = h("input", { type: "checkbox", checked: true });
+    const piFeaturesRow = h("div", { class: "google-services" },
+      h("label", { class: "check" }, gExa, h("span", {}, "Exa web search"),
+        h("span", { class: "help", style: "margin-left:6px" }, C.overview.exa_configured ? "Jardin's exa_search tool" : "no Exa API key yet (Settings › Code)")),
+      h("label", { class: "check" }, gSess, h("span", {}, "Connected sessions"),
+        h("span", { class: "help", style: "margin-left:6px" }, "message the sessions you connect it to")));
+    const skillPicked = new Set();
+    const skillsBlock = h("div", {},
+      h("label", { class: "field" }, "Skills"),
+      (S.skills || []).length ? h("div", { style: "max-height:150px;overflow:auto" }, (S.skills || []).map((k) => {
+        const cb = h("input", { type: "checkbox", onchange: () => { cb.checked ? skillPicked.add(k.id) : skillPicked.delete(k.id); } });
+        return h("label", { class: "check", style: "margin:2px 0" }, cb, h("span", {}, k.name, k.description ? h("span", { class: "help", style: "margin-left:6px" }, k.description) : null));
+      })) : h("p", { class: "help" }, "No Jardin skills yet: add a SKILL.md in a chat's Skills card."),
+      h("p", { class: "help", style: "margin:4px 0 0" }, "Jardin's skills, kept as a copy from when the session starts."));
+    const gGithub = h("input", { type: "checkbox", checked: true });
+    const ghRow = h("label", { class: "check", style: "margin-top:8px" }, gGithub, h("span", {}, "GitHub"),
+      h("span", { class: "help", style: "margin-left:6px" }, C.github?.connected ? "git push and pr over its socket" : "not connected yet (Settings › Code)"));
     const colabState = () => {
       const a = accts.find((x) => x.id === acct.value);
       colabRow.style.display = agentSel.value === "pi" ? "none" : "";
       googleRow.style.display = agentSel.value === "pi" ? "" : "none";
+      piFeaturesRow.style.display = agentSel.value === "pi" ? "" : "none";
+      skillsBlock.style.display = agentSel.value === "pi" ? "" : "none";
       colab.disabled = !(a?.colab_available) || null;
       colabNote.textContent = a?.colab_available ? "the Colab-only credential, nothing else" : "no Colab credential (agy-example-flake's colab-login)";
       telemetryNote.style.display = a?.telemetry === "on" ? "" : "none";
@@ -1040,6 +1071,9 @@ const Code = (() => {
       h("p", { class: "help" }, "Each is cloned from the project folder for the session on a branch of its own, with origin on GitHub, and mounted in the project folder by its name."),
       colabRow,
       googleRow,
+      piFeaturesRow,
+      ghRow,
+      skillsBlock,
     ], (close) => [
       h("button", { onclick: close }, "Cancel"),
       h("button", { class: "primary", onclick: async (ev) => {
@@ -1053,6 +1087,8 @@ const Code = (() => {
             title: title.value, start: true, ...termSize(),
             colab: pi ? gColab.checked && !gColab.disabled : colab.checked && !colab.disabled,
             drive: pi && gDrive.checked && !gDrive.disabled,
+            exa: pi && gExa.checked, sessions: pi && gSess.checked, github: gGithub.checked,
+            skills: pi ? [...skillPicked] : [],
             project: proj.value, account: acct.value, agent: agentSel.value, repos: pick ? pick.value() : [] });
           C.sessions.set(s.id, s);
           close();
@@ -1200,7 +1236,7 @@ const Code = (() => {
 
   async function connectSession(s) {
     const linked = new Set((s.links || []).map((l) => l.id));
-    const others = [...C.sessions.values()].filter((x) => agentOf(x) === "pi" && x.id !== s.id && !linked.has(x.id))
+    const others = [...C.sessions.values()].filter((x) => agentOf(x) === "pi" && x.sessions && x.id !== s.id && !linked.has(x.id))
       .sort((a, b) => Number(b.running) - Number(a.running) || b.updated - a.updated);
     if (!others.length) return toast("There's no other pi session to connect: start one first", { ms: 5000 });
     const sel = h("select", { "aria-label": "Session" }, others.map((x) => h("option", { value: x.id },
@@ -1243,6 +1279,52 @@ const Code = (() => {
         h("pre", { class: "cc-pre" }, m.text)))
         : h("p", { class: "help" }, "No messages between them yet.")),
     (close) => [h("button", { class: "primary", onclick: close }, "Close")], true);
+  }
+
+  // Jardin's own features on a session: Exa, connected sessions, GitHub (all but Colab/Drive,
+  // which have their own chips). On or off from the next start.
+  function featureChip(s, key, name, note) {
+    const on = !!s[key];
+    return h("button", { class: `chip${on ? " on" : ""}${on && key === "exa" && C.overview && !C.overview.exa_configured ? " warn" : ""}`, onclick: () => toggleFlag(s, key, name),
+      title: `${name} is ${on ? "on" : "off"}${note ? ` (${note})` : ""}. Click to switch it ${on ? "off" : "on"} (from the next start).` },
+      `${name}: ${on ? "on" : "off"}`);
+  }
+
+  async function toggleFlag(s, key, name) {
+    try {
+      const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { [key]: !s[key] });
+      C.sessions.set(s.id, fresh);
+      renderTopbar();
+      renderSettings();
+      toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `${name} ${fresh[key] ? "on" : "off"}`);
+    } catch (e) { fail(e); }
+  }
+
+  // Jardin's skills for a pi session: from the same library chats use, kept as a snapshot from
+  // when the session starts.
+  function skillsCard(s, field) {
+    const chosen = s.skills || [];
+    return h("div", { class: "card" },
+      field("Skills"),
+      chosen.length ? h("div", { class: "set-chips", style: "margin:0 0 8px" },
+        chosen.map((k) => h("span", { class: "chip", title: k.description || "" }, icon("school"), k.name || k.id)))
+        : h("p", { class: "help", style: "margin:0 0 8px" }, "No Jardin skills."),
+      s.skills_fixed ? h("p", { class: "help", style: "margin:0" }, "Chosen when the session started; they stay fixed.")
+        : h("div", { class: "set-chips" }, h("button", { class: "chip", onclick: () => pickSkills(s) }, icon("plus"), "Choose skills…")));
+  }
+
+  function pickSkills(s) {
+    const chosen = new Set((s.skills || []).map((k) => k.id));
+    const boxes = (S.skills || []).map((k) => {
+      const cb = h("input", { type: "checkbox", checked: chosen.has(k.id) || null, onchange: () => { cb.checked ? chosen.add(k.id) : chosen.delete(k.id); } });
+      return h("label", { class: "check", style: "margin:4px 0" }, cb, h("span", {}, k.name, k.description ? h("span", { class: "help", style: "margin-left:6px" }, k.description) : null));
+    });
+    modal("Skills for this session", [
+      ...(boxes.length ? boxes : [h("p", { class: "help" }, "No Jardin skills yet: add a SKILL.md in a chat's Skills card.")]),
+      h("p", { class: "help" }, "Jardin's skills, the same library chats use. The session keeps a copy of their text from when it first starts; after that they stay fixed."),
+    ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async () => {
+      try { C.sessions.set(s.id, await api("PATCH", `api/code/sessions/${s.id}`, { skills: [...chosen] })); close(); rerender(); } catch (e) { fail(e); }
+    } }, "Save")]);
   }
 
   // Colab (agy: its credential file; pi: Google's MCP) or Drive (pi), on or off from the next start.
@@ -1315,8 +1397,11 @@ const Code = (() => {
         ? { ic: "folder", text: `Google Drive: Jardin's tools, with access tokens from Jardin (${DRIVE_ACCESS[x.access] || "no sign-in for it now"})` }
         : { ic: "colab", text: "Colab: Google's MCP server, with access tokens from Jardin" }),
       agent === "pi" && !(d.google || []).length ? { ic: "shield", text: "No Google access" } : null,
-      d.socket ? { ic: "chat", text: (d.connected || []).length ? ["Can message the sessions you connected it to: ", (d.connected || []).map((c) => `“${c.title}”`).join(", ")]
-        : "Can message the sessions you connect it to (none yet)" } : null,
+      agent === "pi" ? { ic: "tab", text: d.exa ? "Exa web search: Jardin's exa_search tool" : "Exa web search: off" } : null,
+      agent === "pi" ? { ic: "chat", text: d.sessions ? [(d.connected || []).length ? "Can message the sessions you connected it to: " : "Can message the sessions you connect it to (none yet)",
+        (d.connected || []).length ? (d.connected || []).map((c) => `“${c.title}”`).join(", ") : null] : "Connected sessions: off" } : null,
+      { ic: "pr", text: d.github ? "GitHub: push and pull requests over its socket" : "GitHub: off" },
+      agent === "pi" ? { ic: "school", text: (d.skills || []).length ? ["Skills: ", (d.skills || []).map((k) => k.name || k.id).join(", ")] : "No Jardin skills" } : null,
       d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
     ].filter(Boolean);
   }

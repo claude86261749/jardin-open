@@ -64,6 +64,19 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
                  create index if not exists code_messages_to on code_messages(to_sid, delivered_at);
                  create index if not exists code_messages_from on code_messages(from_sid, created);",
             ),
+            // 6: Jardin's own features per session (pi's Exa, connected sessions, GitHub), and
+            // its skills (a snapshot of the shared library's text when the session is made).
+            Step::Code(|tx| {
+                for (col, ddl) in [
+                    ("exa", "integer not null default 1"),
+                    ("sessions", "integer not null default 1"),
+                    ("github", "integer not null default 1"),
+                    ("skills", "text not null default '[]'"),
+                ] {
+                    ensure_column(tx, "code_sessions", col, ddl)?;
+                }
+                Ok(())
+            }),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on
@@ -98,6 +111,15 @@ pub struct SessionRow {
     pub colab: bool,
     /// pi: Jardin's Google Drive tools, with access tokens from the server.
     pub drive: bool,
+    /// pi: Jardin's Exa Lite web search tool (when its key is set).
+    pub exa: bool,
+    /// pi: messages with the sessions you connected it to (pi_sessions.ts).
+    pub sessions: bool,
+    /// Either agent: GitHub over the session's socket (push credential and `pr`).
+    pub github: bool,
+    /// pi: Jardin's skills chosen for the session, as they were when it was made (snapshots:
+    /// id, name, description, text). Empty: none.
+    pub skills: Vec<Value>,
     pub conversation: Option<String>,
     pub state: String,
     pub detail: Option<String>,
@@ -126,6 +148,12 @@ impl SessionRow {
                 .unwrap_or_default(),
             colab: i("colab").unwrap_or(0) != 0,
             drive: i("drive").unwrap_or(0) != 0,
+            exa: i("exa").unwrap_or(1) != 0,
+            sessions: i("sessions").unwrap_or(1) != 0,
+            github: i("github").unwrap_or(1) != 0,
+            skills: s("skills")
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default(),
             conversation: s("conversation").filter(|c| !c.is_empty()),
             state: s("state").unwrap_or_else(|| "stopped".into()),
             detail: s("detail"),
@@ -155,6 +183,13 @@ impl SessionRow {
         );
         m.insert("colab".into(), i64::from(self.colab).into());
         m.insert("drive".into(), i64::from(self.drive).into());
+        m.insert("exa".into(), i64::from(self.exa).into());
+        m.insert("sessions".into(), i64::from(self.sessions).into());
+        m.insert("github".into(), i64::from(self.github).into());
+        m.insert(
+            "skills".into(),
+            Value::Array(self.skills.iter().map(jardin_skills::brief).collect()),
+        );
         m.insert("conversation".into(), self.conversation.clone().into());
         m.insert("state".into(), self.state.clone().into());
         m.insert("detail".into(), self.detail.clone().into());

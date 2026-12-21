@@ -202,7 +202,9 @@ chats, hot tabs and replay, retries with backoff, usage limits per account, func
 answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
 skills, files, the reader, Colab's compute units. Code mode has projects (their folders keep the
 GitHub clones the project works on), pull requests opened on GitHub through Jardin's own OAuth
-App connection (the token stays on the server), and agy and pi accounts. The Python version's
+App connection (the token stays on the server), agy and pi accounts, per-session switches for
+Jardin's own features (Google Drive, Colab, Exa search, connected sessions, GitHub), and Jardin's
+skills (the same library chats use; a pi session keeps a copy from when it starts). The Python version's
 README (as-plugin) describes the chat side in detail; it applies here as written.
 
 ## The code
@@ -216,7 +218,8 @@ README (as-plugin) describes the chat side in detail; it applies here as written
 | `crates/guard` | agy's guard: the egress proxy, its policy per verified agy build (`policies/`) |
 | `crates/agents` | Reading agy's log, screen and conversation file, pi's session and live files |
 | `crates/github` | GitHub's OAuth App sign-in, the token kept on the server, REST calls for pull requests, and the session socket's GitHub routes (push credential, `pr`) |
-| `crates/chat` | Chats: the store, the runner, the providers (AI Studio, the Gemini app), batches, skills |
+| `crates/skills` | Jardin's skills library (`SKILL.md` files in `skills/`): snapshots for chats and code sessions |
+| `crates/chat` | Chats: the store, the runner, the providers (AI Studio, the Gemini app), batches |
 | `crates/pages` | Reading AI Studio's and the Gemini app's answers into Markdown |
 | `crates/bridge` | The extension's WebSocket protocol |
 | `crates/tools` | Function calling: tool files, the shell sandbox, the browser |

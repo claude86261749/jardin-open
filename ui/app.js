@@ -1957,12 +1957,12 @@ function skillsCard(t, s) {
         }, true) }), h("span")),
       h("div", { class: "skill-text" }, h("div", { class: "skill-name" }, k.name), k.description ? h("div", { class: "help skill-desc", title: k.description }, k.description) : null),
       iconButton("trash", `Delete the skill ${k.name}`, async () => {
-        if (!await confirmDialog("Delete this skill?", `${k.name} is deleted from this computer. Chats that started with it keep their copy.`, "Delete", true)) return;
+        if (!await confirmDialog("Delete this skill?", `${k.name} is deleted from this computer. Chats and code sessions that started with it keep their copy.`, "Delete", true)) return;
         try { await api("DELETE", `api/skills/${k.id}`); S.skills = S.skills.filter((x) => x.id !== k.id); changeSetting((x) => { x.skills = (x.skills || []).map(skillId).filter((i) => i !== k.id); }, true); }
         catch (e) { fail(e); }
       })))
       : h("p", { class: "help", style: "margin:0" }, "No skills yet."),
-    h("p", { class: "help" }, "Switched on for the whole chat when it starts, and fixed after that. A skill is a Markdown file (a SKILL.md) with its name and description at the top."),
+    h("p", { class: "help" }, "Switched on for the whole chat when it starts, and fixed after that; code sessions can pick from the same library (their Skills card), keeping a copy from when they start. A skill is a Markdown file (a SKILL.md) with its name and description at the top."),
     h("div", { class: "set-actions" }, h("button", { class: "small tonal", onclick: () => upload.click() }, icon("upload"), "Add a skill…"), upload));
 }
 
