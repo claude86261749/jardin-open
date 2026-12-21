@@ -1049,6 +1049,8 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
   .page.code-page { padding-inline: 10px; overflow-wrap: anywhere; }
   .code-page .page-head h1 { flex-basis: 100%; }
   .term-page[data-pane=chat] { padding-inline: 0; }
+  /* Do not let the desktop full-bleed margin clip conversation text on phones. */
+  .term-page[data-pane=chat] .code-chat { margin-inline: 0; }
   :root[data-cc-dock="on"] .cc-composer .composer-card { padding: 6px 10px; }
   .composer-note { font-size: 11px; margin-top: 4px; }
   .cc-composer .composer-note { display: none; }

@@ -84,6 +84,14 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
         .replace("{notes}", &notes)
 }
 
+/// The GitHub `owner/repo` of a project's direct clone, when its `.git` is a real directory.
+pub fn clone_slug(dir: &SafeDir, path: &Path) -> Option<String> {
+    if dir.kind(".git").ok()? != Some(rustix::fs::FileType::Directory) {
+        return None;
+    }
+    jardin_github::git::repo_origin(path).and_then(|url| jardin_github::git::parse_github(&url))
+}
+
 /// What a project session's sandbox mounts, in order (mode, folder, where): the project folder,
 /// writable, as its working folder; in it each repository's folder is the session's own clone,
 /// and the instructions file is the session's (read only). Only overlay the matching project
@@ -111,10 +119,12 @@ pub fn mounts(
             }
             Some(rustix::fs::FileType::Directory) => {
                 let dir = p.subdir(&r.name, false).map_err(bad)?;
-                let matching_clone = dir.kind(".git").map_err(bad)? == Some(rustix::fs::FileType::Directory)
-                    && jardin_github::git::repo_origin(&dest)
-                        .and_then(|url| jardin_github::git::parse_github(&url))
-                        .is_some_and(|slug| slug.eq_ignore_ascii_case(&r.slug));
+                let matching_clone = clone_slug(&dir, &dest).is_some_and(|slug| {
+                    // Sessions made before `slug` was stored have only the repository's
+                    // name. The clone's own GitHub origin is then its identity; never let
+                    // an unrelated directory hide behind an empty slug.
+                    r.slug.is_empty() || slug.eq_ignore_ascii_case(&r.slug)
+                });
                 if !matching_clone && !dir.list().map_err(bad)?.is_empty() {
                     return Err(ApiError::bad_request(format!(
                         "The nonempty folder {0} isn't the expected GitHub clone. Check its origin or move it ({1})",
@@ -471,4 +481,56 @@ pub fn declared(
         "connected": links.iter().map(|l| json!({"id": l["id"], "title": l["title"]})).collect::<Vec<_>>(),
         "instructions_file": instructions_file(&row.agent),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_repository_without_a_slug_matches_its_project_clone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let clone = project.join("demo");
+        std::fs::create_dir_all(&clone).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/owner/demo.git",
+        ]);
+        let row = SessionRow::from_json(
+            json!({
+                "id": "s1234567",
+                "project": "project",
+                "agent": "pi",
+                "repos": json!([{
+                    "name": "demo", "base": "main", "base_sha": "abc",
+                    "branch": "session/s1234567/work", "slug": ""
+                }]).to_string(),
+            })
+            .as_object()
+            .unwrap(),
+        );
+        let resolved = mounts(&row, &project, &tmp.path().join("workspace")).unwrap();
+        assert!(resolved.iter().any(|(_, a, _)| a.ends_with("/demo")));
+        let root = SafeDir::open(&project).unwrap();
+        assert_eq!(
+            clone_slug(&root.subdir("demo", false).unwrap(), &clone).as_deref(),
+            Some("owner/demo")
+        );
+        let mut wrong: SessionRow = row.clone();
+        wrong.repos[0].slug = "owner/other".into();
+        assert!(mounts(&wrong, &project, &tmp.path().join("workspace")).is_err());
+    }
 }

@@ -313,13 +313,29 @@ async fn a_pi_session_from_start_to_stop() {
     std::fs::create_dir_all(&project_repo).unwrap();
     std::fs::write(project_repo.join("keep"), "project").unwrap();
     let git = |args: &[&str]| {
-        assert!(std::process::Command::new("git").current_dir(&project_repo)
-            .args(args).status().unwrap().success());
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&project_repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
     };
     git(&["init", "-q", "-b", "main"]);
-    git(&["remote", "add", "origin", "https://github.com/owner/other.git"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/owner/other.git",
+    ]);
     assert!(code.start(&sid, 120, 36).await.is_err());
-    git(&["remote", "set-url", "origin", "https://github.com/owner/demo.git"]);
+    git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/owner/demo.git",
+    ]);
 
     // Started (only because we ask), told its working folder, ports, and that Nix is off.
     code.start(&sid, 120, 36).await.unwrap();
@@ -354,8 +370,15 @@ async fn a_pi_session_from_start_to_stop() {
             .ends_with("gitconfig")
     );
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
-    assert_eq!(std::fs::read_to_string(project_repo.join("keep")).unwrap(), "project");
-    assert!(std::fs::read_to_string(folder.join("mounts.tsv")).unwrap().contains("/workspace/demo\t"));
+    assert_eq!(
+        std::fs::read_to_string(project_repo.join("keep")).unwrap(),
+        "project"
+    );
+    assert!(
+        std::fs::read_to_string(folder.join("mounts.tsv"))
+            .unwrap()
+            .contains("/workspace/demo\t")
+    );
     let tmp = folder.join("tmp");
     assert_eq!(env["JARDIN_TMP_DIR"], json!(tmp.to_string_lossy()));
     assert!(
@@ -586,6 +609,68 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     symlink(w.root.join("other.json"), pi_dir.join("auth.json")).unwrap();
     let acct = code.accounts.account(&aid, false).unwrap();
     assert!(!acct.to_string().contains("leaked-provider"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_legacy_session_resolves_its_repository_slug_on_start() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(&pi_folder(&w.root).to_string_lossy(), None, "", Some("pi"))
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    let s = code
+        .create(
+            "",
+            &[json!({"name": "demo"})],
+            false,
+            false,
+            Some("proj"),
+            Some(&aid),
+            "pi",
+        )
+        .unwrap();
+    let sid = s["id"].as_str().unwrap().to_string();
+    assert_eq!(s["repos"][0]["slug"], "owner/demo");
+
+    // Simulate a row saved before slugs were recorded, and the existing project clone.
+    let project = w.root.join("data/projects/proj");
+    let clone = project.join("demo");
+    std::fs::create_dir_all(&clone).unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec![
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/owner/demo.git",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut repos = s["repos"].clone();
+    repos[0]["slug"] = json!("");
+    jardin_code::db::set(
+        &jardin_store::Db::open(&w.root.join("data/state.db")).unwrap(),
+        &sid,
+        &[("repos", Value::String(repos.to_string()))],
+    )
+    .unwrap();
+
+    code.start(&sid, 120, 36).await.unwrap();
+    let fresh = code.summary(&sid).unwrap();
+    assert_eq!(fresh["repos"][0]["slug"], "owner/demo");
+    assert_eq!(fresh["running"], true);
+    code.stop(&sid, "done").await;
 }
 
 /// A pi session, started and idle, with its folder.
@@ -1029,11 +1114,20 @@ async fn jardin_features_and_skills_are_per_session() {
         (s["exa"].clone(), s["sessions"].clone(), s["github"].clone()),
         (json!(1), json!(1), json!(1))
     );
-    assert_eq!(s["skills"], json!([{"id": "echo-tutor", "name": "echo-tutor", "description": "For tests"}]));
+    assert_eq!(
+        s["skills"],
+        json!([{"id": "echo-tutor", "name": "echo-tutor", "description": "For tests"}])
+    );
     assert_eq!(s["skills_fixed"], false);
     let d = &s["declared"];
-    assert_eq!((d["exa"].clone(), d["sessions"].clone(), d["github"].clone()), (json!(true), json!(true), json!(true)));
-    assert_eq!(d["skills"], json!([{"id": "echo-tutor", "name": "echo-tutor", "description": "For tests"}]));
+    assert_eq!(
+        (d["exa"].clone(), d["sessions"].clone(), d["github"].clone()),
+        (json!(true), json!(true), json!(true))
+    );
+    assert_eq!(
+        d["skills"],
+        json!([{"id": "echo-tutor", "name": "echo-tutor", "description": "For tests"}])
+    );
 
     code.start(&sid, 120, 36).await.unwrap();
     let folder = w.root.join("data/code/sessions").join(&sid);
@@ -1045,16 +1139,34 @@ async fn jardin_features_and_skills_are_per_session() {
     .await;
     assert_eq!(env["EXA_API_KEY"], "exa-test-key");
     assert!(env["PI_EXA_EXT"].as_str().unwrap().ends_with("pi_exa.ts"));
-    assert!(env["PI_SESSIONS_EXT"].as_str().unwrap().ends_with("pi_sessions.ts"));
-    assert!(env["JARDIN_GITCONFIG"].as_str().unwrap().ends_with("gitconfig"));
+    assert!(
+        env["PI_SESSIONS_EXT"]
+            .as_str()
+            .unwrap()
+            .ends_with("pi_sessions.ts")
+    );
+    assert!(
+        env["JARDIN_GITCONFIG"]
+            .as_str()
+            .unwrap()
+            .ends_with("gitconfig")
+    );
     let args: Vec<String> =
         serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).unwrap())
             .unwrap();
-    assert!(args.windows(2).any(|w| w == ["--skill", "/run/jardin/skills/echo-tutor/SKILL.md"]), "{args:?}");
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--skill", "/run/jardin/skills/echo-tutor/SKILL.md"]),
+        "{args:?}"
+    );
     let snap = std::fs::read_to_string(folder.join("skills/echo-tutor/SKILL.md")).unwrap();
     assert!(snap.contains("Say MOCK-SKILL-ON."), "{snap}");
     let sock = folder.join("jardin.sock");
-    assert_eq!(over_socket(&sock, "GET", "/github/prs", None).await.0, 200, "GitHub routes are on the socket");
+    assert_eq!(
+        over_socket(&sock, "GET", "/github/prs", None).await.0,
+        200,
+        "GitHub routes are on the socket"
+    );
     code.stop(&sid, "Stopped by you").await;
 
     // The snapshot stays even when the library's skill changes, and the choice is fixed once the
@@ -1065,24 +1177,56 @@ async fn jardin_features_and_skills_are_per_session() {
     )
     .unwrap();
     let e = code
-        .update_with(&sid, None, None, None, None, None, None, Some(&[json!("other-skill")]))
+        .update_with(
+            &sid,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&[json!("other-skill")]),
+        )
         .unwrap_err();
-    assert!(e.detail.contains("Skills are chosen when a session starts"), "{}", e.detail);
+    assert!(
+        e.detail.contains("Skills are chosen when a session starts"),
+        "{}",
+        e.detail
+    );
     code.start(&sid, 120, 36).await.unwrap();
     let snap = std::fs::read_to_string(folder.join("skills/echo-tutor/SKILL.md")).unwrap();
-    assert!(snap.contains("Say MOCK-SKILL-ON.") && !snap.contains("CHANGED"), "{snap}");
+    assert!(
+        snap.contains("Say MOCK-SKILL-ON.") && !snap.contains("CHANGED"),
+        "{snap}"
+    );
     code.stop(&sid, "Stopped by you").await;
 
     // Jardin's features off for this session: from its next start, no extensions, no key, no
     // GitHub routes or gitconfig — the skill stays.
     let s = code
-        .update_with(&sid, None, None, None, Some(false), Some(false), Some(false), None)
+        .update_with(
+            &sid,
+            None,
+            None,
+            None,
+            Some(false),
+            Some(false),
+            Some(false),
+            None,
+        )
         .unwrap();
     assert_eq!(
         (s["exa"].clone(), s["sessions"].clone(), s["github"].clone()),
         (json!(0), json!(0), json!(0))
     );
-    assert_eq!((s["declared"]["exa"].clone(), s["declared"]["sessions"].clone(), s["declared"]["github"].clone()), (json!(false), json!(false), json!(false)));
+    assert_eq!(
+        (
+            s["declared"]["exa"].clone(),
+            s["declared"]["sessions"].clone(),
+            s["declared"]["github"].clone()
+        ),
+        (json!(false), json!(false), json!(false))
+    );
     for f in ["fake-env.json", "fake-args.json"] {
         let _ = std::fs::remove_file(folder.join(f));
     }
@@ -1097,18 +1241,41 @@ async fn jardin_features_and_skills_are_per_session() {
     assert_eq!(env["PI_EXA_EXT"], Value::Null);
     assert_eq!(env["PI_SESSIONS_EXT"], Value::Null);
     assert_eq!(env["JARDIN_GITCONFIG"], Value::Null);
-    assert!(env["JARDIN_SOCK"].is_string(), "the socket stays for the other Jardin features");
-    assert_eq!(over_socket(&sock, "GET", "/github/prs", None).await.0, 404, "no GitHub routes with GitHub off");
+    assert!(
+        env["JARDIN_SOCK"].is_string(),
+        "the socket stays for the other Jardin features"
+    );
+    assert_eq!(
+        over_socket(&sock, "GET", "/github/prs", None).await.0,
+        404,
+        "no GitHub routes with GitHub off"
+    );
     let args: Vec<String> =
         serde_json::from_str(&std::fs::read_to_string(folder.join("fake-args.json")).unwrap())
             .unwrap();
-    assert!(args.windows(2).any(|w| w == ["--skill", "/run/jardin/skills/echo-tutor/SKILL.md"]), "{args:?}");
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--skill", "/run/jardin/skills/echo-tutor/SKILL.md"]),
+        "{args:?}"
+    );
     code.stop(&sid, "Stopped by you").await;
 
     // Before a session has started, its skills can still be changed; a skill that doesn't exist
     // is refused.
     let s2 = code
-        .create_with("", &[], false, false, true, true, true, &[json!("other-skill")], Some("proj"), Some(&aid), "pi")
+        .create_with(
+            "",
+            &[],
+            false,
+            false,
+            true,
+            true,
+            true,
+            &[json!("other-skill")],
+            Some("proj"),
+            Some(&aid),
+            "pi",
+        )
         .unwrap();
     let sid2 = s2["id"].as_str().unwrap().to_string();
     assert_eq!(s2["skills"][0]["id"], "other-skill");
@@ -1117,7 +1284,16 @@ async fn jardin_features_and_skills_are_per_session() {
         .unwrap();
     assert_eq!(s2["skills"], json!([]));
     let e = code
-        .update_with(&sid2, None, None, None, None, None, None, Some(&[json!("nope")]))
+        .update_with(
+            &sid2,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&[json!("nope")]),
+        )
         .unwrap_err();
     assert!(e.detail.contains("No such skill"), "{}", e.detail);
 }
@@ -1534,20 +1710,45 @@ async fn pi_setup_saves_the_selected_model_as_default() {
 
     // What the setup terminal saves: defaultProvider/defaultModel in the account's settings.json,
     // keeping the rest of the settings.
-    let settings = w.root.join("data/code/accounts").join(&aid).join("state/pi/settings.json");
+    let settings = w
+        .root
+        .join("data/code/accounts")
+        .join(&aid)
+        .join("state/pi/settings.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     v["other"] = json!(true);
     std::fs::write(&settings, serde_json::to_vec(&v).unwrap()).unwrap();
-    assert!(code.accounts.set_pi_default_model(&aid, "mock/pro-1").unwrap());
-    let acct = code.accounts_list().into_iter().find(|a| a["id"] == aid).unwrap();
+    assert!(
+        code.accounts
+            .set_pi_default_model(&aid, "mock/pro-1")
+            .unwrap()
+    );
+    let acct = code
+        .accounts_list()
+        .into_iter()
+        .find(|a| a["id"] == aid)
+        .unwrap();
     assert_eq!(acct["model"], "mock/pro-1");
     let v: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert_eq!(v["defaultProvider"], "mock");
     assert_eq!(v["defaultModel"], "pro-1");
     assert_eq!(v["other"], true);
-    assert!(!code.accounts.set_pi_default_model(&aid, "mock/pro-1").unwrap());
-    assert!(code.accounts.set_pi_default_model(&aid, "no-slash").is_err());
-    assert!(code.accounts.set_pi_default_model(&aid, "mock/bad id").is_err());
+    assert!(
+        !code
+            .accounts
+            .set_pi_default_model(&aid, "mock/pro-1")
+            .unwrap()
+    );
+    assert!(
+        code.accounts
+            .set_pi_default_model(&aid, "no-slash")
+            .is_err()
+    );
+    assert!(
+        code.accounts
+            .set_pi_default_model(&aid, "mock/bad id")
+            .is_err()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1574,7 +1775,8 @@ async fn projects_can_live_on_more_than_one_root() {
     // Default root when none is given, and a chosen second root.
     p.create("default-one", "", &[], None).unwrap();
     assert!(data.join("projects/default-one").is_dir());
-    p.create("second", "", &[], Some(&extra.to_string_lossy())).unwrap();
+    p.create("second", "", &[], Some(&extra.to_string_lossy()))
+        .unwrap();
     assert!(extra.join("second").is_dir());
     assert_eq!(p.path("second"), extra.join("second"));
     let got = p.get("second", &|_| false).unwrap();
@@ -1583,12 +1785,23 @@ async fn projects_can_live_on_more_than_one_root() {
     assert_eq!(got["available"], true);
     // A root that isn't configured or isn't available is refused, never created on the root disk.
     assert!(p.create("bad", "", &[], Some("/tmp/not-a-root")).is_err());
-    let e = p.create("nope", "", &[], Some(&missing.to_string_lossy())).unwrap_err();
+    let e = p
+        .create("nope", "", &[], Some(&missing.to_string_lossy()))
+        .unwrap_err();
     assert!(e.detail.contains("isn't available"), "{}", e.detail);
-    assert!(!missing.exists(), "a missing disk root is not created on the root disk");
+    assert!(
+        !missing.exists(),
+        "a missing disk root is not created on the root disk"
+    );
     // File listing and delete work on the non-default root; deleting files removes only that folder.
     std::fs::write(extra.join("second/a.txt"), b"hi").unwrap();
-    assert!(p.list_dir("second", "", 50).unwrap()["entries"].as_array().unwrap().len() == 1);
+    assert!(
+        p.list_dir("second", "", 50).unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    );
     p.delete("second", true, &|_| false).unwrap();
     assert!(!extra.join("second").exists());
     assert!(extra.is_dir());

@@ -920,7 +920,17 @@ impl Code {
         agent: &str,
     ) -> ApiResult<Value> {
         self.create_with(
-            title, repos, colab, drive, true, true, true, &[], project, account, agent,
+            title,
+            repos,
+            colab,
+            drive,
+            true,
+            true,
+            true,
+            &[],
+            project,
+            account,
+            agent,
         )
     }
 
@@ -1301,7 +1311,7 @@ impl Code {
         if self.term(sid).is_some() {
             return Ok(json!({"ok": true, "already": true}));
         }
-        let (agent, row) = if sid == "account" {
+        let (agent, mut row) = if sid == "account" {
             (
                 self.accounts
                     .kind(self.signin_aid().as_deref())
@@ -1310,7 +1320,34 @@ impl Code {
                 None,
             )
         } else {
-            let r = self.row(sid)?;
+            let mut r = self.row(sid)?;
+            // Sessions from before GitHub have repository rows without a slug. Resolve
+            // it from their project clone before writing mounts or building the session's
+            // GitHub grant, and save it so the next start and the UI use the same identity.
+            if let Some(project) = &r.project {
+                let dir = self.projects.path(project);
+                let mut changed = false;
+                if let Ok(root) = SafeDir::open(&dir) {
+                    for repo in &mut r.repos {
+                        if repo.slug.is_empty() {
+                            let dest = dir.join(&repo.name);
+                            if let Ok(clone) = root.subdir(&repo.name, false) {
+                                if let Some(slug) = setup::clone_slug(&clone, &dest) {
+                                    repo.slug = slug;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    db::set(
+                        &self.db,
+                        sid,
+                        &[("repos", serde_json::to_string(&r.repos)?.into())],
+                    )?;
+                }
+            }
             (r.agent.clone(), Some(r))
         };
         if sid != "account" && self.running_sessions() >= self.max_running() {
@@ -1763,7 +1800,9 @@ impl Code {
         if live.get("modelSelected").and_then(Value::as_bool) != Some(true) {
             return None;
         }
-        live.get("model").and_then(Value::as_str).map(str::to_string)
+        live.get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string)
     }
 
     /// Stops a session's agent: SIGTERM to its process group, SIGKILL after 5 s.
@@ -2309,7 +2348,10 @@ impl Code {
         reset |= changes.len() > Self::CHAT_PAGE;
         let mut out = Vec::new();
         let mut steps = lock(&t.steps);
-        let name = c.as_ref().and_then(|c| c.path().file_stem()).and_then(|s| s.to_str());
+        let name = c
+            .as_ref()
+            .and_then(|c| c.path().file_stem())
+            .and_then(|s| s.to_str());
         if steps.name.as_deref() != name {
             *steps = Default::default();
             steps.name = name.map(str::to_owned);
@@ -2323,7 +2365,9 @@ impl Code {
                 }
             }
             let v = ch.to_json();
-            if !reset { out.push(v.clone()); }
+            if !reset {
+                out.push(v.clone());
+            }
             if let Some(entry) = ch.entry() {
                 steps.by_id.insert(entry.id.clone(), entry.seq);
                 steps.by_seq.insert(entry.seq, v);
@@ -2336,7 +2380,11 @@ impl Code {
     fn snapshot(t: &Term, before: Option<i64>) -> Value {
         let steps = lock(&t.steps);
         let mut range = steps.by_seq.range(..before.unwrap_or(i64::MAX)).rev();
-        let mut window: Vec<_> = range.by_ref().take(Self::CHAT_PAGE).map(|(_, v)| v).collect();
+        let mut window: Vec<_> = range
+            .by_ref()
+            .take(Self::CHAT_PAGE)
+            .map(|(_, v)| v)
+            .collect();
         window.reverse();
         let next = range.next().map(|_| format!("live:{}", window[0]["seq"]));
         json!({"type":"steps", "reset":true, "agent":t.agent, "conversation":steps.name,
