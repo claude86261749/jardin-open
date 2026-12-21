@@ -58,6 +58,10 @@ impl Github {
 
     pub fn with_endpoints(db: Db, ui: UiHub, endpoints: Endpoints) -> anyhow::Result<Arc<Self>> {
         store::migrate(&db)?;
+        // reqwest is built without a TLS provider; use the same ring provider as the rest of
+        // Jardin (and not aws-lc-rs, whose C build is a problem in Nix).
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder()
             .user_agent("jardin")
             .timeout(Duration::from_secs(30))
