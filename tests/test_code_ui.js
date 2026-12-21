@@ -170,7 +170,13 @@ async function chromium(url) {
     // A picture for people (with the screenshots folder), the Google card scrolled into view.
     async shot(name) {
       if (!SHOTS) return;
-      await page.eval(`(() => { document.querySelector("#code-google")?.scrollIntoView({ block: "start" }); return true; })()`);
+      // Toasts gone, so the picture shows the page.
+      await page.until(`![...document.querySelectorAll(".toast")].some((t) => t.offsetParent)`, "the toasts to go", 8_000).catch(() => {});
+      // This headless Chromium lays out the 500/600 weights of the bundled font as zero-width text (no
+      // bold text at all); the pictures take weight 400 for everything.
+      await page.eval(`(() => { if (document.getElementById("shot-fonts")) return true; const st = document.createElement("style"); st.id = "shot-fonts";
+        st.textContent = "* { font-weight: 400 !important; }"; document.head.appendChild(st); return true; })()`);
+      await page.eval(`(() => { const g = document.querySelector("#code-google"); if (g) g.scrollIntoView({ block: "start" }); else document.querySelector(".links-card")?.scrollIntoView({ block: "center" }); return true; })()`);
       await page.eval("Promise.race([document.fonts.ready.then(() => true), new Promise((r) => setTimeout(() => r(true), 2000))])");
       await sleep(200);
       const r = await send("Page.captureScreenshot", { format: "png" }, sessionId);
