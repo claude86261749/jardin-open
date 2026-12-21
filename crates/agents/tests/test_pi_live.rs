@@ -17,8 +17,10 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -162,6 +164,27 @@ fn pi_with_the_live_extension() {
         "models": [{"id": "fake-1", "reasoning": true, "input": ["text"]}]}}});
     std::fs::write(agent.join("models.json"), models.to_string()).expect("models");
     let live = tmp.path().join("live.json");
+    let sock = tmp.path().join("jardin.sock");
+    let listener = UnixListener::bind(&sock).expect("socket");
+    let pings = Arc::new(AtomicUsize::new(0));
+    let pings2 = pings.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+                    break;
+                }
+            }
+            pings2.fetch_add(1, Ordering::Relaxed);
+            let mut out = stream;
+            let _ = out.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}",
+            );
+        }
+    });
     let extension = root().join("agents/pi_live.ts");
     let mut child = Command::new(&pi)
         .args(["-p", "--model", "fake/fake-1", "--thinking", "low", "-e"])
@@ -175,6 +198,7 @@ fn pi_with_the_live_extension() {
         .env("PI_CODING_AGENT_SESSION_DIR", &sessions)
         .env("PI_OFFLINE", "1")
         .env("JARDIN_PI_LIVE", &live)
+        .env("JARDIN_SOCK", &sock)
         .env("TERM", "dumb")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -307,6 +331,12 @@ fn pi_with_the_live_extension() {
                 .starts_with(&sessions_str)
         }),
         working.last(),
+    );
+    let n = pings.load(Ordering::Relaxed);
+    c.check(
+        "live: it also pings the session's socket to push updates (not only the file)",
+        n >= 3,
+        n,
     );
     c.check(
         "live: idle at the end, nothing left",

@@ -17,6 +17,12 @@ const CodeChat = (() => {
   // into the work lines. Kept in this browser.
   const REASONING = "code:reasoning";
   const reasoningShown = () => store(REASONING) !== "folded";
+  function setReasoning(shown) {
+    store(REASONING, shown ? null : "folded");
+    forgetNodes();
+    render();
+    $(".cc-composer")?.refresh();
+  }
 
   // ------------------------------------------------------------ state
   // steps: id → entry; cache: key → {obj, node}; groups: first key → {el, sum, list};
@@ -52,12 +58,6 @@ const CodeChat = (() => {
     const send = h("button", { class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
     const hint = h("span", { class: "hint" });
     const filesEl = h("div", { class: "cc-files" });
-    const think = h("button", { class: "small cc-reasoning-toggle", onclick: () => {
-      store(REASONING, reasoningShown() ? "folded" : null);
-      forgetNodes();
-      render();
-      refresh();
-    } });
     const note = h("div", { class: "composer-note" });
     let sending = false;
     let uploading = 0;
@@ -73,9 +73,6 @@ const CodeChat = (() => {
       hint.textContent = !X?.running ? "The session is stopped" : asking ? `${a} is asking you something above`
         : uploading ? `Uploading ${uploading} file${uploading > 1 ? "s" : ""}…` : "";
       send.disabled = sending || uploading > 0 || !X?.running || asking || (!ta.value.trim() && files.length === 0);
-      fill(think, icon("spark"), reasoningShown() ? "Reasoning: shown" : "Reasoning: folded");
-      think.title = reasoningShown() ? "Reasoning is shown as it comes in (each can be collapsed). Click: fold it into the work lines"
-        : "Reasoning is folded into the work lines. Click: show it in the conversation as it comes in";
       fill(filesEl, files.map((f) => h("span", { class: "file-chip", title: `In the sandbox at ${f.path}` },
         h("span", {}, `${f.name} → ${f.path}`),
         h("button", { type: "button", title: "Remove from this message", "aria-label": `Remove ${f.name}`,
@@ -125,9 +122,7 @@ const CodeChat = (() => {
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !TOUCH) { e.preventDefault(); submit(); } });
     send.addEventListener("click", submit);
     const card = h("div", { class: "composer-card" }, filesEl, ta, h("div", { class: "bar" },
-      h("button", { class: "small", title: "Esc in the agent: cancel what it's doing, or close a menu", onclick: () => X.hooks.send("\x1b") }, "Esc"),
-      h("button", { class: "small", title: "The terminal, for anything the chat doesn't show", onclick: () => X.hooks.showTerminal() }, icon("code"), "Terminal"),
-      think, hint, h("span", { class: "grow" }), send));
+      hint, h("span", { class: "grow" }), send));
     const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
     card.addEventListener("dragenter", (e) => {
       if (!hasFiles(e)) return;
@@ -698,5 +693,5 @@ const CodeChat = (() => {
   function fmtSecs(s) { return s >= 90 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
   function timeOf(t) { return new Date(t * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }); }
 
-  return { pane, onSteps, onState, loadStopped, render, active: () => X?.sid };
+  return { pane, onSteps, onState, loadStopped, render, reasoningShown, setReasoning, active: () => X?.sid };
 })();

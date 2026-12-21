@@ -29,6 +29,7 @@ pub mod consts;
 pub mod db;
 pub mod fsx;
 pub mod guard;
+mod live;
 mod peers;
 pub mod projects;
 pub mod repos;
@@ -848,6 +849,14 @@ impl Code {
         self.projects.delete(name, files, &|s| self.is_running(s))
     }
 
+    pub fn project_files(&self, name: &str, path: &str, limit: usize) -> ApiResult<Value> {
+        self.projects.list_dir(name, path, limit)
+    }
+
+    pub fn project_file(&self, name: &str, path: &str) -> ApiResult<(Vec<u8>, String)> {
+        self.projects.preview(name, path)
+    }
+
     // ------------------------------------------------------------ sessions
 
     fn skills_lib(&self) -> ApiResult<jardin_skills::Skills> {
@@ -1544,6 +1553,7 @@ impl Code {
             if row.sessions {
                 app = app.merge(peers::routes(self.me.clone(), &row.id));
             }
+            app = app.merge(live::routes(self.me.clone(), &row.id));
             let services = Self::google_services(row);
             if !services.is_empty() {
                 let google = self.google().ok_or_else(|| {
@@ -1910,6 +1920,25 @@ impl Code {
                 t.tell(json!({"type": "state", "state": st}));
             }
         }
+    }
+
+    /// A push from pi's extension (`agents/pi_live.ts`): it just wrote its live file. Read it,
+    /// update the session state and push the new steps to the chat view now, without polling.
+    pub(crate) fn live_ping(&self, sid: &str) -> ApiResult<()> {
+        let t = self
+            .term(sid)
+            .filter(|t| t.running())
+            .ok_or_else(|| ApiError::bad_request("The session isn't running"))?;
+        let st = self.pi_state(&t);
+        *lock(&t.state) = st.clone();
+        if t.sid == "account" {
+            return Ok(());
+        }
+        guarded(&t.sid, "pi", || self.follow_pi(&t, &st));
+        guarded(&t.sid, "chat", || self.push_steps(&t, false));
+        guarded(&t.sid, "title", || self.pi_title(&t));
+        t.tell(json!({"type": "state", "state": st}));
+        Ok(())
     }
 
     /// What pi is doing, from its extension's live file (pi doesn't ask on its screen).

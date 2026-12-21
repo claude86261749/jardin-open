@@ -739,6 +739,22 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
   .cc-live, .cc-composer { padding-left: 8px; padding-right: 8px; }
   .cc-detail { margin-left: 8px; }
 }
+.file-tree { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); padding: 6px 8px; max-height: 58vh; overflow: auto; }
+.file-tree .tree-list { list-style: none; margin: 0; padding: 0; }
+.file-tree .tree-children { margin-left: 18px; padding-left: 6px; border-left: 1px solid var(--border); }
+.file-tree .tree-entry { list-style: none; }
+.file-tree .tree-summary, .file-tree .tree-file { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; color: var(--text); text-decoration: none; min-height: 24px; }
+.file-tree .tree-summary { cursor: pointer; list-style: none; }
+.file-tree .tree-summary::-webkit-details-marker { display: none; }
+.file-tree .tree-summary::before { content: "›"; width: 10px; color: var(--muted); transition: transform .12s; flex: none; }
+.file-tree .tree-dir[open] > .tree-summary::before { transform: rotate(90deg); }
+.file-tree .tree-file { padding-left: 20px; }
+.file-tree .tree-summary:hover, .file-tree .tree-file:hover { background: var(--hover); text-decoration: none; }
+.file-tree .tree-summary svg, .file-tree .tree-file svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.file-tree .tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tree .tree-meta { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
+.file-tree .tree-note { padding: 4px 8px; }
+.file-tree .is-link { color: var(--muted); }
 .repo-pick { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
 .repo-row { display: flex; align-items: center; gap: 8px; }
 .repo-row .name { font-weight: 600; flex: 1; }

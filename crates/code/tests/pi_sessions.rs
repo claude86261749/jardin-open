@@ -1415,3 +1415,57 @@ async fn exa_key_is_stored_and_never_shown() {
     assert!(!code.set_exa_key("").unwrap());
     assert!(!code.exa_configured());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_files_tree_and_preview() {
+    let w = world();
+    let code = &w.code;
+    code.create_project("p", "", &[]).unwrap();
+    let root = w.root.join("data/projects/p");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("README.md"), b"# Hello\n").unwrap();
+    std::fs::write(root.join("src/main.rs"), b"fn main() {}\n").unwrap();
+    std::fs::write(root.join("pixel.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(root.join("big.txt"), vec![b'a'; (5 << 20) + 1]).unwrap();
+    let outside = w.root.join("secret.txt");
+    std::fs::write(&outside, b"no").unwrap();
+    symlink(&outside, root.join("link.txt")).unwrap();
+
+    let p = code.project("p").unwrap();
+    let root_files = p["files"].as_array().unwrap();
+    assert!(
+        root_files
+            .iter()
+            .any(|f| f["name"] == "src" && f["dir"] == true && f["path"] == "src")
+    );
+    assert!(
+        root_files
+            .iter()
+            .any(|f| f["name"] == "README.md" && f["path"] == "README.md" && f["size"] == 8)
+    );
+    let sub = code.project_files("p", "src", 50).unwrap();
+    let entries = sub["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "main.rs");
+    assert_eq!(entries[0]["path"], "src/main.rs");
+    assert_eq!(sub["truncated"], false);
+    assert!(code.project_files("p", "../p", 50).is_err());
+
+    let (text, mime) = code.project_file("p", "README.md").unwrap();
+    assert_eq!(text, b"# Hello\n");
+    assert!(mime.starts_with("text/plain"));
+    let (png, mime) = code.project_file("p", "pixel.png").unwrap();
+    assert_eq!(png, b"\x89PNG\r\n\x1a\n");
+    assert_eq!(mime, "image/png");
+    let big = code.project_file("p", "big.txt").unwrap_err();
+    assert!(
+        big.detail.contains("too large") || big.detail.contains("aren't previewed"),
+        "{}",
+        big.detail
+    );
+    assert!(
+        code.project_file("p", "link.txt").is_err(),
+        "symlinks aren't followed"
+    );
+    assert!(code.project_file("p", "../../secret.txt").is_err());
+}

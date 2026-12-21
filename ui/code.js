@@ -354,6 +354,13 @@ const Code = (() => {
               : "Colab access is off. Click to switch it on (next start)." }, s.colab ? "Colab: on" : "Colab: off") : null,
           pi ? googleChips(s) : null)),
       h("div", { class: "card" },
+        field("Conversation"),
+        h("label", { class: "check" },
+          h("input", { type: "checkbox", checked: CodeChat.reasoningShown(), "aria-label": "Show reasoning in the conversation",
+            onchange: (e) => { CodeChat.setReasoning(e.target.checked); renderSettings(); } }),
+          h("span", {}, "Show reasoning as it comes in")),
+        h("p", { class: "help", style: "margin:4px 0 0" }, "Show the model's thinking in the conversation, each block collapsible. Off: folded into the work lines.")),
+      h("div", { class: "card" },
         field("Works on"),
         chips(
           s.project ? h("a", { class: "chip", href: `#project/${encodeURIComponent(s.project)}`, title: `Project ${s.project}: the session works in its folder, ${s.cwd}` }, icon("project"), s.project) : null,
@@ -918,6 +925,50 @@ const Code = (() => {
     } }, "Delete")]);
   }
 
+  const PREVIEW_MAX = 5 * 1024 * 1024;
+  function projectFileTree(p) {
+    const fmt = (n) => (n == null ? "" : n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+    const base = `api/code/projects/${encodeURIComponent(p.name)}`;
+    const file = (e, cls = "tree-file") => {
+      if (e.link) return h("span", { class: `${cls} is-link`, title: "A link: not followed" }, icon("file"), h("span", { class: "tree-name" }, e.name), h("span", { class: "tree-meta" }, "link"));
+      const tooBig = e.size != null && e.size > PREVIEW_MAX;
+      const open = h("a", { class: cls, href: `${base}/file?path=${encodeURIComponent(e.path)}`, target: "_blank", rel: "noopener",
+        title: tooBig ? `${e.name} is ${fmt(e.size)}; too large to preview (limit 5 MB)` : `Open ${e.path} in a new tab`,
+        onclick: (ev) => {
+          if (!tooBig) return;
+          ev.preventDefault();
+          toast(`${e.name} is too large to preview (${fmt(e.size)}; limit 5 MB)`, { bad: true, ms: 5000 });
+        } }, icon("file"), h("span", { class: "tree-name" }, e.name), h("span", { class: "tree-meta" }, e.dir ? "" : fmt(e.size)));
+      return open;
+    };
+    const entries = (list) => list.length ? list.map(node) : [h("li", { class: "tree-note help" }, "Empty")];
+    const node = (e) => {
+      if (!e.dir || e.link) return h("li", { class: "tree-entry" }, file(e));
+      const details = h("details", { class: "tree-dir" });
+      const summary = h("summary", { class: "tree-summary" }, icon("folder"), h("span", { class: "tree-name" }, e.name));
+      const kids = h("ul", { class: "tree-list tree-children" });
+      let loaded = false, loading = false;
+      const load = async () => {
+        if (loaded || loading) return;
+        loading = true;
+        fill(kids, h("li", { class: "tree-note help" }, "Loading…"));
+        try {
+          const r = await api("GET", `${base}/files?path=${encodeURIComponent(e.path)}`);
+          loaded = true;
+          fill(kids, ...entries(r.entries || []));
+          if (r.truncated) kids.append(h("li", { class: "tree-note help" }, "More files here than shown."));
+        } catch (err) {
+          fill(kids, h("li", { class: "tree-note help" }, `Couldn't read this folder: ${err.message || err}`));
+        } finally { loading = false; }
+      };
+      details.append(summary, kids);
+      details.addEventListener("toggle", () => { if (details.open) load(); });
+      return h("li", { class: "tree-entry" }, details);
+    };
+    return h("div", { class: "file-tree" },
+      h("ul", { class: "tree-list", role: "tree" }, ...entries(p.files || [])));
+  }
+
   async function viewProject(name) {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let p;
@@ -958,16 +1009,8 @@ const Code = (() => {
       h("h3", {}, `Sessions (${sessions.length})`),
       sessions.length ? sessionTable(sessions) : h("p", { class: "help" }, "None yet."),
       h("h3", {}, "In the project folder"),
-      p.files.length ? h("table", { class: "list" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Changed"))),
-        h("tbody", {}, p.files.map((f) => h("tr", {},
-          h("td", { class: "mono" }, f.name + (f.dir ? "/" : ""), f.link ? h("span", { class: "help" }, " (link)") : null,
-            f.dir && (cloneNames.has(f.name) || repoNames.has(f.name) || sessionRepos.has(f.name)) ? h("span", { class: "help" }, cloneNames.has(f.name) ? " · a GitHub clone" : " · a repository goes here") : null,
-            f.name === "GEMINI.md" || f.name === "AGENTS.md" ? h("span", { class: "help" }, f.size ? ` · yours: its ${f.name === "GEMINI.md" ? "agy" : "pi"} sessions read it as the project's notes`
-              : ` · where a running ${f.name === "GEMINI.md" ? "agy" : "pi"} session's own ${f.name} goes`) : null),
-          h("td", {}, f.dir ? "" : fmtSize(f.size)),
-          h("td", {}, since(f.mtime))))))
-        : h("p", { class: "help" }, "Empty. Files you or the agent keep here stay for the project's next sessions. A GEMINI.md here is read by its agy sessions as the project's notes, an AGENTS.md by its pi sessions."));
+      projectFileTree(p),
+      h("p", { class: "help" }, "Folders open as you go; click a file to preview it in a new tab (files over 5 MB aren't shown). Files you or the agent keep here stay for the project's next sessions. A GEMINI.md here is read by its agy sessions as the project's notes, an AGENTS.md by its pi sessions."));
   }
 
   // ------------------------------------------------------------ new session

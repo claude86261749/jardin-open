@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use jardin_core::{ApiError, ApiResult};
@@ -202,6 +202,18 @@ struct ExaKey {
     api_key: String,
 }
 
+#[derive(Deserialize)]
+struct ProjectFiles {
+    #[serde(default)]
+    path: String,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct ProjectFile {
+    path: String,
+}
+
 pub fn routes(code: Arc<Code>) -> Router {
     Router::new()
         .route("/api/code", get(overview))
@@ -253,6 +265,8 @@ pub fn routes(code: Arc<Code>) -> Router {
                 .delete(delete_project),
         )
         .route("/api/code/projects/{name}/clone", post(clone_repo))
+        .route("/api/code/projects/{name}/files", get(project_files))
+        .route("/api/code/projects/{name}/file", get(project_file))
         .with_state(code)
 }
 
@@ -521,6 +535,44 @@ async fn update_project(State(c): S, Path(name): Path<String>, Body(b): Body<Pro
     .await?;
     c.notify_projects();
     ok(r)
+}
+
+async fn project_files(State(c): S, Path(name): Path<String>, Query(q): Query<ProjectFiles>) -> J {
+    let limit = q.limit.unwrap_or(500).clamp(1, 5000);
+    let path = q.path;
+    ok(blocking(&c, move |c| c.project_files(&name, &path, limit)).await?)
+}
+
+async fn project_file(
+    State(c): S,
+    Path(name): Path<String>,
+    Query(q): Query<ProjectFile>,
+) -> ApiResult<Response> {
+    let path = q.path;
+    let file = path.rsplit('/').next().unwrap_or("file").to_string();
+    let (bytes, mime) = blocking(&c, move |c| c.project_file(&name, &path)).await?;
+    let encoded: String =
+        percent_encoding::utf8_percent_encode(&file, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    let disposition = format!("inline; filename*=UTF-8''{encoded}");
+    let mut r = bytes.into_response();
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&mime) {
+        h.insert(header::CONTENT_TYPE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&disposition) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(r)
 }
 
 async fn clone_repo(State(c): S, Path(name): Path<String>, Body(b): Body<CloneRepo>) -> J {

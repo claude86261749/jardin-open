@@ -116,9 +116,7 @@ impl Projects {
                 )));
             }
             let base: String = base.chars().take(200).collect();
-            if base.starts_with('-')
-                || base.bytes().any(|b| b.is_ascii_whitespace() || b < 0x20)
-            {
+            if base.starts_with('-') || base.bytes().any(|b| b.is_ascii_whitespace() || b < 0x20) {
                 return Err(ApiError::bad_request(format!(
                     "That isn't a branch name: {base:?}"
                 )));
@@ -211,13 +209,11 @@ impl Projects {
         Ok(())
     }
 
-    /// What is in the project folder, its first level (symlinks shown as links, not followed).
-    pub fn files(&self, name: &str, limit: usize) -> ApiResult<Vec<Value>> {
-        self.row(name)?;
-        let d = self.dir_of(name)?;
-        let Ok(dir) = crate::fsx::SafeDir::open(&d) else {
-            return Ok(Vec::new());
-        };
+    fn entries_of(
+        dir: &crate::fsx::SafeDir,
+        prefix: &str,
+        limit: usize,
+    ) -> ApiResult<(Vec<Value>, bool)> {
         let mut entries = dir.list().map_err(|e| ApiError::internal(e.to_string()))?;
         entries.sort_by(|a, b| {
             let da = a.1 == rustix::fs::FileType::Directory;
@@ -225,22 +221,136 @@ impl Projects {
             db.cmp(&da)
                 .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
         });
-        Ok(entries
+        let more = entries.len() > limit;
+        let out = entries
             .into_iter()
             .take(limit)
             .filter_map(|(n, kind)| {
-                let st = std::fs::symlink_metadata(d.join(&n)).ok()?;
-                let mtime = st.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+                let st = std::fs::symlink_metadata(dir.path().join(&n)).ok()?;
+                let mtime = st
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs_f64();
                 let is_dir = kind == rustix::fs::FileType::Directory;
                 let is_link = kind == rustix::fs::FileType::Symlink;
                 let is_file = kind == rustix::fs::FileType::RegularFile;
-                Some(json!({"name": n, "dir": is_dir, "link": is_link, "size": if is_file { Some(st.len()) } else { None }, "mtime": mtime}))
+                let path = if prefix.is_empty() {
+                    n.clone()
+                } else {
+                    format!("{prefix}/{n}")
+                };
+                Some(
+                    json!({"name": n, "path": path, "dir": is_dir, "link": is_link,
+                    "size": if is_file { Some(st.len()) } else { None }, "mtime": mtime}),
+                )
             })
-            .collect())
+            .collect();
+        Ok((out, more))
+    }
+
+    /// What is in the project folder, its first level (symlinks shown as links, not followed).
+    pub fn files(&self, name: &str, limit: usize) -> ApiResult<Vec<Value>> {
+        Ok(self.list_dir(name, "", limit)?["entries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// One folder of the project folder, for the file tree: `path` is relative to the project
+    /// folder (empty for its root), and symlinks are listed but never followed.
+    pub fn list_dir(&self, name: &str, rel: &str, limit: usize) -> ApiResult<Value> {
+        self.row(name)?;
+        let d = self.dir_of(name)?;
+        let root = crate::fsx::SafeDir::open(&d).map_err(|e| ApiError::internal(e.to_string()))?;
+        let rel = rel.trim().trim_matches('/');
+        let dir = if rel.is_empty() {
+            root
+        } else {
+            root.subdir(rel, false).map_err(|_| {
+                ApiError::bad_request(format!("No such folder in the project folder: {rel}"))
+            })?
+        };
+        let (entries, more) = Self::entries_of(&dir, rel, limit)?;
+        Ok(json!({"path": rel, "entries": entries, "truncated": more}))
+    }
+
+    /// A file in the project folder for a browser preview: its bytes and MIME type. Symlinks and
+    /// special files are refused, and files over [`PREVIEW_MAX`] are too large to show.
+    pub fn preview(&self, name: &str, rel: &str) -> ApiResult<(Vec<u8>, String)> {
+        self.row(name)?;
+        let rel = rel.trim().trim_matches('/');
+        if rel.is_empty() || rel.contains('\0') {
+            return Err(ApiError::bad_request("No file path"));
+        }
+        let d = self.dir_of(name)?;
+        let root = crate::fsx::SafeDir::open(&d).map_err(|e| ApiError::internal(e.to_string()))?;
+        let f = root.open_file(rel).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ApiError::not_found(format!("No such file in the project folder: {rel}"))
+            } else {
+                ApiError::bad_request(format!("{rel}: {}", e))
+            }
+        })?;
+        let size = f
+            .metadata()
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .len();
+        if size > PREVIEW_MAX {
+            return Err(ApiError::new(
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "{rel} is {:.1} MB; files over {} MB aren't previewed in the browser",
+                    size as f64 / (1024.0 * 1024.0),
+                    PREVIEW_MAX / (1024 * 1024)
+                ),
+            ));
+        }
+        drop(f);
+        let data = root
+            .read(rel, PREVIEW_MAX)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .ok_or_else(|| {
+                ApiError::not_found(format!("No such file in the project folder: {rel}"))
+            })?;
+        let mime = preview_mime(rel, &data);
+        Ok((data, mime))
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
+    }
+}
+
+/// The largest file the browser preview will show.
+pub const PREVIEW_MAX: u64 = 5 << 20;
+
+fn preview_mime(rel: &str, data: &[u8]) -> String {
+    let ext = Path::new(rel)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let known = match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "avif" => Some("image/avif"),
+        "bmp" => Some("image/bmp"),
+        "pdf" => Some("application/pdf"),
+        "html" | "htm" => Some("text/html; charset=utf-8"),
+        _ => None,
+    };
+    if let Some(m) = known {
+        return m.to_string();
+    }
+    let text = !data.contains(&0) && std::str::from_utf8(data).is_ok();
+    if text {
+        "text/plain; charset=utf-8".into()
+    } else {
+        "application/octet-stream".into()
     }
 }
 
