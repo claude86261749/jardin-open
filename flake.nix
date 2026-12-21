@@ -27,7 +27,7 @@
         cargoBuildFlags = [ "-p" "jardin-server" ];
         # nixpkgs' Rust builds link SQLite from nixpkgs (LIBSQLITE3_SYS_USE_PKG_CONFIG), not the
         # copy rusqlite bundles for other builds.
-        nativeBuildInputs = [ pkgs.pkg-config ];
+        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
         buildInputs = [ pkgs.sqlite ];
         # The tests need bubblewrap, pasta, Chromium and git at hand: run them in `nix develop`.
         doCheck = false;
@@ -35,6 +35,21 @@
           mkdir -p $out/share/jardin
           cp -r ${./ui} $out/share/jardin/ui
           cp -r ${./agents} $out/share/jardin/agents
+          # The binary carries what it runs with, so `nix run .#server` works as well as `serve`.
+          mv $out/bin/jardin $out/bin/jardin-unwrapped
+          makeWrapper $out/bin/jardin-unwrapped $out/bin/jardin \
+            ${pkgs.lib.concatStringsSep " " (
+              [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath (runtimeInputs pkgs)) ]
+              ++ pkgs.lib.optionals (linux pkgs) [
+                "--set-default" "JARDIN_AGY" "${agy pkgs}/bin/agy"
+                "--set-default" "JARDIN_PI" "${pi pkgs}/bin/pi"
+                "--set-default" "JARDIN_CHROMIUM" "${pkgs.chromium}/bin/chromium"
+                "--set-default" "JARDIN_AGY_SANDBOX" "${agySandbox pkgs}/bin/jardin-agy-sandbox"
+                "--set-default" "JARDIN_PI_SANDBOX" "${piSandbox pkgs}/bin/jardin-pi-sandbox"
+                "--set-default" "JARDIN_SANDBOX_ENV" "${sandboxEnv pkgs}"
+                "--set-default" "JARDIN_SANDBOX_CLOSURE" "${pkgs.closureInfo { rootPaths = [ (sandboxEnv pkgs) ]; }}/store-paths"
+              ]
+            )}
         '';
         meta.mainProgram = "jardin";
       };

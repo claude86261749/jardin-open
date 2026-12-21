@@ -253,11 +253,26 @@ fn google_endpoints() -> jardin_google::Endpoints {
     e
 }
 
-/// A folder of this checkout, for running from it (the Nix package sets JARDIN_UI and friends).
+/// A folder of this checkout, for running from it, or of the installed package (`share/jardin`
+/// next to `bin/`). The Nix wrapper sets JARDIN_UI and friends; a binary started directly finds
+/// its files this way.
 fn repo_path(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join(rel)
+        .join(rel);
+    if source.exists() {
+        return source;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        if let Some(root) = exe.parent().and_then(|bin| bin.parent()) {
+            let installed = root.join("share/jardin").join(rel);
+            if installed.exists() {
+                return installed;
+            }
+        }
+    }
+    source
 }
 
 fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
