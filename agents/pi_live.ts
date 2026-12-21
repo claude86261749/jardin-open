@@ -19,7 +19,7 @@ const KEEP = 20000; // the end of a running command's output that's kept
 export default function (pi: any) {
   if (!OUT) return;
   const out: string = OUT;
-  const s: any = { v: 1, sessionFile: null, sessionId: null, state: "idle", model: null, message: null, tools: [], at: 0 };
+  const s: any = { v: 1, sessionFile: null, sessionId: null, state: "idle", model: null, modelSelected: false, message: null, tools: [], at: 0 };
   let timer: ReturnType<typeof setTimeout> | null = null;
   let last = 0;
   let pushing = false;
@@ -80,8 +80,8 @@ export default function (pi: any) {
   const text = (r: any) =>
     Array.isArray(r?.content) ? r.content.filter((b: any) => b?.type === "text").map((b: any) => b.text || "").join("\n") : "";
 
-  pi.on("session_start", async (_e: any, ctx: any) => { where(ctx); s.state = "idle"; s.message = null; s.tools = []; write(true); });
-  pi.on("model_select", async (_e: any, ctx: any) => { where(ctx); write(true); });
+  pi.on("session_start", async (_e: any, ctx: any) => { where(ctx); s.state = "idle"; s.modelSelected = false; s.message = null; s.tools = []; write(true); });
+  pi.on("model_select", async (_e: any, ctx: any) => { where(ctx); s.modelSelected = true; write(true); });
   pi.on("agent_start", async (_e: any, ctx: any) => { where(ctx); s.state = "working"; write(true); });
   pi.on("agent_settled", async (_e: any, ctx: any) => { where(ctx); s.state = "idle"; s.message = null; s.tools = []; write(true); });
   pi.on("message_update", async (e: any) => {

@@ -1721,6 +1721,24 @@ impl Code {
         self.signin_aid()
     }
 
+    /// The model selected in the pi account's setup terminal, if the user changed it there.
+    pub fn signin_pi_model(&self) -> Option<String> {
+        let aid = self.signin_aid()?;
+        if self.accounts.kind(Some(&aid)) != Kind::Pi {
+            return None;
+        }
+        let folder = self.accounts.account_dir(&aid).ok()?;
+        let live = SafeDir::open(&folder)
+            .and_then(|d| d.subdir("state/pi-live", false))
+            .ok()
+            .and_then(|d| d.read(jardin_agents::piconv::LIVE, 8 << 20).ok().flatten())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())?;
+        if live.get("modelSelected").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        live.get("model").and_then(Value::as_str).map(str::to_string)
+    }
+
     /// Stops a session's agent: SIGTERM to its process group, SIGKILL after 5 s.
     pub async fn stop(&self, sid: &str, reason: &str) {
         let Some(t) = self.term(sid) else { return };

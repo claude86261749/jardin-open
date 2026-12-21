@@ -502,7 +502,15 @@ async fn signin_start(State(c): S, Body(b): Body<SigninStart>) -> J {
 
 async fn signin_stop(State(c): S) -> J {
     let aid = c.signin_account();
+    let model = c.signin_pi_model();
     c.stop("account", "Closed").await;
+    if let (Some(aid), Some(model)) = (&aid, &model) {
+        if c.accounts.account_dir(aid).is_ok() {
+            if let Err(e) = c.accounts.set_pi_default_model(aid, &model) {
+                tracing::warn!(account = %aid, error = %e.detail, "couldn't save the model selected in pi's terminal");
+            }
+        }
+    }
     let accounts = c.accounts_list();
     let account = accounts
         .iter()

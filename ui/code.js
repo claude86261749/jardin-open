@@ -551,7 +551,7 @@ const Code = (() => {
           h("td", { class: "row-actions" },
             a.present && !a.default ? h("button", { class: "small", title: "New pi sessions use this account", onclick: () => act("PATCH", `api/code/accounts/${a.id}`, { default: true }, `New pi sessions use ${accountName(a)}`) }, "Make default") : null,
             h("button", { class: "small", onclick: () => edit(a) }, "Edit"),
-            h("button", { class: "small", title: "pi with this configuration, in a terminal: /login, /model, /settings", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
+            h("button", { class: "small", title: "pi with this configuration, in a terminal: /login, /model (Ctrl+S saves the default), /settings", onclick: () => { closeModal?.(); location.hash = `#signin/${a.id}`; } }, "Terminal"),
             h("button", { class: "small", title: "Replace this configuration with the one in the folder below", onclick: () => copy(a.id) }, "Copy configuration into it"),
             h("button", { class: "small danger", onclick: async () => {
               if (!await confirmDialog(`Remove ${accountName(a)}?`, `Its configuration (sign-ins, models, settings) is deleted here.${a.sessions ? ` Its ${a.sessions} session${a.sessions > 1 ? "s" : ""} need another pi account to run again; their conversations stay.` : ""}`, "Remove", true)) return;
@@ -817,7 +817,8 @@ const Code = (() => {
     const problem = agentProblem("pi");
     const view = page(
       h("p", { class: "help" }, `pi runs here in the same sandbox as a session, in ${a ? `${accountName(a)}'s` : "a new account's"} own configuration folder: what you set up here is kept, and every session of the account uses it. `,
-        h("code", {}, "/login"), " signs in to a provider (a subscription with OAuth, or an API key), ", h("code", {}, "/model"), " picks the default model, ",
+        h("code", {}, "/login"), " signs in to a provider (a subscription with OAuth, or an API key), ",
+        h("code", {}, "/model"), " picks a model for the terminal (press ", h("code", {}, "Ctrl+S"), " on a model there to save it as the default too; Done also saves the model you picked), ",
         h("code", {}, "/settings"), " the rest. Your own endpoints (Ollama, vLLM, a proxy) go in models.json in that folder", a ? ": " : ".", a ? h("code", {}, a.folder) : null,
         ". pi has the network here, and no guard. Press Done when it's set up."),
       problem ? h("div", { class: "notice bad" }, problem) : null,

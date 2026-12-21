@@ -1469,3 +1469,31 @@ async fn project_files_tree_and_preview() {
     );
     assert!(code.project_file("p", "../../secret.txt").is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pi_setup_saves_the_selected_model_as_default() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(&pi_folder(&w.root).to_string_lossy(), None, "p", Some("pi"))
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    assert_eq!(acct["model"], "anthropic/claude");
+
+    // What the setup terminal saves: defaultProvider/defaultModel in the account's settings.json,
+    // keeping the rest of the settings.
+    let settings = w.root.join("data/code/accounts").join(&aid).join("state/pi/settings.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    v["other"] = json!(true);
+    std::fs::write(&settings, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(code.accounts.set_pi_default_model(&aid, "mock/pro-1").unwrap());
+    let acct = code.accounts_list().into_iter().find(|a| a["id"] == aid).unwrap();
+    assert_eq!(acct["model"], "mock/pro-1");
+    let v: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(v["defaultProvider"], "mock");
+    assert_eq!(v["defaultModel"], "pro-1");
+    assert_eq!(v["other"], true);
+    assert!(!code.accounts.set_pi_default_model(&aid, "mock/pro-1").unwrap());
+    assert!(code.accounts.set_pi_default_model(&aid, "no-slash").is_err());
+    assert!(code.accounts.set_pi_default_model(&aid, "mock/bad id").is_err());
+}

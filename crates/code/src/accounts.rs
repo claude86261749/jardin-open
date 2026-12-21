@@ -247,6 +247,48 @@ impl Accounts {
         None
     }
 
+    /// Saves the model selected in a pi account's setup terminal as the default for new
+    /// sessions (`defaultProvider` / `defaultModel` in its `settings.json`). Returns whether it
+    /// changed anything.
+    pub fn set_pi_default_model(&self, aid: &str, model: &str) -> ApiResult<bool> {
+        if self.kind(Some(aid)) != Kind::Pi {
+            return Ok(false);
+        }
+        let (provider, model_id) = model.split_once('/').ok_or_else(|| {
+            ApiError::bad_request("The selected model has no provider: expected provider/model")
+        })?;
+        let bad_id = |s: &str| {
+            s.is_empty()
+                || s.len() > 200
+                || s.chars().any(|c| c.is_control() || c.is_whitespace())
+        };
+        if bad_id(provider) || bad_id(model_id) {
+            return Err(ApiError::bad_request("That isn't a model id"));
+        }
+        let folder = self.pi_dir(aid)?;
+        let dir = SafeDir::open(&folder).map_err(bad)?;
+        let mut settings: Map<String, Value> = dir
+            .read("settings.json", 4 << 20)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        if settings.get("defaultProvider").and_then(Value::as_str) == Some(provider)
+            && settings.get("defaultModel").and_then(Value::as_str) == Some(model_id)
+        {
+            return Ok(false);
+        }
+        settings.insert("defaultProvider".into(), provider.into());
+        settings.insert("defaultModel".into(), model_id.into());
+        let mut text = serde_json::to_string_pretty(&Value::Object(settings))?;
+        text.push('\n');
+        dir.write_atomic("settings.json", text.as_bytes())
+            .map_err(bad)?;
+        tracing::info!(account = aid, provider, model = model_id, "pi default model saved");
+        Ok(true)
+    }
+
     pub fn colab_file(&self, aid: Option<&str>) -> PathBuf {
         let own = aid.filter(|a| ACCOUNT_ID.is_match(a)).and_then(|a| {
             self.meta(a)
