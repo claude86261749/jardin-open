@@ -101,6 +101,13 @@ fn page(ok: bool, msg: &str) -> Response {
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
+            // Its own policy, so a reverse proxy doesn't sandbox the page into an opaque origin
+            // (where window.opener is gone and the parent window is never told it finished).
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"
+                    .to_string(),
+            ),
         ],
         html,
     )

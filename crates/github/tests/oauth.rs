@@ -124,6 +124,31 @@ async fn oauth_and_session_socket() {
     assert!(!o.to_string().contains("shh-secret"));
     assert!(o["scopes"].as_array().unwrap().iter().any(|s| s == "repo"));
 
+    // The callback answer lets the page's inline script run in its own origin, so it can tell
+    // the Jardin window it is done (and no proxy has to sandbox it).
+    let u = g
+        .connect_url("https://example.com/api/github/callback")
+        .unwrap();
+    let url = reqwest::Url::parse(u["url"].as_str().unwrap()).unwrap();
+    let state = url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let res = jardin_github::routes(g.clone())
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/github/callback?code=the-code&state={state}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.contains("script-src 'unsafe-inline'"), "{csp}");
+    assert!(!csp.contains("sandbox"), "{csp}");
+
     // A session's socket: only its own repository and branch; no token in any answer but the
     // credential it asks for.
     let app = session_routes(
