@@ -68,8 +68,8 @@ import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
     ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD",
-     "JARDIN_SOCK", "JARDIN_GITCONFIG", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS",
-     "PI_GOOGLE_EXT", "PI_EXA_EXT", "EXA_API_KEY")}))
+     "JARDIN_SOCK", "JARDIN_GITCONFIG", "JARDIN_TMP_DIR", "PI_SESSIONS_EXT", "JARDIN_GOOGLE",
+     "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT", "PI_EXA_EXT", "EXA_API_KEY")}))
 # As pi's Google extension does: access tokens from the session's socket, for each service on.
 if os.environ.get("JARDIN_GOOGLE"):
     import socket
@@ -336,6 +336,35 @@ async fn a_pi_session_from_start_to_stop() {
             .ends_with("gitconfig")
     );
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
+    let tmp = folder.join("tmp");
+    assert_eq!(env["JARDIN_TMP_DIR"], json!(tmp.to_string_lossy()));
+    assert!(
+        tmp.join("runtime").is_dir(),
+        "the sandbox's /tmp/runtime exists"
+    );
+
+    // Dropped files go into the session's own /tmp (host folder mounted at /tmp), under a safe
+    // name; a taken name gets a suffix; a symlink there is not followed.
+    let saved = code
+        .put_sandbox_file(&sid, "../../Report.pdf", b"pdf-bytes")
+        .unwrap();
+    assert_eq!(
+        saved,
+        json!({"name": "Report.pdf", "path": "/tmp/Report.pdf", "bytes": 9})
+    );
+    assert_eq!(std::fs::read(tmp.join("Report.pdf")).unwrap(), b"pdf-bytes");
+    let again = code.put_sandbox_file(&sid, "Report.pdf", b"two").unwrap();
+    assert_eq!(again["name"], "Report-1.pdf");
+    assert_eq!(std::fs::read(tmp.join("Report-1.pdf")).unwrap(), b"two");
+    let outside = w.root.join("outside.txt");
+    std::fs::write(&outside, b"keep").unwrap();
+    symlink(&outside, tmp.join("planted.txt")).unwrap();
+    let planted = code.put_sandbox_file(&sid, "planted.txt", b"new").unwrap();
+    assert_eq!(planted["name"], "planted-1.txt");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+    assert_eq!(std::fs::read(tmp.join("planted-1.txt")).unwrap(), b"new");
+    assert!(code.put_sandbox_file(&sid, "empty.txt", b"").is_err());
+
     until(15, "pi idle", || {
         (code.summary(&sid).unwrap()["screen"]["state"] == "idle").then_some(())
     })
@@ -424,8 +453,16 @@ async fn a_pi_session_from_start_to_stop() {
             .any(|s| s.to_string().contains("please inject"))
     );
 
-    // Stopped because we ask; the ledger stays intact.
+    // Stopped because we ask; the ledger stays intact and the sandbox /tmp is cleared.
     code.stop(&sid, "Stopped by you").await;
+    assert!(
+        !tmp.exists(),
+        "the sandbox's /tmp goes when the session stops"
+    );
+    assert!(
+        code.put_sandbox_file(&sid, "late.txt", b"late").is_err(),
+        "nothing uploads to a stopped session"
+    );
     let s = code.summary(&sid).unwrap();
     assert_eq!(s["state"], "stopped");
     assert_eq!(s["detail"], "Stopped by you");

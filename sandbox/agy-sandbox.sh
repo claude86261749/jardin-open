@@ -24,11 +24,19 @@ args=(
   --ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/group --ro-bind-data 5 /etc/hosts
   --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
   --symlink @bash@/bin/sh /bin/sh --symlink @coreutils@/bin/env /usr/bin/env
-  --dev /dev --proc /proc --tmpfs /tmp --perms 0700 --dir /tmp/runtime
+  --dev /dev --proc /proc
   --tmpfs /home --dir "$home"
   --bind "$st/gemini" "$home/.gemini" --bind "$st/config" "$home/.config" --bind "$st/local" "$home/.local"
   --ro-bind "$AGY_GUARD_SOCK" /run/guard.sock --ro-bind "$AGY_GUARD_CA" "$ca"
 )
+# /tmp: the session's own host folder while it runs (the server puts dropped files there), else
+# a tmpfs as before (the sign-in terminal and tests that start the launcher directly).
+if [ -n "${JARDIN_TMP_DIR:-}" ] && [ -d "$JARDIN_TMP_DIR" ]; then
+  mkdir -p "$JARDIN_TMP_DIR/runtime"
+  args+=(--bind "$JARDIN_TMP_DIR" /tmp)
+else
+  args+=(--tmpfs /tmp --perms 0700 --dir /tmp/runtime)
+fi
 # A machine's GPU queue, when it offers one (JARDIN_GPUQ, the gpuq command; nixbox): its socket and its command,
 # so that the agent can queue GPU jobs (`gpuq run -- COMMAND`). The queue knows the caller by Jardin's unit, and runs
 # each job in a sandbox of its own, with the GPU, the project folder it was started from, and no network.

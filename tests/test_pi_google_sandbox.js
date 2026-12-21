@@ -25,6 +25,10 @@ const S = path.join(tmp, "session");
 const A = path.join(tmp, "account");
 for (const d of [path.join(S, "workspace"), path.join(S, "state"), A]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(S, "google.jsonl"), "host-only log\n");
+const HOSTTMP = path.join(tmp, "hosttmp");
+fs.mkdirSync(HOSTTMP, { recursive: true });
+fs.chmodSync(HOSTTMP, 0o700);
+fs.writeFileSync(path.join(HOSTTMP, "from-host.txt"), "dropped by host\n");
 
 const asked = [];
 const SOCK = path.join(S, "jardin.sock");
@@ -53,6 +57,7 @@ const LOOK = [
   `ls ${S} 2>&1`,
   `test -e ${path.join(S, "google.jsonl")} && echo HOST_LOG_VISIBLE || echo HOST_LOG_HIDDEN`,
   "env | grep -E '^(JARDIN|PI_GOOGLE|EXA_API_KEY)' | sort",
+  "echo FROM_HOST=$(cat /tmp/from-host.txt) && echo sandbox-wrote > /tmp/from-sandbox.txt && test -d /tmp/runtime && echo RUNTIME_DIR",
   "echo DRIVE=$(curl -s --unix-socket /run/jardin/jardin.sock http://jardin/v1/token/drive)",
   "echo COLAB=$(curl -s --unix-socket /run/jardin/jardin.sock http://jardin/v1/token/colab)",
 ].join("; ");
@@ -76,6 +81,7 @@ export default function (pi: any) {
     PI_SESSION: S, PI_AGENT_DIR: A, PI_LIVE_EXT: path.join(ROOT, "agents", "pi_live.ts"),
     JARDIN_PI_BIN: PI, JARDIN_PI_PORTS: "", JARDIN_NIX_DAEMON: "0", AGY_SESSION_ID: "abcd1234",
     JARDIN_SOCK: SOCK, PI_SESSIONS_EXT: path.join(ROOT, "agents", "pi_sessions.ts"),
+    JARDIN_TMP_DIR: HOSTTMP,
     PI_EXA_EXT: path.join(ROOT, "agents", "pi_exa.ts"), EXA_API_KEY: "exa-sandbox-fake",
     JARDIN_GOOGLE: "drive", JARDIN_GOOGLE_DRIVE_ACCESS: "full",
     PI_GOOGLE_EXT: path.join(ROOT, "agents", "pi_google.ts"),
@@ -128,7 +134,12 @@ export default function (pi: any) {
     assert.match(seen, /JARDIN_SOCK=\/run\/jardin\/jardin\.sock/);
     assert.match(seen, /JARDIN_GOOGLE_DRIVE_ACCESS=full/);
     assert.match(seen, /EXA_API_KEY=exa-sandbox-fake/);
-    assert.doesNotMatch(seen, /JARDIN_TEST|evil\.example|1\/\/0gMustNotLeak|PI_GOOGLE_EXT|PI_SESSIONS_EXT|PI_EXA_EXT/);
+    assert.doesNotMatch(seen, /JARDIN_TEST|evil\.example|1\/\/0gMustNotLeak|PI_GOOGLE_EXT|PI_SESSIONS_EXT|PI_EXA_EXT|JARDIN_TMP_DIR/);
+  });
+  check("the sandbox /tmp is the session's host folder both ways", () => {
+    assert.match(seen, /FROM_HOST=dropped by host/);
+    assert.match(seen, /RUNTIME_DIR/);
+    assert.strictEqual(fs.readFileSync(path.join(HOSTTMP, "from-sandbox.txt"), "utf8"), "sandbox-wrote\n");
   });
   check("the socket answers with an access token for Drive, and refuses Colab", () => {
     assert.match(seen, /DRIVE=\{"access_token":"ya29\.sandbox-fake"/);

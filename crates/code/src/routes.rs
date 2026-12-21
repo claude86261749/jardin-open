@@ -12,8 +12,9 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::header;
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use jardin_core::{ApiError, ApiResult};
@@ -232,6 +233,7 @@ pub fn routes(code: Arc<Code>) -> Router {
             axum::routing::delete(disconnect),
         )
         .route("/api/code/sessions/{sid}/messages", get(messages))
+        .route("/api/code/sessions/{sid}/files", post(upload_file))
         .route("/api/code/exa", get(exa_status).put(set_exa))
         .route("/api/code/accounts/import", post(import_signin))
         .route(
@@ -361,6 +363,18 @@ async fn connect(State(c): S, Path(sid): Path<String>, Body(b): Body<Link>) -> J
 
 async fn disconnect(State(c): S, Path((sid, other)): Path<(String, String)>) -> J {
     ok(blocking(&c, move |c| c.disconnect(&sid, &other)).await?)
+}
+
+async fn upload_file(State(c): S, Path(sid): Path<String>, headers: HeaderMap, body: Bytes) -> J {
+    let raw = headers
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("file");
+    let name = percent_encoding::percent_decode_str(raw)
+        .decode_utf8_lossy()
+        .into_owned();
+    let saved = blocking(&c, move |c| c.put_sandbox_file(&sid, &name, &body)).await?;
+    ok(saved)
 }
 
 async fn messages(State(c): S, Path(sid): Path<String>, Query(q): Query<With>) -> J {

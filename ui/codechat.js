@@ -51,6 +51,7 @@ const CodeChat = (() => {
     const ta = h("textarea", { rows: 1, placeholder: "Message the agent", "aria-label": "Message to the agent", value: store(key) || "" });
     const send = h("button", { class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
     const hint = h("span", { class: "hint" });
+    const filesEl = h("div", { class: "cc-files" });
     const think = h("button", { class: "small cc-reasoning-toggle", onclick: () => {
       store(REASONING, reasoningShown() ? "folded" : null);
       forgetNodes();
@@ -59,6 +60,9 @@ const CodeChat = (() => {
     } });
     const note = h("div", { class: "composer-note" });
     let sending = false;
+    let uploading = 0;
+    let files = [];
+    let dragDepth = 0;
     const grow = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, window.innerHeight * 0.35)}px`; };
     const refresh = () => {
       const st = X?.state?.state;
@@ -66,22 +70,53 @@ const CodeChat = (() => {
       const a = agent();
       ta.placeholder = `Message ${a}`;
       ta.setAttribute("aria-label", `Message to ${a}`);
-      hint.textContent = !X?.running ? "The session is stopped" : asking ? `${a} is asking you something above` : "";
-      send.disabled = sending || !X?.running || asking || !ta.value.trim();
+      hint.textContent = !X?.running ? "The session is stopped" : asking ? `${a} is asking you something above`
+        : uploading ? `Uploading ${uploading} file${uploading > 1 ? "s" : ""}…` : "";
+      send.disabled = sending || uploading > 0 || !X?.running || asking || (!ta.value.trim() && files.length === 0);
       fill(think, icon("spark"), reasoningShown() ? "Reasoning: shown" : "Reasoning: folded");
       think.title = reasoningShown() ? "Reasoning is shown as it comes in (each can be collapsed). Click: fold it into the work lines"
         : "Reasoning is folded into the work lines. Click: show it in the conversation as it comes in";
+      fill(filesEl, files.map((f) => h("span", { class: "file-chip", title: `In the sandbox at ${f.path}` },
+        h("span", {}, `${f.name} → ${f.path}`),
+        h("button", { type: "button", title: "Remove from this message", "aria-label": `Remove ${f.name}`,
+          onclick: () => { files = files.filter((x) => x !== f); refresh(); } }, "×"))));
       note.textContent = TOUCH ? `Pasted into ${a}'s prompt, as you'd paste it`
-        : `Enter to send · Shift+Enter for a new line · pasted into ${a}'s prompt, as you'd paste it; /commands are typed`;
+        : `Enter to send · Shift+Enter for a new line · drop files to upload them to /tmp · pasted into ${a}'s prompt, as you'd paste it; /commands are typed`;
+    };
+    const uploadFiles = async (list) => {
+      const dropped = [...(list || [])];
+      if (!dropped.length) return;
+      if (!X?.running) { toast("The session is stopped: start it to upload files to /tmp", { bad: true }); return; }
+      uploading += dropped.length;
+      refresh();
+      for (const file of dropped) {
+        try {
+          const res = await fetch(`api/code/sessions/${encodeURIComponent(sid)}/files`, {
+            method: "POST",
+            headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name || "file") },
+            body: file,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.detail || `Uploading ${file.name} failed`);
+          files.push({ name: data.name, path: data.path, bytes: data.bytes });
+        } catch (e) { fail(e); }
+        uploading = Math.max(0, uploading - 1);
+        if (X?.sid === sid) refresh();
+      }
     };
     const submit = async () => {
       if (send.disabled) return;
       sending = true; refresh();
-      const text = ta.value;
+      const attached = files.slice();
+      const typed = ta.value;
+      const manifest = attached.length
+        ? `Files uploaded to the sandbox at /tmp:\n${attached.map((f) => `- ${f.path}`).join("\n")}`
+        : "";
+      const text = typed.trimEnd() && manifest ? `${typed.trimEnd()}\n\n${manifest}` : (typed.trimEnd() || manifest);
       try {
         await X.hooks.request({ type: "message", text });
         X.pending.push({ text, at: Date.now() / 1000, known: new Set([...X.steps.values()].filter((s) => s.role === "user").map((s) => s.id)) });
-        ta.value = ""; store(key, null); grow();
+        ta.value = ""; store(key, null); files = []; grow();
         render(true); // to what you sent
       } catch (e) { fail(e); }
       finally { sending = false; refresh(); }
@@ -89,10 +124,23 @@ const CodeChat = (() => {
     ta.addEventListener("input", () => { store(key, ta.value || null); grow(); refresh(); });
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !TOUCH) { e.preventDefault(); submit(); } });
     send.addEventListener("click", submit);
-    const card = h("div", { class: "composer-card" }, ta, h("div", { class: "bar" },
+    const card = h("div", { class: "composer-card" }, filesEl, ta, h("div", { class: "bar" },
       h("button", { class: "small", title: "Esc in the agent: cancel what it's doing, or close a menu", onclick: () => X.hooks.send("\x1b") }, "Esc"),
       h("button", { class: "small", title: "The terminal, for anything the chat doesn't show", onclick: () => X.hooks.showTerminal() }, icon("code"), "Terminal"),
       think, hint, h("span", { class: "grow" }), send));
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+    card.addEventListener("dragenter", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth++; card.classList.add("drop");
+    });
+    card.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+    card.addEventListener("dragleave", () => {
+      if (--dragDepth <= 0) { dragDepth = 0; card.classList.remove("drop"); }
+    });
+    card.addEventListener("drop", (e) => {
+      e.preventDefault(); dragDepth = 0; card.classList.remove("drop");
+      uploadFiles(e.dataTransfer?.files);
+    });
     const box = h("div", { class: "composer cc-composer" }, card, note);
     box.refresh = refresh;
     setTimeout(() => { grow(); refresh(); });

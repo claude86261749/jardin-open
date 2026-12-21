@@ -476,6 +476,104 @@ impl Code {
         db::session(&self.db, sid)?.ok_or_else(|| ApiError::not_found("No such session"))
     }
 
+    /// The session's own `/tmp` folder on this computer, mounted at `/tmp` in its sandbox. It is
+    /// recreated for each run and removed when the session ends.
+    fn reset_sandbox_tmp(&self, sid: &str) -> ApiResult<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = self.folder(sid)?;
+        let root = SafeDir::open(&folder).map_err(bad)?;
+        root.remove_tree("tmp").map_err(bad)?;
+        let tmp = root.subdir("tmp", true).map_err(bad)?;
+        tmp.subdir("runtime", true).map_err(bad)?;
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(
+            tmp.path().join("runtime"),
+            std::fs::Permissions::from_mode(0o700),
+        )?;
+        Ok(tmp.path().to_path_buf())
+    }
+
+    fn clear_sandbox_tmp(folder: &Path) {
+        if let Ok(root) = SafeDir::open(folder) {
+            let _ = root.remove_tree("tmp");
+        }
+    }
+
+    /// A dropped file's name, safe to put in `/tmp`: one component, no control characters, capped.
+    fn upload_name(raw: &str) -> String {
+        let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
+        let cleaned: String = base
+            .chars()
+            .filter(|c| !c.is_control() && *c != '\0')
+            .collect();
+        let name = cleaned.trim();
+        let name = if name.is_empty() || name == "." || name == ".." {
+            "file"
+        } else {
+            name
+        };
+        let name: String = name.chars().take(120).collect();
+        if name.is_empty() { "file".into() } else { name }
+    }
+
+    fn suffixed_name(base: &str, n: u32) -> String {
+        let path = Path::new(base);
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        let stem = if ext.is_empty() {
+            base
+        } else {
+            &base[..base.len().saturating_sub(ext.len())]
+        };
+        let stem = if stem.is_empty() { "file" } else { stem };
+        format!("{stem}-{n}{ext}")
+    }
+
+    /// Uploads a file dropped on the message box into the running session's sandbox `/tmp`.
+    /// Never overwrites: a taken name gets a `-1`, `-2`, ... suffix, and a symlink there is a
+    /// taken name (the upload doesn't follow it).
+    pub fn put_sandbox_file(&self, sid: &str, raw_name: &str, data: &[u8]) -> ApiResult<Value> {
+        const MAX: usize = 256 << 20;
+        if self.term(sid).filter(|t| t.running()).is_none() {
+            return Err(ApiError::bad_request(
+                "The session isn't running: start it before dropping files",
+            ));
+        }
+        if data.is_empty() {
+            return Err(ApiError::bad_request("Empty file"));
+        }
+        if data.len() > MAX {
+            return Err(ApiError::bad_request(format!(
+                "That file is over {} MB",
+                MAX / 1024 / 1024
+            )));
+        }
+        let folder = self.folder(sid)?;
+        let tmp = SafeDir::open(&folder.join("tmp"))
+            .map_err(|e| ApiError::bad_request(format!("The session's /tmp isn't ready: {e}")))?;
+        let base = Self::upload_name(raw_name);
+        let mut name = base.clone();
+        let mut n = 1;
+        while tmp.kind(&name).map_err(bad)?.is_some() {
+            if n > 1000 {
+                return Err(ApiError::bad_request(format!(
+                    "Too many files named {base} in the sandbox's /tmp"
+                )));
+            }
+            name = Self::suffixed_name(&base, n);
+            n += 1;
+        }
+        tmp.write_atomic(&name, data).map_err(bad)?;
+        Ok(json!({
+            "name": name,
+            "path": format!("/tmp/{name}"),
+            "bytes": data.len(),
+        }))
+    }
+
     pub fn folder(&self, sid: &str) -> ApiResult<PathBuf> {
         if sid == "account" {
             return self
@@ -688,15 +786,18 @@ impl Code {
     /// `owner/repo` or a GitHub URL; `name` its folder there (empty: the repository's name).
     pub fn clone_project_repo(&self, project: &str, repo: &str, name: &str) -> ApiResult<Value> {
         self.projects.get(project, &|s| self.is_running(s))?;
-        let github = self.github().ok_or_else(|| {
-            ApiError::bad_request("GitHub isn't available in this server")
-        })?;
+        let github = self
+            .github()
+            .ok_or_else(|| ApiError::bad_request("GitHub isn't available in this server"))?;
         let slug = jardin_github::git::parse_github(repo).ok_or_else(|| {
             ApiError::bad_request(
                 "That isn't a GitHub repository: give owner/repo or https://github.com/owner/repo",
             )
         })?;
-        let default_name = slug.split_once('/').map(|(_, r)| r.to_string()).unwrap_or_default();
+        let default_name = slug
+            .split_once('/')
+            .map(|(_, r)| r.to_string())
+            .unwrap_or_default();
         let name = if name.trim().is_empty() {
             default_name
         } else {
@@ -729,8 +830,7 @@ impl Code {
         description: &str,
         repos: &[Value],
     ) -> ApiResult<Value> {
-        self.projects
-            .create(name, description, repos)?;
+        self.projects.create(name, description, repos)?;
         self.projects.get(name.trim(), &|s| self.is_running(s))
     }
 
@@ -740,8 +840,7 @@ impl Code {
         description: Option<&str>,
         repos: Option<&[Value]>,
     ) -> ApiResult<Value> {
-        self.projects
-            .update(name, description, repos)?;
+        self.projects.update(name, description, repos)?;
         self.projects.get(name, &|s| self.is_running(s))
     }
 
@@ -1187,6 +1286,11 @@ impl Code {
         }
         let folder = self.folder(sid)?;
         std::fs::create_dir_all(folder.join("workspace"))?;
+        let sandbox_tmp = if sid == "account" {
+            None
+        } else {
+            Some(self.reset_sandbox_tmp(sid)?)
+        };
         let cols = cols.clamp(40, 400);
         let rows = rows.clamp(10, 200);
         // JARDIN_GPUQ: where a machine's GPU queue is offered (nixbox): the sandboxes then get its socket and
@@ -1196,6 +1300,9 @@ impl Code {
             .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
             .collect();
         env.push(("TERM".into(), "xterm-256color".into()));
+        if let Some(tmp) = &sandbox_tmp {
+            env.push(("JARDIN_TMP_DIR".into(), tmp.to_string_lossy().into_owned()));
+        }
         env.push(("AGY_SESSION".into(), folder.to_string_lossy().into()));
         env.push(("AGY_SESSION_ID".into(), sid.into()));
         env.push((
@@ -1674,6 +1781,7 @@ impl Code {
         });
         t.tell(json!({"type": "exit", "code": code, "reason": reason}));
         if t.sid != "account" {
+            Self::clear_sandbox_tmp(&t.folder);
             if let Ok(row) = self.row(&t.sid) {
                 if let Some(p) = &row.project {
                     let mut used = Vec::new();

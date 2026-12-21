@@ -722,6 +722,11 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .cc-ask .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cc-composer { padding: 0 24px 14px; }
 .cc-composer .bar .small { font-size: 12.5px; }
+.cc-composer .cc-files { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 4px 0; }
+.cc-composer .cc-files:empty { display: none; }
+.cc-composer .cc-files .file-chip { max-width: 100%; }
+.cc-composer .cc-files .file-chip button { cursor: pointer; font-size: 15px; line-height: 1; }
+:root[data-cc-dock="on"] .cc-composer .composer-card.drop { box-shadow: inset 0 0 0 2px var(--focus); }
 /* Docked (Settings › UI, the default): a bar along the bottom of the window, under the
    conversation, which ends at its edge instead of fading out behind a card. */
 :root[data-cc-dock="on"] .code-chat .cc-scroll { -webkit-mask: none; mask: none; padding-bottom: 16px; }

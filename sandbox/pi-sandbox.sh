@@ -49,13 +49,21 @@ args=(
   --ro-bind-try /etc/resolv.conf /etc/resolv.conf
   --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
   --symlink @bash@/bin/sh /bin/sh --symlink @coreutils@/bin/env /usr/bin/env
-  --dev /dev --proc /proc --tmpfs /tmp --perms 0700 --dir /tmp/runtime
+  --dev /dev --proc /proc
   --tmpfs /home --dir "$home"
   --bind "$PI_AGENT_DIR" "$home/.pi/agent"
   --bind "$st/pi-sessions" "$home/.pi/sessions"
   --bind "$st/pi-live" /run/pi-live
   --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
 )
+# /tmp: the session's own host folder while it runs (the server puts dropped files there), else
+# a tmpfs as before (the sign-in terminal and tests that start the launcher directly).
+if [ -n "${JARDIN_TMP_DIR:-}" ] && [ -d "$JARDIN_TMP_DIR" ]; then
+  mkdir -p "$JARDIN_TMP_DIR/runtime"
+  args+=(--bind "$JARDIN_TMP_DIR" /tmp)
+else
+  args+=(--tmpfs /tmp --perms 0700 --dir /tmp/runtime)
+fi
 if [ "$gitcfg" = /run/jardin/gitconfig ]; then
   args+=(--ro-bind "$JARDIN_GITCONFIG" /run/jardin/gitconfig)
 fi
