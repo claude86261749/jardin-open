@@ -1799,6 +1799,29 @@ const Code = (() => {
     return box;
   }
 
+  // Exa Lite search's API key: kept on the server, never shown again, passed to pi sessions.
+  function exaRow() {
+    const state = h("span", {}, C.overview.exa_configured ? "Configured." : "Not set.");
+    const inp = h("input", { type: "password", autocomplete: "off", spellcheck: "false",
+      placeholder: C.overview.exa_configured ? "New key (replaces the saved one)" : "exa_…",
+      "aria-label": "Exa search API key" });
+    const save = async (clear) => {
+      try {
+        const r = await api("PUT", "api/code/exa", { api_key: clear ? "" : inp.value });
+        C.overview.exa_configured = r.configured;
+        inp.value = "";
+        inp.placeholder = r.configured ? "New key (replaces the saved one)" : "exa_…";
+        state.textContent = r.configured ? "Configured." : "Not set.";
+        toast(r.configured ? "Exa key saved for new pi sessions" : "Exa key cleared");
+      } catch (e) { fail(e); }
+    };
+    return h("div", { class: "pref-row" }, h("div", {}, h("b", {}, "Exa search API key"),
+      h("div", { class: "help" }, "For pi sessions' Exa Lite web search (exa_search), from dashboard.exa.ai/api-keys. Stored with Jardin and never shown again; sessions get it from their next start. ", state)),
+      h("div", { class: "row", style: "gap:6px;flex-wrap:wrap" }, inp,
+        h("button", { class: "small", onclick: () => save(false) }, "Save"),
+        h("button", { class: "small", onclick: () => save(true) }, "Clear")));
+  }
+
   // ------------------------------------------------------------ settings › Code
   function settingsPanel() {
     const panel = h("div", { id: "code-prefs" }, h("div", { class: "skeleton", style: "width:60%" }));
@@ -1835,7 +1858,8 @@ const Code = (() => {
           h("button", { class: "small", onclick: () => { location.hash = "#code"; $(".modal.prefs > .row:last-child button.primary")?.click(); } }, "Projects")),
         txt("colab_account", "Colab account (email)", "Whose compute units and runtimes Code › Colab shows, read through Firefox. With several Google accounts signed in there, this picks the one."),
         num("colab_poll_min", "Check Colab every (min)", "Opens a Colab tab in the server's window for a moment; every 2 minutes while a runtime runs, with the tab kept open."),
-        txt("code_colab_credentials", "Colab credential (agy's Colab MCP)", `The file for sessions with Colab access, nothing else: agy-example-flake's colab-login writes it. An agy account can have its own (Settings › Accounts). ${C.overview.colab_available ? "Found." : "Not found."}`));
+        txt("code_colab_credentials", "Colab credential (agy's Colab MCP)", `The file for sessions with Colab access, nothing else: agy-example-flake's colab-login writes it. An agy account can have its own (Settings › Accounts). ${C.overview.colab_available ? "Found." : "Not found."}`),
+        exaRow());
     })();
     return panel;
   }

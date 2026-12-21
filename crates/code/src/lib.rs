@@ -411,9 +411,45 @@ impl Code {
             .unwrap_or(true)
     }
 
+    /// Exa's API key for pi's Exa Lite search tool, stored with Jardin (Settings › Code), never
+    /// shown back by the API. Kept out of session summaries and logs.
+    const EXA_KEY: &'static str = "code_exa_api_key";
+
+    pub fn exa_key(&self) -> Option<String> {
+        self.db
+            .kv_json(Self::EXA_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn exa_configured(&self) -> bool {
+        self.exa_key().is_some()
+    }
+
+    /// Sets or clears the Exa API key (an empty string clears it).
+    pub fn set_exa_key(&self, key: &str) -> ApiResult<bool> {
+        let key = key.trim();
+        if key.is_empty() {
+            self.db
+                .exec("delete from kv where key=?", [Self::EXA_KEY])?;
+            return Ok(false);
+        }
+        if key.len() > 512 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(ApiError::bad_request(
+                "That isn't an Exa API key: expected one line of text from dashboard.exa.ai/api-keys",
+            ));
+        }
+        self.db.kv_set(Self::EXA_KEY, &key)?;
+        Ok(true)
+    }
+
     pub fn overview(&self) -> Value {
         json!({
             "sessions": self.list(), "projects": self.projects(), "accounts": self.accounts_list(),
+            "exa_configured": self.exa_configured(),
             "default_account": self.accounts.default_account(Kind::Agy),
             "default_account_pi": self.accounts.default_account(Kind::Pi),
             "agy": self.agy(), "pi": self.pi(),
@@ -978,11 +1014,10 @@ impl Code {
         let rows = rows.clamp(10, 200);
         // JARDIN_GPUQ: where a machine's GPU queue is offered (nixbox): the sandboxes then get its socket and
         // its command, and an agent queues GPU jobs with `gpuq run -- COMMAND`.
-        let mut env: Vec<(String, String)> =
-            ["PATH", "LANG", "LC_ALL", "TZ", "JARDIN_GPUQ", "EXA_API_KEY"]
-                .iter()
-                .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
-                .collect();
+        let mut env: Vec<(String, String)> = ["PATH", "LANG", "LC_ALL", "TZ", "JARDIN_GPUQ"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+            .collect();
         env.push(("TERM".into(), "xterm-256color".into()));
         env.push(("AGY_SESSION".into(), folder.to_string_lossy().into()));
         env.push(("AGY_SESSION_ID".into(), sid.into()));
@@ -1264,6 +1299,9 @@ impl Code {
             "PI_EXA_EXT".into(),
             self.opts.pi_exa_ext.to_string_lossy().into_owned(),
         ));
+        if let Some(key) = self.exa_key() {
+            env.push(("EXA_API_KEY".into(), key));
+        }
         // A socket left from before (the session can't be running) goes first.
         let old = lock(&self.sockets).remove(&row.id);
         if let Some(s) = old {

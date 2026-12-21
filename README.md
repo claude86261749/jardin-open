@@ -152,13 +152,14 @@ new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com
 
 ### Exa Lite web search for pi
 
-pi sessions get an `exa_search` tool (`agents/pi_exa.ts`) when the server has `EXA_API_KEY` in its
-environment (`EXA_API_KEY=... nix run .#serve`). It calls Exa's Search API with `type: "lite"`
-(fast, cached, no live crawl) and `contents: { highlights: true }`, and returns ranked titles,
-URLs, dates and highlights. The tool is read-only and never sends messages to pi. The key is
-passed into the sandbox's environment so pi's extension can call Exa directly; an agent can read
-it, so use a key with limits you're comfortable with. Without `EXA_API_KEY`, the extension adds
-no tool. The key stays out of Jardin's summaries, logs and database.
+pi sessions get an `exa_search` tool (`agents/pi_exa.ts`) when an Exa API key is saved in
+Settings › Code (*Exa search API key*, from dashboard.exa.ai/api-keys). The server keeps the key
+in its database and never shows it back. It calls Exa's Search API with `type: "lite"` (fast,
+cached, no live crawl) and `contents: { highlights: true }`, and returns ranked titles, URLs,
+dates and highlights. The tool is read-only and never sends messages to pi. A running pi session
+gets the key from its next start in its sandbox's environment so pi's extension can call Exa
+directly; an agent can read it, so use a key with limits you're comfortable with. Without a saved
+key, the extension adds no tool.
 
 ### Connected pi sessions
 

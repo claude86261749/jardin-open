@@ -175,6 +175,12 @@ struct ProjectPatch {
     repos: Option<Vec<Value>>,
 }
 
+#[derive(Deserialize)]
+struct ExaKey {
+    #[serde(default)]
+    api_key: String,
+}
+
 pub fn routes(code: Arc<Code>) -> Router {
     Router::new()
         .route("/api/code", get(overview))
@@ -206,6 +212,7 @@ pub fn routes(code: Arc<Code>) -> Router {
             axum::routing::delete(disconnect),
         )
         .route("/api/code/sessions/{sid}/messages", get(messages))
+        .route("/api/code/exa", get(exa_status).put(set_exa))
         .route("/api/code/accounts/import", post(import_signin))
         .route(
             "/api/code/accounts/{aid}",
@@ -228,6 +235,15 @@ pub fn routes(code: Arc<Code>) -> Router {
 
 async fn overview(State(c): S) -> J {
     ok(blocking(&c, |c| Ok(c.overview())).await?)
+}
+
+async fn exa_status(State(c): S) -> J {
+    ok(json!({"configured": c.exa_configured()}))
+}
+
+async fn set_exa(State(c): S, Body(b): Body<ExaKey>) -> J {
+    let configured = c.set_exa_key(&b.api_key)?;
+    ok(json!({"configured": configured}))
 }
 
 async fn create_session(State(c): S, Body(b): Body<NewSession>) -> J {

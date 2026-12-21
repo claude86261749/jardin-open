@@ -20,7 +20,7 @@
 # or Colab on (JARDIN_GOOGLE: drive,colab), short-lived access tokens, which pi's Google extension
 # (PI_GOOGLE_EXT, read only) asks for. The Google sign-ins stay with the server: nothing here
 # holds a refresh token. Every session also gets pi's Exa Lite search extension (PI_EXA_EXT, read
-# only); its EXA_API_KEY comes from the server's environment when set.
+# only); the server passes the Exa API key it keeps (Settings › Code) as EXA_API_KEY when set.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"

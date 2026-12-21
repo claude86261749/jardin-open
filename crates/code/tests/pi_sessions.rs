@@ -320,6 +320,14 @@ async fn a_pi_session_from_start_to_stop() {
     assert_eq!(d["nix_daemon"], false);
     assert_eq!(d["instructions_file"], "AGENTS.md");
 
+    // Exa's key is stored with Jardin (Settings › Code), never shown in summaries, and passed to
+    // the pi session in its environment.
+    let exa_key = "exa-test-key-123";
+    assert!(code.set_exa_key(exa_key).unwrap());
+    assert!(code.exa_configured());
+    assert!(!code.overview().to_string().contains(exa_key));
+    assert!(!code.summary(&sid).unwrap().to_string().contains(exa_key));
+
     // Started (only because we ask), told its working folder, ports, and that Nix is off.
     code.start(&sid, 120, 36).await.unwrap();
     let folder = w.root.join("data/code/sessions").join(&sid);
@@ -344,6 +352,7 @@ async fn a_pi_session_from_start_to_stop() {
         env["PI_EXA_EXT"],
         json!(w.root.join("pi_exa.ts").to_string_lossy())
     );
+    assert_eq!(env["EXA_API_KEY"], exa_key);
     assert_eq!(env["JARDIN_GOOGLE"], Value::Null);
     assert_eq!(env["AGY_PR_DIR"], "/run/pr");
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
@@ -1263,4 +1272,22 @@ async fn connected_sessions_message_each_other() {
     assert!(!sock_a.exists() && !sock_b.exists());
     code.delete(&b, true).await.unwrap();
     assert_eq!(code.summary(&a).unwrap()["links"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exa_key_is_stored_and_never_shown() {
+    let w = world();
+    let code = &w.code;
+    assert!(!code.exa_configured());
+    assert!(code.set_exa_key("  exa-secret-key  ").unwrap());
+    assert!(code.exa_configured());
+    assert!(code.overview()["exa_configured"].as_bool().unwrap());
+    assert!(!code.overview().to_string().contains("exa-secret-key"));
+    assert!(
+        code.set_exa_key("two words").is_err(),
+        "a key isn't whitespace-separated text"
+    );
+    assert!(code.set_exa_key("line\nbreak").is_err());
+    assert!(!code.set_exa_key("").unwrap());
+    assert!(!code.exa_configured());
 }
