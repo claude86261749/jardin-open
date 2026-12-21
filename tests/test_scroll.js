@@ -55,6 +55,8 @@ async function api(key, method, p, body) {
     const browser = await chromium.launch({ executablePath: process.env.JARDIN_CHROMIUM || undefined });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     const errors = [];
+    let chatRequests = 0;
+    page.on("request", (r) => { if (/\/api\/code\/sessions\/[^/]+\/chat(?:\?|$)/.test(r.url())) chatRequests++; });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${BASE}/?key=${key}`);
     const check = async (name, fn) => {
@@ -293,7 +295,7 @@ async function api(key, method, p, body) {
         const original = window.fetch;
         let release;
         window.fetch = () => new Promise(resolve => { release = resolve; });
-        const request = CodeChat.loadStopped(CodeChat.active());
+        const request = CodeChat.loadStopped(CodeChat.active(), true);
         window.fetch = original;
         CodeChat.onState({state:'working'}, true, {agent:'pi'});
         CodeChat.onSteps({reset:true, steps:[T.step('user', [{type:'text', text:'fresh message'}])]});
@@ -335,6 +337,8 @@ async function api(key, method, p, body) {
       const db = new (require('node:sqlite').DatabaseSync)(path.join(data, 'state.db'));
       db.prepare('update code_sessions set conversation=? where id=?').run(conv, other.id);
       db.close();
+      // Tell the UI about the conversation ID, as opening/stopping the session would.
+      await api(key, "PATCH", `/api/code/sessions/${other.id}`, { title: "Second" });
       const response = page.waitForResponse(r => r.url().endsWith(`/${other.id}/chat`));
       const start = Date.now();
       await page.evaluate(id => { location.hash = `#code/${id}`; }, other.id);
@@ -368,6 +372,18 @@ async function api(key, method, p, body) {
       await frames();
       assert.match(await page.textContent('.cc-steps'), /new branch/);
       assert.doesNotMatch(await page.textContent('.cc-steps'), /stale branch/);
+    });
+
+    await check('code: cached stopped conversation returns without refetching', async () => {
+      await page.fill('.cc-composer textarea', 'keep my draft');
+      const before = chatRequests;
+      await page.evaluate(() => { location.hash = "#code"; });
+      await page.waitForFunction(() => S.view.kind === "code" && !S.view.id);
+      await page.evaluate((id) => { location.hash = `#code/${id}`; }, other.id);
+      await page.waitForFunction((id) => CodeChat.active() === id && document.querySelector(".cc-steps")?.textContent.includes("new branch"), other.id);
+      await frames();
+      assert.equal(chatRequests, before, "switching back reused the cached conversation");
+      assert.equal(await page.inputValue(".cc-composer textarea"), "keep my draft");
     });
 
     // ---------------------------------------------------------------- a chat
