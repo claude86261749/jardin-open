@@ -217,9 +217,19 @@ struct ProjectFile {
     path: String,
 }
 
+#[derive(Deserialize)]
+struct SystemInstructionPatch {
+    text: Option<String>,
+    action: Option<String>,
+}
+
 pub fn routes(code: Arc<Code>) -> Router {
     Router::new()
         .route("/api/code", get(overview))
+        .route(
+            "/api/code/system-instruction",
+            get(read_system_instruction).put(update_system_instruction),
+        )
         .route("/api/code/sessions", post(create_session))
         .route(
             "/api/code/sessions/{sid}",
@@ -280,6 +290,32 @@ async fn overview(State(c): S) -> J {
 
 async fn exa_status(State(c): S) -> J {
     ok(json!({"configured": c.exa_configured()}))
+}
+
+async fn read_system_instruction(State(c): S) -> J {
+    ok(blocking(&c, |c| c.system_instruction()).await?)
+}
+
+async fn update_system_instruction(State(c): S, Body(b): Body<SystemInstructionPatch>) -> J {
+    let r = blocking(&c, move |c| {
+        if let Some(action) = b.action.as_deref() {
+            match action {
+                "dismiss" => c.dismiss_system_instruction_changes(),
+                "append" => c.append_system_instruction_changes(),
+                other => Err(ApiError::bad_request(format!(
+                    "Unknown system instruction action: {other} (expected dismiss or append)"
+                ))),
+            }
+        } else if let Some(text) = b.text.as_deref() {
+            c.set_system_instruction(text)
+        } else {
+            Err(ApiError::bad_request(
+                "Give the system instruction text, or action: dismiss or append",
+            ))
+        }
+    })
+    .await?;
+    ok(r)
 }
 
 async fn set_exa(State(c): S, Body(b): Body<ExaKey>) -> J {

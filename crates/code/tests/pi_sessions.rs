@@ -1525,6 +1525,69 @@ async fn exa_key_is_stored_and_never_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opinions_are_a_global_code_system_instruction_setting() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(&pi_folder(&w.root).to_string_lossy(), None, "", Some("pi"))
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("p", "", &[]).unwrap();
+
+    // The setting starts out as separate opinion defaults, with nothing to warn about yet.
+    let info = code.system_instruction().unwrap();
+    assert_eq!(info["warning"], false);
+    assert_eq!(info["changed"], json!([]));
+    let defaults = info["opinion_defaults"].as_array().unwrap();
+    assert!(defaults.len() > 1);
+    assert!(
+        defaults
+            .iter()
+            .any(|o| o["id"] == "merge-policy" && o["label"] == "Merging pull requests")
+    );
+    assert!(info["text"].as_str().unwrap().contains("Never merge on your own"));
+
+    // A new session gets the setting in its instructions, next to the factual workspace details.
+    let s = code
+        .create("", &[], false, false, Some("p"), Some(&aid), "pi")
+        .unwrap();
+    let sid = s["id"].as_str().unwrap();
+    let file = w
+        .root
+        .join("data/code/sessions")
+        .join(sid)
+        .join("workspace/AGENTS.md");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("## Global system instructions"), "{text}");
+    assert!(text.contains("Never merge on your own"));
+    assert!(text.contains("The project folder is not a git repository"));
+    assert!(text.contains("Markdown image syntax"));
+
+    // Saving our own text replaces the default opinions in later sessions, but not the facts.
+    let saved = code.set_system_instruction("Only the facts.").unwrap();
+    assert_eq!(saved["text"], "Only the facts.");
+    assert_eq!(saved["warning"], false);
+    let s2 = code
+        .create("", &[], false, false, Some("p"), Some(&aid), "pi")
+        .unwrap();
+    let sid2 = s2["id"].as_str().unwrap();
+    let text2 = std::fs::read_to_string(
+        w.root
+            .join("data/code/sessions")
+            .join(sid2)
+            .join("workspace/AGENTS.md"),
+    )
+    .unwrap();
+    assert!(text2.contains("Only the facts."));
+    assert!(!text2.contains("Never merge on your own"));
+    assert!(!text2.contains("Big files (data, downloads)"));
+    assert!(text2.contains("The project folder is not a git repository"));
+
+    let too_long = "x".repeat(jardin_code::opinions::SYSTEM_INSTRUCTION_MAX_CHARS + 1);
+    assert!(code.set_system_instruction(&too_long).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_files_tree_and_preview() {
     let w = world();
     let code = &w.code;
