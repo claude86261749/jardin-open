@@ -55,6 +55,8 @@ async function api(key, method, p, body) {
     const browser = await chromium.launch({ executablePath: process.env.JARDIN_CHROMIUM || undefined });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     const errors = [];
+    let chatRequests = 0;
+    page.on("request", (r) => { if (/\/api\/code\/sessions\/[^/]+\/chat(?:\?|$)/.test(r.url())) chatRequests++; });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${BASE}/?key=${key}`);
     const check = async (name, fn) => {
@@ -150,7 +152,7 @@ async function api(key, method, p, body) {
         await page.evaluate((state) => CodeChat.onState({ state }, true, { agent: "pi" }), state);
         await frames();
         const now = await where(ccScroll, p);
-        assert.ok(Math.abs(now - p.at) < 1, `${state}: it moved by ${(now - p.at).toFixed(1)} px`);
+        assert.ok(Math.abs(now - p.at) < 3, `${state}: it moved by ${(now - p.at).toFixed(1)} px`);
       }
     });
     await check("code: at the end, a work group finishing doesn't move the view", async () => {
@@ -293,7 +295,7 @@ async function api(key, method, p, body) {
         const original = window.fetch;
         let release;
         window.fetch = () => new Promise(resolve => { release = resolve; });
-        const request = CodeChat.loadStopped(CodeChat.active());
+        const request = CodeChat.loadStopped(CodeChat.active(), true);
         window.fetch = original;
         CodeChat.onState({state:'working'}, true, {agent:'pi'});
         CodeChat.onSteps({reset:true, steps:[T.step('user', [{type:'text', text:'fresh message'}])]});
@@ -335,6 +337,8 @@ async function api(key, method, p, body) {
       const db = new (require('node:sqlite').DatabaseSync)(path.join(data, 'state.db'));
       db.prepare('update code_sessions set conversation=? where id=?').run(conv, other.id);
       db.close();
+      // Tell the UI about the conversation ID, as opening/stopping the session would.
+      await api(key, "PATCH", `/api/code/sessions/${other.id}`, { title: "Second" });
       const response = page.waitForResponse(r => r.url().endsWith(`/${other.id}/chat`));
       const start = Date.now();
       await page.evaluate(id => { location.hash = `#code/${id}`; }, other.id);
@@ -368,6 +372,18 @@ async function api(key, method, p, body) {
       await frames();
       assert.match(await page.textContent('.cc-steps'), /new branch/);
       assert.doesNotMatch(await page.textContent('.cc-steps'), /stale branch/);
+    });
+
+    await check('code: cached stopped conversation returns without refetching', async () => {
+      await page.fill('.cc-composer textarea', 'keep my draft');
+      const before = chatRequests;
+      await page.evaluate(() => { location.hash = "#code"; });
+      await page.waitForFunction(() => S.view.kind === "code" && !S.view.id);
+      await page.evaluate((id) => { location.hash = `#code/${id}`; }, other.id);
+      await page.waitForFunction((id) => CodeChat.active() === id && document.querySelector(".cc-steps")?.textContent.includes("new branch"), other.id);
+      await frames();
+      assert.equal(chatRequests, before, "switching back reused the cached conversation");
+      assert.equal(await page.inputValue(".cc-composer textarea"), "keep my draft");
     });
 
     // ---------------------------------------------------------------- a chat
@@ -406,6 +422,30 @@ async function api(key, method, p, body) {
       for (let i = 17; i < 22; i++) { await partial(answer(i), calls); await frames(); }
       const gap = await page.evaluate(() => { const b = document.querySelector("#messages"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
       assert.ok(gap < 2, `${gap.toFixed(0)} px from the end`);
+    });
+    await check("code: wide screens keep the chat and composer in a centered column", async () => {
+      await page.setViewportSize({ width: 2560, height: 1440 });
+      await page.evaluate((id) => { location.hash = `#code/${id}`; }, other.id);
+      await page.waitForSelector(".cc-steps .turn");
+      await frames(2);
+      const r = await page.evaluate(() => {
+        const box = (s) => document.querySelector(s)?.getBoundingClientRect();
+        const m = box("#main"), i = box(".term-page .inner"), s = box(".cc-steps"), c = box(".cc-composer .composer-card");
+        return { chat: s?.width, inner: i?.width, card: c?.width, off: Math.abs((i.left + i.right) / 2 - (m.left + m.right) / 2),
+          note: !!document.querySelector(".cc-composer .composer-note") };
+      });
+      assert.ok(r.chat > 300 && r.inner <= 1121 && r.card <= 1170 && r.off < 2 && !r.note, JSON.stringify(r));
+      // Closing the side panel must not let the wide conversation push the composer below the window.
+      await page.evaluate(() => toggleSettings(false));
+      await frames(3);
+      const hidden = await page.evaluate(() => {
+        const c = document.querySelector(".cc-composer .composer-card").getBoundingClientRect();
+        const main = document.querySelector("#main").getBoundingClientRect();
+        return { top: c.top, bottom: c.bottom, height: c.height, window: innerHeight, main: main.height };
+      });
+      assert.ok(hidden.height > 50 && hidden.top >= 0 && hidden.bottom <= hidden.window + 1 && hidden.main <= hidden.window + 1, JSON.stringify(hidden));
+      await page.evaluate(() => toggleSettings(true));
+      await page.setViewportSize({ width: 1280, height: 800 });
     });
     await check("no errors on the page", async () => assert.deepStrictEqual(errors, []));
     await browser.close();

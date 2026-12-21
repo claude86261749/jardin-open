@@ -19,6 +19,7 @@ const CodeChat = (() => {
   const reasoningShown = () => store(REASONING) !== "folded";
   function setReasoning(shown) {
     store(REASONING, shown ? null : "folded");
+    panes.clear();
     forgetNodes();
     render();
     $(".cc-composer")?.refresh();
@@ -29,7 +30,11 @@ const CodeChat = (() => {
   // replies and thinking: key → a node kept for good and updated in place (as it's written);
   // after: what to do once a render's nodes are in the page; keep: the view's steady scroll.
   let X = null;
-  // Store layout metadata only, never detached conversation DOM or message bodies.
+  // A few recently viewed sessions keep their pane DOM and state, so returning is
+  // immediate rather than fetching and rebuilding the conversation again.
+  const panes = new Map();
+  const PANE_CACHE_MAX = 6;
+  // Store layout metadata separately from the pane cache.
   const positions = new Map();
   function remember() {
     const box = X?.scroll;
@@ -43,11 +48,20 @@ const CodeChat = (() => {
     if (positions.size > 40) positions.delete(positions.keys().next().value);
   }
   function leave() {
+    if (!X) return;
     remember();
-    X?.keep?.stop();
-    X?.reading?.abort();
-    X?.paging?.abort();
+    X.keep?.stop();
+    X.keep = null;
+    X.reading?.abort();
+    X.paging?.abort();
+    if (X.running) X.stale = true;
+    panes.delete(X.sid);
+    panes.set(X.sid, X);
+    while (panes.size > PANE_CACHE_MAX) panes.delete(panes.keys().next().value);
     X = null;
+  }
+  function forget(sid) {
+    panes.delete(sid);
   }
   function restore() {
     if (!X?.loaded || !X.scroll.clientHeight || !X.restore) return;
@@ -61,10 +75,15 @@ const CodeChat = (() => {
   }
   function hide() { remember(); if (X) X.restore = true; }
   function reset(sid, hooks) {
-    leave();
     X = { sid, hooks, steps: new Map(), cache: new Map(), groups: new Map(), replies: new Map(), thinking: new Map(), after: [],
       pending: [], state: null, running: false, session: null, loaded: false, conversation: null, agent: null,
-      opened: new Set(), collapsed: new Set(), keep: null, live: null, restore: true, start: null };
+      opened: new Set(), collapsed: new Set(), keep: null, live: null, restore: true, start: null,
+      root: null, stepsEl: null, jump: null, paged: false, stale: false,
+      loadedSessionConversation: null, loadedConversation: null };
+  }
+  function makeKeep() {
+    return steadyScroll(X.scroll, X.stepsEl, { follow: () => UI.get("codeFollow"), slack: 140,
+      onNote: (end, far) => X.jump?.classList.toggle("show", far) });
   }
   function forgetNodes() {
     X.cache = new Map(); X.groups = new Map(); X.replies = new Map(); X.thinking = new Map();
@@ -73,15 +92,29 @@ const CodeChat = (() => {
 
   // ------------------------------------------------------------ the pane
   function pane(sid, hooks) {
+    if (X?.sid === sid) { X.hooks = hooks; return X.root; }
+    leave();
+    const cached = panes.get(sid);
+    if (cached) {
+      panes.delete(sid);
+      X = cached;
+      X.hooks = hooks;
+      X.restore = true;
+      X.keep = makeKeep();
+      return X.root;
+    }
     reset(sid, hooks);
     const steps = h("div", { class: "msgs-inner cc-steps" },
       h("div", { class: "cc-empty help", role: "status" }, "Reading the conversation…"));
     const scroll = X.scroll = h("div", { class: "cc-scroll" }, steps);
     const jump = h("button", { class: "jump", onclick: () => X.keep.toEnd() }, icon("down"), "Latest");
+    X.stepsEl = steps;
+    X.jump = jump;
     // New output pulls the view down only with "follow new output" on (Settings › UI); otherwise
     // what you're reading stays where it is (steadyScroll, app.js).
-    X.keep = steadyScroll(scroll, steps, { follow: () => UI.get("codeFollow"), slack: 140, onNote: (end, far) => jump.classList.toggle("show", far) });
-    return h("div", { class: "code-chat" }, h("div", { class: "cc-scroll-wrap" }, scroll, jump), h("div", { class: "cc-live" }), composer(sid));
+    X.keep = makeKeep();
+    X.root = h("div", { class: "code-chat" }, h("div", { class: "cc-scroll-wrap" }, scroll, jump), h("div", { class: "cc-live" }), composer(sid));
+    return X.root;
   }
 
   function composer(sid) {
@@ -95,7 +128,6 @@ const CodeChat = (() => {
     const attach = iconButton("attach", "Upload files to this session's /tmp", () => picker.click());
     const hint = h("span", { class: "hint", role: "status" });
     const filesEl = h("div", { class: "cc-files" });
-    const note = h("div", { class: "composer-note" });
     let sending = false;
     let uploading = 0;
     let files = [];
@@ -115,8 +147,6 @@ const CodeChat = (() => {
         h("span", {}, `${f.name} → ${f.path}`),
         h("button", { type: "button", title: "Remove from this message", "aria-label": `Remove ${f.name}`,
           onclick: () => { files = files.filter((x) => x !== f); refresh(); } }, "×"))));
-      note.textContent = TOUCH ? `Pasted into ${a}'s prompt, as you'd paste it`
-        : `Enter to send · Shift+Enter for a new line · drop files to upload them to /tmp · pasted into ${a}'s prompt, as you'd paste it; /commands are typed`;
     };
     const uploadFiles = async (list) => {
       const dropped = [...(list || [])];
@@ -177,7 +207,7 @@ const CodeChat = (() => {
       e.preventDefault(); dragDepth = 0; card.classList.remove("drop");
       uploadFiles(e.dataTransfer?.files);
     });
-    const box = h("div", { class: "composer cc-composer" }, card, note);
+    const box = h("div", { class: "composer cc-composer" }, card);
     box.refresh = refresh;
     setTimeout(() => { grow(); refresh(); });
     return box;
@@ -186,6 +216,7 @@ const CodeChat = (() => {
   // ------------------------------------------------------------ input from the session
   function onSteps(m) {
     if (!X) return;
+    let reuse = null;
     if (m.reset) {
       X.paging?.abort();
       X.paging = null;
@@ -197,18 +228,33 @@ const CodeChat = (() => {
       X.collapsed = new Set(positions.get(X.sid)?.collapsed);
       X.start = positions.get(X.sid)?.start ?? null;
       X.restore = true;
-      X.steps.clear();
-      forgetNodes();
+      if (X.loaded && X.conversation && m.conversation === X.conversation && !X.paged) {
+        reuse = X.steps;
+      } else {
+        X.steps = new Map();
+        X.paged = false;
+        forgetNodes();
+      }
     }
     if (m.reset || m.conversation) X.conversation = m.conversation;
     if (m.agent) X.agent = m.agent;
-    for (const s of m.steps || []) {
-      if (s.gone) {
-        X.paging?.removed.add(s.id);
-        X.steps.delete(s.id);
-        continue;
+    if (reuse) {
+      const next = new Map();
+      for (const s of m.steps || []) {
+        if (s.gone) continue;
+        const old = reuse.get(s.id);
+        next.set(s.id, old && JSON.stringify(old) === JSON.stringify(s) ? old : s);
       }
-      X.steps.set(s.id, s);
+      X.steps = next;
+    } else {
+      for (const s of m.steps || []) {
+        if (s.gone) {
+          X.paging?.removed.add(s.id);
+          X.steps.delete(s.id);
+          continue;
+        }
+        X.steps.set(s.id, s);
+      }
     }
     // A message you sent shows as yours once the agent has it (its own entry), not before.
     if (X.pending.length) {
@@ -216,6 +262,9 @@ const CodeChat = (() => {
       X.pending = X.pending.filter(p => !users.some(s => !p.known.has(s.id)));
     }
     X.loaded = true;
+    X.stale = false;
+    X.loadedSessionConversation = X.session?.conversation || null;
+    X.loadedConversation = X.conversation ?? null;
     render();
     $(".cc-composer")?.refresh();
   }
@@ -223,13 +272,23 @@ const CodeChat = (() => {
   function onState(state, running, session) {
     if (!X) return;
     if (running) X.reading?.abort();
-    X.state = state; X.running = running; X.session = session || X.session;
+    if (session) {
+      const prev = X.session?.conversation || null;
+      const next = session.conversation || null;
+      if (prev !== next) X.stale = true;
+      X.session = session;
+    }
+    X.state = state; X.running = running;
     renderLive();
     $(".cc-composer")?.refresh();
   }
 
-  async function loadStopped(sid) {
+  async function loadStopped(sid, force = false) {
     if (!X || X.sid !== sid || X.running) return;
+    const conv = X.session?.conversation || null;
+    if (!force && X.loaded && !X.stale
+        && (conv ? conv === X.loadedSessionConversation
+                 : (X.conversation ?? null) === X.loadedConversation)) return;
     const owner = X;
     owner.reading?.abort();
     const reading = owner.reading = new AbortController();
@@ -261,6 +320,7 @@ const CodeChat = (() => {
       for (const step of older) if (!owner.steps.has(step.id)) owner.steps.set(step.id, step);
       owner.before = page.before;
       owner.start = older[0]?.id ?? owner.start;
+      owner.paged = true;
       const box = owner.scroll;
       const first = button.nextElementSibling;
       const top = first?.getBoundingClientRect().top;
@@ -829,5 +889,5 @@ const CodeChat = (() => {
   function fmtSecs(s) { return s >= 90 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
   function timeOf(t) { return new Date(t * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }); }
 
-  return { pane, onSteps, onState, loadStopped, render, leave, hide, restore, reasoningShown, setReasoning, active: () => X?.sid };
+  return { pane, onSteps, onState, loadStopped, render, leave, forget, hide, restore, reasoningShown, setReasoning, active: () => X?.sid };
 })();

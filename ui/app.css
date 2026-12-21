@@ -20,8 +20,8 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
 ::selection { background: var(--accent-soft); }
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 
-#app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) var(--settings-w); height: 100vh; height: 100dvh;
-  transition: grid-template-columns .25s var(--ease); }
+#app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) var(--settings-w); grid-template-rows: minmax(0, 1fr);
+  height: 100vh; height: 100dvh; transition: grid-template-columns .25s var(--ease); }
 #app.no-settings { grid-template-columns: var(--side-w) minmax(0, 1fr) 0; }
 #app.no-settings #settings { visibility: hidden; }
 
@@ -278,7 +278,7 @@ button.chip:hover { background: var(--surface-2); color: var(--text); }
 .composer-note { max-width: var(--content-w); margin: 8px auto 0; text-align: center; font-size: 12px; color: var(--faint); }
 
 /* ---------- settings panel */
-#settings { background: var(--side); overflow-y: auto; min-width: 0; padding: 14px 16px 28px; border-left: 1px solid var(--border); position: relative; }
+#settings { background: var(--side); overflow-y: auto; min-width: 0; min-height: 0; padding: 14px 16px 28px; border-left: 1px solid var(--border); position: relative; }
 .set-head { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin-bottom: 4px; }
 .set-head h2 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -.03em; }
 .set-sub { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
@@ -631,7 +631,7 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .chip.guard.warn { color: var(--warn); }
 .chip.guard.bad { color: var(--bad); }
 .chip.on { color: var(--accent-ink); background: var(--accent-soft); }
-.code-page .inner.wide { max-width: none; }
+.code-page .inner.wide { max-width: 1120px; margin-inline: auto; }
 .term-page { display: flex; flex-direction: column; padding-bottom: 12px; }
 .term-page .inner { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
 .pr-chip.merged { color: var(--tag-blue); }
@@ -708,7 +708,7 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .cc-question ul { margin: 6px 0 0; padding-left: 20px; }
 .cc-question li.chosen { font-weight: 600; }
 
-.cc-live { padding: 0 24px; }
+.cc-live { padding: 0 24px; flex: 0 1 auto; min-height: 0; overflow: hidden; }
 .cc-live:empty { display: none; }
 .cc-live > * { max-width: var(--content-w); margin: 0 auto 10px; }
 /* Working or waiting, one height: the conversation above doesn't move when the agent starts or stops. */
@@ -720,7 +720,7 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 .cc-options { display: flex; flex-direction: column; gap: 6px; }
 .cc-options button { justify-content: flex-start; text-align: left; white-space: normal; }
 .cc-ask .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.cc-composer { padding: 0 24px 14px; }
+.cc-composer { padding: 0 24px 14px; flex: none; }
 .cc-composer .bar .small { font-size: 12.5px; }
 .cc-composer .cc-files { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 4px 0; }
 .cc-composer .cc-files:empty { display: none; }
@@ -1049,6 +1049,8 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
   .page.code-page { padding-inline: 10px; overflow-wrap: anywhere; }
   .code-page .page-head h1 { flex-basis: 100%; }
   .term-page[data-pane=chat] { padding-inline: 0; }
+  /* Do not let the desktop full-bleed margin clip conversation text on phones. */
+  .term-page[data-pane=chat] .code-chat { margin-inline: 0; }
   :root[data-cc-dock="on"] .cc-composer .composer-card { padding: 6px 10px; }
   .composer-note { font-size: 11px; margin-top: 4px; }
   .cc-composer .composer-note { display: none; }

@@ -559,8 +559,13 @@ function renderTopbar() {
       onclick: () => showStatus() }, a.label));
   }
   const i = statusInfo();
-  nodes.push(h("button", { id: "status-pill", class: `status-pill ${i.cls}`, title: i.detail || i.text, "aria-label": `Status: ${i.text}`, onclick: () => showStatus() },
-    h("span", { class: "lamp" }), i.text));
+  // The browser extension status belongs to chat runs, not a Code session's
+  // agent. Keep the warning only when the local server itself is down.
+  const codeView = typeof Code !== "undefined" && Code.VIEWS.has(v);
+  if (!codeView || i.text === "Server not reachable") {
+    nodes.push(h("button", { id: "status-pill", class: `status-pill ${i.cls}`, title: i.detail || i.text, "aria-label": `Status: ${i.text}`, onclick: () => showStatus() },
+      h("span", { class: "lamp" }), i.text));
+  }
   if (v === "chat" && S.chat) {
     const id = S.chat.id;
     const actions = [];

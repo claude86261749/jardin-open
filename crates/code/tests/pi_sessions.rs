@@ -588,6 +588,68 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     assert!(!acct.to_string().contains("leaked-provider"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_legacy_session_resolves_its_repository_slug_on_start() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(&pi_folder(&w.root).to_string_lossy(), None, "", Some("pi"))
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    let s = code
+        .create(
+            "",
+            &[json!({"name": "demo"})],
+            false,
+            false,
+            Some("proj"),
+            Some(&aid),
+            "pi",
+        )
+        .unwrap();
+    let sid = s["id"].as_str().unwrap().to_string();
+    assert_eq!(s["repos"][0]["slug"], "owner/demo");
+
+    // Simulate a row saved before slugs were recorded, and the existing project clone.
+    let project = w.root.join("data/projects/proj");
+    let clone = project.join("demo");
+    std::fs::create_dir_all(&clone).unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec![
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/owner/demo.git",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut repos = s["repos"].clone();
+    repos[0]["slug"] = json!("");
+    jardin_code::db::set(
+        &jardin_store::Db::open(&w.root.join("data/state.db")).unwrap(),
+        &sid,
+        &[("repos", Value::String(repos.to_string()))],
+    )
+    .unwrap();
+
+    code.start(&sid, 120, 36).await.unwrap();
+    let fresh = code.summary(&sid).unwrap();
+    assert_eq!(fresh["repos"][0]["slug"], "owner/demo");
+    assert_eq!(fresh["running"], true);
+    code.stop(&sid, "done").await;
+}
+
 /// A pi session, started and idle, with its folder.
 async fn running_pi(w: &World) -> (String, PathBuf) {
     let code = &w.code;
