@@ -87,8 +87,8 @@ function wsUrl(path) {
   return u.href;
 }
 
-async function api(method, path, body, raw = false) {
-  const opts = { method, headers: {} };
+async function api(method, path, body, raw = false, signal) {
+  const opts = { method, headers: {}, signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -374,6 +374,7 @@ async function route() {
   S.editing = null;
   if (typeof Code !== "undefined") {
     if (Code.VIEWS.has(kind)) { store("lastCodeHash", location.hash); return Code.route(kind, id); }
+    CodeChat.leave();
     Code.closeTerminal();
     if (kind !== "usage") Code.setMode("chat");
   }

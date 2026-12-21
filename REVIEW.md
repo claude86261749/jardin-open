@@ -21,6 +21,14 @@
 | Phones | Chat action menu, status/attachment sheets, single pane switch, stacked list cells, wrapping preferences, touch actions, file picker, keyboard viewport sizing, safe-area padding and closed-by-default drawer. | `tests/test_code_ui.js` checks bounding boxes and navigation at 320, 390 and 430 CSS px in Chromium. Physical iOS/Android keyboards, pinch zoom, back gestures, landscape and screen reader behavior still need device testing. See `MOBILE.md` for the original checklist. |
 | Pi → gated preview | Pi sends a port to a Unix broker only present on configured hosts. Nixbox allocates a fixed name under lock, binds it to the caller, listener and record generation, and closes streams after owner exit. | Real Pi with a fake broker; separate local broker/store/gateway/forwarder tests with a simulated namespace identity and real listener, including capacity, reuse, WebSocket close and replacement process. No privileged end-to-end VM test here. |
 
+## Long Code conversations
+
+Previously `/api/code/sessions/{sid}/chat` decoded all entries, WebSocket attach cloned and sorted the entire cache, and the browser mounted the entire conversation. Both paths now return the newest 80 history entries first, ordered oldest to newest within the page. Follow `before` with `?conversation=…&before=…` on the chat endpoint; stop when the cursor is null. Deploy UI and server together and reload open tabs. Old clients do not offer **Show earlier history**.
+
+- Stopped Pi sessions read 64 KiB blocks backwards, following the active parent chain. agy reads descending SQLite indices. Running sessions use an ordered in-memory index and still maintain full history in the background for agent tracking and input reconciliation. A cold live worker, an unusually large individual record, or a distant branch ancestor can still be expensive. Expanding one uncut step is a separate operation.
+- `tests/test_scroll.js` (local Chromium, debug server, synthetic data): 10,000 Pi messages, 11,446,667 bytes on disk; first page 92,909 bytes of JSON, 113–151 ms from hash change through two frames in two runs. Those are different representations, not a network compression ratio. A separate 1,000-entry simulated legacy reset fell from 8,000 DOM descendants and 319 ms synchronous rendering to 1,281 and 50–54 ms. These are not deployed timings.
+- Reproduced and regression-tested terminal and session switches jumping to the bottom, alarm text crossing sessions, and a delayed stopped request replacing live output. Prepending preserves the visible turn. Layout metadata, not transcript DOM, survives switching; previously fetched older pages may need to be requested again.
+
 ## Deployment acceptance checklist
 
 - Deploy the matching nixbox gateway, forwarder and broker together, then the new Jardin launcher; stop/resume test sessions. See `configuration/remote-compute/README.md` in nixbox for the service names and rollback dependency.

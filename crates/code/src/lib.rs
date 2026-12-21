@@ -2219,20 +2219,56 @@ impl Code {
         AnyConversation::open(path, live)
     }
 
+    const CHAT_PAGE: usize = 80;
+
     pub fn chat(&self, sid: &str) -> ApiResult<Value> {
+        self.chat_page(sid, None, None)
+    }
+
+    pub fn chat_page(
+        &self,
+        sid: &str,
+        before: Option<&str>,
+        conversation: Option<&str>,
+    ) -> ApiResult<Value> {
         let row = self.row(sid)?;
+        let stale = || bad("History changed; reload the conversation");
+        if let Some(cursor) = before {
+            if conversation.is_none() {
+                return Err(stale());
+            }
+            if let Some(seq) = cursor.strip_prefix("live:") {
+                let t = self.term(sid).ok_or_else(stale)?;
+                let page = Self::snapshot(&t, Some(seq.parse().map_err(|_| stale())?));
+                if page["conversation"].as_str() != conversation {
+                    return Err(stale());
+                }
+                return Ok(page);
+            }
+        }
         let Some(p) = self.conv_path(&row, None) else {
             return Ok(json!({"conversation": null, "agent": row.agent, "steps": []}));
         };
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned());
-        let mut c = self.open_conversation(sid, p);
-        let steps: Vec<Value> = c
-            .changes()
-            .into_iter()
-            .filter(|ch| !ch.is_gone())
-            .map(|ch| serde_json::to_value(ch).unwrap_or(Value::Null))
-            .collect();
-        Ok(json!({"conversation": stem, "agent": row.agent, "steps": steps}))
+        if before.is_some() && stem.as_deref() != conversation {
+            return Err(stale());
+        }
+        let (entries, next) = if row.agent == "pi" {
+            let live = self
+                .sessions_dir
+                .join(sid)
+                .join("state/pi-live")
+                .join(jardin_agents::piconv::LIVE);
+            jardin_agents::piconv::Conversation::new(p, Some(live))
+                .page(before, Self::CHAT_PAGE)
+                .map_err(bad)?
+        } else {
+            let idx = before.map(str::parse).transpose().map_err(|_| stale())?;
+            let (entries, next) =
+                jardin_agents::agyconv::page(&p, idx, Self::CHAT_PAGE).map_err(bad)?;
+            (entries, next.map(|i| i.to_string()))
+        };
+        Ok(json!({"conversation": stem, "agent": row.agent, "steps": entries, "before": next}))
     }
 
     pub fn chat_step(&self, sid: &str, eid: &str) -> ApiResult<Value> {
@@ -2266,29 +2302,45 @@ impl Code {
         let mut c = lock(&t.conv);
         let mut reset = false;
         if c.as_ref().is_none_or(|x| x.path() != p) {
-            reset = c.is_some();
+            reset = true;
             *c = Some(self.open_conversation(&t.sid, p));
-            lock(&t.steps).clear();
         }
         let changes = c.as_mut().map(|x| x.changes()).unwrap_or_default();
-        let mut steps = lock(&t.steps);
+        reset |= changes.len() > Self::CHAT_PAGE;
         let mut out = Vec::new();
+        let mut steps = lock(&t.steps);
+        let name = c.as_ref().and_then(|c| c.path().file_stem()).and_then(|s| s.to_str());
+        if steps.name.as_deref() != name {
+            *steps = Default::default();
+            steps.name = name.map(str::to_owned);
+        }
         for ch in changes {
-            let v = serde_json::to_value(&ch).unwrap_or(Value::Null);
-            if ch.is_gone() {
-                steps.remove(ch.id());
-            } else {
-                steps.insert(ch.id().to_string(), v.clone());
+            // Live entries move when a message is committed. A late 'gone' for a
+            // temporary ID must not remove the persisted entry now at its sequence.
+            if let Some(seq) = steps.by_id.remove(ch.id()) {
+                if steps.by_seq.get(&seq).is_some_and(|s| s["id"] == ch.id()) {
+                    steps.by_seq.remove(&seq);
+                }
             }
-            out.push(v);
+            let v = ch.to_json();
+            if !reset { out.push(v.clone()); }
+            if let Some(entry) = ch.entry() {
+                steps.by_id.insert(entry.id.clone(), entry.seq);
+                steps.by_seq.insert(entry.seq, v);
+            }
         }
         (reset, out)
     }
 
-    fn sorted_steps(t: &Term) -> Vec<Value> {
-        let mut v: Vec<Value> = lock(&t.steps).values().cloned().collect();
-        v.sort_by_key(|s| s["seq"].as_i64().unwrap_or(0));
-        v
+    // Serialize only the requested window, not the follower's entire cache.
+    fn snapshot(t: &Term, before: Option<i64>) -> Value {
+        let steps = lock(&t.steps);
+        let mut range = steps.by_seq.range(..before.unwrap_or(i64::MAX)).rev();
+        let mut window: Vec<_> = range.by_ref().take(Self::CHAT_PAGE).map(|(_, v)| v).collect();
+        window.reverse();
+        let next = range.next().map(|_| format!("live:{}", window[0]["seq"]));
+        json!({"type":"steps", "reset":true, "agent":t.agent, "conversation":steps.name,
+            "steps":window, "before":next})
     }
 
     fn push_steps(&self, t: &Term, force_reset: bool) {
@@ -2297,7 +2349,7 @@ impl Code {
             return;
         }
         if reset || force_reset {
-            t.tell(json!({"type": "steps", "reset": true, "steps": Self::sorted_steps(t)}));
+            t.tell(Self::snapshot(t, None));
         } else {
             t.tell(json!({"type": "steps", "steps": changes}));
         }
@@ -2314,17 +2366,9 @@ impl Code {
         let steps = if sid == "account" {
             None
         } else {
-            self.poll_steps(&t);
-            let conv = lock(&t.conv).as_ref().map(|c| {
-                c.path()
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            });
-            Some(
-                json!({"type": "steps", "reset": true, "conversation": conv, "agent": t.agent, "steps": Self::sorted_steps(&t)}),
-            )
+            // Only the session worker consumes changes. Attaching another tab must not
+            // swallow a delta meant for the clients that are already watching.
+            Some(Self::snapshot(&t, None))
         };
         Some(ClientFeed {
             state: lock(&t.state).clone(),

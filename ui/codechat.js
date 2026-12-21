@@ -1,8 +1,8 @@
 // A code session as a chat: the agent's conversation (agy or pi), read from its own file into one
-// model (server/convmodel.py: user, assistant, toolResult, compaction, notice and error entries),
+// model (crates/agents/src/convmodel.rs: user, assistant, toolResult, compaction, notice and error entries),
 // and what the agent shows right now (a question with its options, working, a sign-in).
 // It is the same terminal underneath: what you send is pasted into the agent's prompt and Enter
-// pressed, and an option you click is the arrows and Enter you'd press (codesessions.py), only
+// pressed, and an option you click is the arrows and Enter you'd press, only
 // when you send or click. Anything the chat can't show is one click away in the terminal.
 
 const CodeChat = (() => {
@@ -29,11 +29,42 @@ const CodeChat = (() => {
   // replies and thinking: key → a node kept for good and updated in place (as it's written);
   // after: what to do once a render's nodes are in the page; keep: the view's steady scroll.
   let X = null;
-  function reset(sid, hooks) {
+  // Store layout metadata only, never detached conversation DOM or message bodies.
+  const positions = new Map();
+  function remember() {
+    const box = X?.scroll;
+    if (!X?.loaded || !box?.clientHeight || X.restore) return;
+    const y = box.getBoundingClientRect().top;
+    const anchor = [...box.firstElementChild.children].find(n => n.dataset.key && n.getBoundingClientRect().bottom > y);
+    positions.delete(X.sid);
+    positions.set(X.sid, { conversation: X.conversation, top: box.scrollTop, end: nearBottom(box, 3),
+      key: anchor?.dataset.key, offset: anchor ? anchor.getBoundingClientRect().top - y : 0,
+      start: X.start, collapsed: new Set(X.collapsed), groups: new Set([...X.groups].filter(([, g]) => g.el.open).map(([k]) => k)) });
+    if (positions.size > 40) positions.delete(positions.keys().next().value);
+  }
+  function leave() {
+    remember();
     X?.keep?.stop();
+    X?.reading?.abort();
+    X?.paging?.abort();
+    X = null;
+  }
+  function restore() {
+    if (!X?.loaded || !X.scroll.clientHeight || !X.restore) return;
+    X.restore = false;
+    const saved = positions.get(X.sid);
+    if (!saved || saved.end) return X.keep.toEnd();
+    const box = X.scroll;
+    const anchor = [...box.firstElementChild.children].find(n => n.dataset.key === saved.key);
+    box.scrollTop = anchor ? box.scrollTop + anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - saved.offset : saved.top;
+    X.keep.note();
+  }
+  function hide() { remember(); if (X) X.restore = true; }
+  function reset(sid, hooks) {
+    leave();
     X = { sid, hooks, steps: new Map(), cache: new Map(), groups: new Map(), replies: new Map(), thinking: new Map(), after: [],
       pending: [], state: null, running: false, session: null, loaded: false, conversation: null, agent: null,
-      opened: new Set(), collapsed: new Set(), keep: null, live: null };
+      opened: new Set(), collapsed: new Set(), keep: null, live: null, restore: true, start: null };
   }
   function forgetNodes() {
     X.cache = new Map(); X.groups = new Map(); X.replies = new Map(); X.thinking = new Map();
@@ -43,8 +74,9 @@ const CodeChat = (() => {
   // ------------------------------------------------------------ the pane
   function pane(sid, hooks) {
     reset(sid, hooks);
-    const steps = h("div", { class: "msgs-inner cc-steps" });
-    const scroll = h("div", { class: "cc-scroll" }, steps);
+    const steps = h("div", { class: "msgs-inner cc-steps" },
+      h("div", { class: "cc-empty help", role: "status" }, "Reading the conversation…"));
+    const scroll = X.scroll = h("div", { class: "cc-scroll" }, steps);
     const jump = h("button", { class: "jump", onclick: () => X.keep.toEnd() }, icon("down"), "Latest");
     // New output pulls the view down only with "follow new output" on (Settings › UI); otherwise
     // what you're reading stays where it is (steadyScroll, app.js).
@@ -154,43 +186,117 @@ const CodeChat = (() => {
   // ------------------------------------------------------------ input from the session
   function onSteps(m) {
     if (!X) return;
-    if (m.reset) { X.steps = new Map(); forgetNodes(); }
-    if (m.conversation) X.conversation = m.conversation;
+    if (m.reset) {
+      X.paging?.abort();
+      X.paging = null;
+      X.more = null;
+      X.before = m.before;
+      remember();
+      const saved = positions.get(X.sid);
+      if (saved && m.conversation && saved.conversation !== m.conversation) positions.delete(X.sid);
+      X.collapsed = new Set(positions.get(X.sid)?.collapsed);
+      X.start = positions.get(X.sid)?.start ?? null;
+      X.restore = true;
+      X.steps.clear();
+      forgetNodes();
+    }
+    if (m.reset || m.conversation) X.conversation = m.conversation;
     if (m.agent) X.agent = m.agent;
     for (const s of m.steps || []) {
-      if (s.gone) { X.steps.delete(s.id); continue; }
+      if (s.gone) {
+        X.paging?.removed.add(s.id);
+        X.steps.delete(s.id);
+        continue;
+      }
       X.steps.set(s.id, s);
     }
     // A message you sent shows as yours once the agent has it (its own entry), not before.
-    const users = [...X.steps.values()].filter((s) => s.role === "user");
-    X.pending = X.pending.filter((p) => !users.some((s) => !p.known.has(s.id)));
+    if (X.pending.length) {
+      const users = (m.steps || []).filter(s => s.role === 'user' && !s.gone);
+      X.pending = X.pending.filter(p => !users.some(s => !p.known.has(s.id)));
+    }
     X.loaded = true;
-    render(m.reset);
+    render();
     $(".cc-composer")?.refresh();
   }
 
   function onState(state, running, session) {
     if (!X) return;
+    if (running) X.reading?.abort();
     X.state = state; X.running = running; X.session = session || X.session;
     renderLive();
     $(".cc-composer")?.refresh();
   }
 
   async function loadStopped(sid) {
+    if (!X || X.sid !== sid || X.running) return;
+    const owner = X;
+    owner.reading?.abort();
+    const reading = owner.reading = new AbortController();
     try {
-      const r = await api("GET", `api/code/sessions/${sid}/chat`);
-      if (X?.sid === sid) onSteps({ reset: true, steps: r.steps, conversation: r.conversation, agent: r.agent });
-    } catch (e) { fail(e); }
+      const r = await api("GET", `api/code/sessions/${sid}/chat`, undefined, false, reading.signal);
+      if (owner === X && !reading.signal.aborted && !X.running) onSteps({ ...r, reset: true });
+    } catch (e) {
+      if (owner !== X || reading.signal.aborted) return;
+      fill(owner.scroll.firstElementChild, h('div', { class: 'cc-empty help' }, e.message, ' ',
+        h('button', { onclick: () => loadStopped(sid) }, 'Retry')));
+    } finally { if (owner.reading === reading) owner.reading = null; }
   }
 
   // ------------------------------------------------------------ the conversation
+  async function earlierPage() {
+    const owner = X;
+    if (!owner?.before || owner.paging) return;
+    const query = new URLSearchParams({ before: owner.before, conversation: owner.conversation });
+    const controller = owner.paging = new AbortController();
+    controller.removed = new Set();
+    const button = owner.more;
+    button.disabled = true;
+    button.textContent = "Loading earlier history…";
+    try {
+      const page = await api("GET", `api/code/sessions/${owner.sid}/chat?${query}`, undefined, false, controller.signal);
+      if (X !== owner || controller.signal.aborted || page.conversation !== owner.conversation) return;
+      // A newer WebSocket update wins over the page that was in flight.
+      const older = page.steps.filter(step => !controller.removed.has(step.id));
+      for (const step of older) if (!owner.steps.has(step.id)) owner.steps.set(step.id, step);
+      owner.before = page.before;
+      owner.start = older[0]?.id ?? owner.start;
+      const box = owner.scroll;
+      const first = button.nextElementSibling;
+      const top = first?.getBoundingClientRect().top;
+      render();
+      if (first?.isConnected && box.clientHeight) {
+        box.scrollTop += first.getBoundingClientRect().top - top;
+        owner.keep.note();
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) fail(e);
+    } finally {
+      if (owner.paging === controller) owner.paging = null;
+      button.disabled = false;
+      button.textContent = "Show earlier history";
+    }
+  }
+
   // Your messages and the agent's text are the turns; its reasoning is shown as it comes in;
   // everything it does between them (tools, notices, errors) is folded into one line per
   // stretch, open while it works. A tool call and its result are one row (by the call's id).
   function render(toBottom = false) {
     const box = $(".cc-steps");
     if (!box || !X) return;
-    const entries = [...X.steps.values()].sort((a, b) => a.seq - b.seq);
+    const all = [...X.steps.values()].sort((a, b) => a.seq - b.seq);
+    // Older servers can still send unpaged resets during upgrades. Limit those too,
+    // preferring a nearby user turn. Keep the boundary fixed as deltas arrive.
+    const earlier = (end) => {
+      let i = Math.max(0, end - 160);
+      const floor = Math.max(0, i - 40);
+      while (i > floor && all[i].role !== 'user') i--;
+      return i;
+    };
+    let start = X.start == null ? earlier(all.length) : all.findIndex(e => e.id === X.start);
+    if (start < 0) start = earlier(all.length);
+    X.start = all[start]?.id ?? null;
+    const entries = all.slice(start);
     const results = new Map();
     for (const e of entries) if (e.role === "toolResult" && e.toolCallId) results.set(e.toolCallId, e);
     const called = new Set();
@@ -201,6 +307,15 @@ const CodeChat = (() => {
     const lastSeq = entries.length ? entries[entries.length - 1].seq : 0;
     const shown = reasoningShown();
     const nodes = [];
+    if (start || X.before) {
+      const button = X.more ||= h("button", { class: "small cc-history", onclick: () => {
+        if (!button.previousStart) return earlierPage();
+        X.start = button.previousStart;
+        render();
+      } }, "Show earlier history");
+      button.previousStart = start ? all[earlier(start)].id : null;
+      nodes.push(button);
+    }
     let run = null;
     const flush = () => { if (run) { nodes.push(group(run)); run = null; } };
     const work = (item) => (run ||= []).push(item);
@@ -242,7 +357,9 @@ const CodeChat = (() => {
     // selected, its images), and the view keeps what you're reading where it is.
     patchChildren(box, nodes);
     for (const f of X.after.splice(0)) f();
-    if (toBottom) X.keep.toEnd(); else X.keep.settle();
+    if (toBottom) { X.restore = false; X.keep.toEnd(); }
+    else if (X.restore) restore();
+    else if (X.scroll.clientHeight) X.keep.settle();
   }
 
   // A node made once per entry (or block) object: a new object (it changed) makes a new node.
@@ -263,7 +380,8 @@ const CodeChat = (() => {
       const sid = X.sid;
       try {
         const full = await api("GET", `api/code/sessions/${encodeURIComponent(sid)}/chat/${encodeURIComponent(e.id)}`);
-        if (X?.sid !== sid) return;
+        if (X?.sid !== sid || X.steps.get(e.id) !== e) return;
+        full.seq = e.seq;
         X.opened.add(e.id);
         X.steps.set(e.id, full);
         render();
@@ -302,7 +420,10 @@ const CodeChat = (() => {
       r = { node: h("div", { class: "turn model cc-reply", "data-id": e.id, "data-key": key }, body), body, md, raw: null, e: null, tail: null };
       X.replies.set(key, r);
     }
+    if (r.raw === raw && r.e === e && r.running === X.running) return r.node;
+    r.e = e; r.running = X.running;
     if (r.raw !== raw) {
+      r.tail = null;
       // Links to files in the sandbox: the file's name as code, not a link this browser can't
       // open. (Images are shown: see image().)
       const text = raw.replace(/(?<!!)\[([^\]\n]+)\]\(file:\/\/[^)\s]+\)/g, (_, t) => (/^`.*`$/.test(t) ? t : `\`${t}\``));
@@ -339,7 +460,9 @@ const CodeChat = (() => {
       t = { d, sum: h("summary"), body: null, sig: null, sumSig: null, b: null, busy: false };
       d.append(t.sum);
       d.open = !X.collapsed.has(key);
+      const owner = X;
       d.addEventListener("toggle", () => {
+        if (owner !== X || !d.isConnected) return;
         if (d.open) X.collapsed.delete(key); else X.collapsed.add(key);
         paintThinkingSummary(t);
       });
@@ -403,6 +526,7 @@ const CodeChat = (() => {
       // as the agent worked made the conversation's height jump.
       g = { el: h("details", { class: "cc-work", "data-key": `g:${first}` }), sum: h("summary", {}), list: h("div", { class: "cc-work-list" }), sig: null };
       g.el.append(g.sum, g.list);
+      g.el.open = !!positions.get(X.sid)?.groups.has(first);
       X.groups.set(first, g);
     }
     const busy = X.running && (items.some(itemBusy) || (X.state?.state === "working" && items.some((i) => i.last)));
@@ -591,7 +715,10 @@ const CodeChat = (() => {
     b.addEventListener("click", async () => {
       b.disabled = true;
       try {
+        const owner = X;
         const full = await api("GET", `api/code/sessions/${encodeURIComponent(X.sid)}/chat/${encodeURIComponent(res.id)}`);
+        if (owner !== X || X.steps.get(res.id) !== res) return;
+        full.seq = res.seq;
         X.opened.add(res.id);
         X.steps.set(res.id, full);
         render();
@@ -680,7 +807,7 @@ const CodeChat = (() => {
       kids.push(h("div", { class: "cc-status cc-idle" }, h("span", { class: "help" }, `${a} is waiting for you`)));
     }
     fill(box, ...kids);
-    // The work line that is running opens and shows its spinner.
+    // Running state also changes the spinner on the work line.
     if (X.steps.size) render();
   }
 
@@ -702,5 +829,5 @@ const CodeChat = (() => {
   function fmtSecs(s) { return s >= 90 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
   function timeOf(t) { return new Date(t * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }); }
 
-  return { pane, onSteps, onState, loadStopped, render, reasoningShown, setReasoning, active: () => X?.sid };
+  return { pane, onSteps, onState, loadStopped, render, leave, hide, restore, reasoningShown, setReasoning, active: () => X?.sid };
 })();

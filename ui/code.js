@@ -211,6 +211,7 @@ const Code = (() => {
 
   // ------------------------------------------------------------ routing
   async function route(kind, id) {
+    CodeChat.leave();
     setMode("code");
     closeTerminal();
     S.chat = null;
@@ -276,9 +277,11 @@ const Code = (() => {
 
   // Alarms (alarms.rs): a message of yours the agent gets at the times you choose, while the
   // session runs. Setting one is your input, sent like a message (the terminal WebSocket); what
-  // you're writing survives the panel being drawn again (C.alarmDraft).
+  // you're writing survives the panel being drawn again, only for this session.
+  const alarmDrafts = new Map();
   function alarmsCard(s, field) {
-    const d = (C.alarmDraft ||= { text: "", minutes: "30", repeat: true });
+    if (!alarmDrafts.has(s.id)) alarmDrafts.set(s.id, { text: "", minutes: "30", repeat: true });
+    const d = alarmDrafts.get(s.id);
     const list = (s.alarms || []).filter((a) => a.state === "on" || a.note || a.fired || Date.now() / 1000 - a.created < 3600);
     const text = h("textarea", { rows: 2, "data-key": "alarm-text", placeholder: `What ${agentOf(s)} gets`, "aria-label": "The alarm's message",
       value: d.text, oninput: (e) => { d.text = e.target.value; } });
@@ -1243,11 +1246,12 @@ const Code = (() => {
     store("code:pane", k);
     const page = $(".term-page");
     if (!page) return;
+    if (k === "terminal") CodeChat.hide();
     page.dataset.pane = k;
     if (phone.matches) renderTopbar();
     else for (const b of $$(".pane-seg button")) { const on = b.dataset.pane === k; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
     if (k === "terminal") requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); if (!TOUCH) C.term?.focus(); });
-    else requestAnimationFrame(() => { CodeChat.render(true); if (!TOUCH) $(".cc-composer textarea")?.focus({ preventScroll: true }); });
+    else requestAnimationFrame(() => { CodeChat.restore(); if (!TOUCH) $(".cc-composer textarea")?.focus({ preventScroll: true }); });
   }
 
   function showStopped(s) {

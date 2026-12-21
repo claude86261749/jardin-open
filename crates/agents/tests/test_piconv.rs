@@ -128,6 +128,41 @@ fn by_id(ch: &[Change]) -> (Vec<String>, Map<String, Value>) {
 }
 
 #[test]
+fn history_pages_follow_parents_across_blocks_and_ignore_partial_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    let message = |id: &str, parent: Option<&str>, text: &str| {
+        json!({
+            "type":"message", "id":id, "parentId":parent, "message":{"role":"user","content":text}
+        })
+    };
+    write(
+        &path,
+        &[
+            message("root", None, "first"),
+            message("abandoned", Some("root"), "not on this branch"),
+            message("large", Some("root"), &"x".repeat(150_000)),
+            json!({"type":"session_info", "id":"info", "parentId":"large", "name":"testing"}),
+            message("end", Some("info"), "last"),
+        ],
+        false,
+    );
+    append_text(&path, "{\"type\":");
+    let page = |before: Option<&str>| Conversation::new(&path, None).page(before, 2).unwrap();
+    let (tail, cursor) = page(None);
+    assert_eq!(
+        tail.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["large", "end"]
+    );
+    assert!(tail[0].cut.is_some());
+    let (head, next) = page(Some(&cursor.unwrap()));
+    assert_eq!(head.len(), 1);
+    assert_eq!(head[0].id, "root");
+    assert!(next.is_none());
+    assert!(head[0].seq < tail[0].seq);
+}
+
+#[test]
 fn pi_session_file() {
     let mut c = Checks::default();
     let tmp = tempfile::tempdir().expect("tmp");

@@ -391,6 +391,26 @@ fn json(e: &impl serde::Serialize) -> Value {
 }
 
 #[test]
+fn paged_history_matches_visible_steps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("paged.db");
+    let _w = write_db(&db, &fixture().rows);
+    let mut before = None;
+    let mut all = Vec::new();
+    loop {
+        let (mut entries, next) = agyconv::page(&db, before, 3).unwrap();
+        assert!(!entries.is_empty() && entries.len() <= 3);
+        entries.append(&mut all);
+        all = entries;
+        if next.is_none() {
+            break;
+        }
+        before = next;
+    }
+    assert_eq!(all, agyconv::read_all(&db));
+}
+
+#[test]
 fn agy_conversation_file() {
     let fx = fixture();
     let tmp = tempfile::tempdir().expect("tmp");

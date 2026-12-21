@@ -482,6 +482,107 @@ impl Conversation {
         self.file.name.as_deref()
     }
 
+    /// Read one window of the active branch, without constructing a whole-file follower.
+    /// A cursor carries the exclusive byte boundary and the next parent to look for.
+    /// Byte positions give stopped pages stable ordering without counting all preceding lines.
+    pub fn page(
+        mut self,
+        before: Option<&str>,
+        limit: usize,
+    ) -> std::io::Result<(Vec<Entry>, Option<String>)> {
+        use std::io::Error;
+        let mut file = File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        let invalid = || {
+            Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "History changed; reload the conversation",
+            )
+        };
+        let (mut pos, mut parent) = if let Some(cursor) = before {
+            let (offset, id) = cursor.split_once(':').ok_or_else(invalid)?;
+            let end = offset.parse::<u64>().map_err(|_| invalid())?;
+            if end > len || id.is_empty() {
+                return Err(invalid());
+            }
+            (end, Some(id.to_owned()))
+        } else {
+            (len, None)
+        };
+        let mut ids = Vec::new();
+        let mut next = None;
+        let mut end = None;
+        let mut block = vec![0; 65536];
+        // Scan backwards for line boundaries. Ignore an unterminated tail, as read() does.
+        // Read a spanning line once rather than repeatedly copying a large tool result.
+        'blocks: while pos > 0 {
+            let n = pos.min(block.len() as u64) as usize;
+            pos -= n as u64;
+            file.seek(SeekFrom::Start(pos))?;
+            file.read_exact(&mut block[..n])?;
+            for i in (0..n).rev() {
+                let offset = pos + i as u64;
+                if offset != 0 && block[i] != b'\n' {
+                    continue;
+                }
+                let Some(stop) = end.replace(offset) else {
+                    continue;
+                };
+                let start = if offset == 0 { 0 } else { offset + 1 };
+                if stop <= start {
+                    continue;
+                }
+                let mut spanning;
+                let line = if stop <= pos + n as u64 {
+                    &block[(start - pos) as usize..(stop - pos) as usize]
+                } else {
+                    spanning = vec![0; (stop - start) as usize];
+                    file.seek(SeekFrom::Start(start))?;
+                    file.read_exact(&mut spanning)?;
+                    &spanning[..]
+                };
+                let Ok(Value::Object(e)) = serde_json::from_slice(line) else {
+                    continue;
+                };
+                if e.get("type").and_then(Value::as_str) == Some("session") {
+                    continue;
+                }
+                let Some(id) = e.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                    continue;
+                };
+                if parent.as_ref().is_some_and(|p| p != &id) {
+                    continue;
+                }
+                parent = e
+                    .get("parentId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                self.file.lines = start as i64;
+                self.take(e);
+                if self.entry(&id, &mut Budget::cutting()).is_some() {
+                    ids.push(id);
+                }
+                let Some(p) = &parent else { break 'blocks };
+                if ids.len() >= limit {
+                    next = Some(format!("{start}:{p}"));
+                    break 'blocks;
+                }
+            }
+        }
+        // Calls precede results in the file; resolve them after reading both.
+        let mut entries: Vec<_> = ids
+            .iter()
+            .rev()
+            .filter_map(|id| self.made(id).map(|(_, entry)| entry))
+            .collect();
+        if before.is_none() {
+            self.file.lines = len as i64;
+            entries.extend(self.live_entries(self.live_state().as_ref(), &mut Budget::cutting()));
+        }
+        Ok((entries, next))
+    }
+
     // ------------------------------------------------------------ reading the file
 
     fn read(&mut self) {
@@ -912,7 +1013,15 @@ impl Conversation {
     pub fn changes(&mut self) -> Vec<Change> {
         self.read();
         let mut now: Vec<(Entry, Shown)> = Vec::new();
+        let mut ids = HashSet::new();
         for id in self.path_ids() {
+            // Avoid cloning every historical message and tool output on every live tick.
+            if let Some(Some((serial, _))) = self.file.made.get(&id) {
+                if self.shown.get(&id) == Some(&Shown::Made(*serial)) {
+                    ids.insert(id);
+                    continue;
+                }
+            }
             if let Some((serial, e)) = self.made(&id) {
                 let how = if id.starts_with("live:") {
                     Shown::Live(Box::new(e.clone()))
@@ -926,7 +1035,6 @@ impl Conversation {
             now.push((e.clone(), Shown::Live(Box::new(e))));
         }
         let mut out = Vec::new();
-        let mut ids = HashSet::new();
         for (e, how) in now {
             ids.insert(e.id.clone());
             if self.shown.get(&e.id) != Some(&how) {

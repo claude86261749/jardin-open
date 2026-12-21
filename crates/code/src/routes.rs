@@ -423,8 +423,17 @@ async fn delete_session(State(c): S, Path(sid): Path<String>, Query(q): Query<Fi
     ok(json!({"ok": true}))
 }
 
-async fn session_chat(State(c): S, Path(sid): Path<String>) -> J {
-    ok(blocking(&c, move |c| c.chat(&sid)).await?)
+#[derive(Deserialize)]
+struct History {
+    before: Option<String>,
+    conversation: Option<String>,
+}
+
+async fn session_chat(State(c): S, Path(sid): Path<String>, Query(q): Query<History>) -> J {
+    ok(blocking(&c, move |c| {
+        c.chat_page(&sid, q.before.as_deref(), q.conversation.as_deref())
+    })
+    .await?)
 }
 
 async fn session_chat_step(State(c): S, Path((sid, eid)): Path<(String, String)>) -> J {

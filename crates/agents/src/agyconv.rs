@@ -706,6 +706,39 @@ pub fn full(path: &Path, id: &str) -> Option<Entry> {
     Some(model(&s, Budget::Whole))
 }
 
+/// Walk the index backwards, skipping cleared steps without decoding older payloads.
+pub fn page(
+    path: &Path,
+    before: Option<i64>,
+    limit: usize,
+) -> rusqlite::Result<(Vec<Entry>, Option<i64>)> {
+    let c = connect(path).ok_or(rusqlite::Error::InvalidQuery)?;
+    let mut q = c.prepare(
+        "select idx, step_type, status, step_payload from steps where idx < ? order by idx desc",
+    )?;
+    let mut rows = q.query([before.unwrap_or(i64::MAX)])?;
+    let mut entries = Vec::new();
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        let payload = payload_of(row.get_ref(3)?);
+        if let Some(s) = step(
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            payload.as_deref(),
+            Some(CUT),
+        ) {
+            if entries.len() == limit {
+                next = entries.last().map(|e: &Entry| e.seq);
+                break;
+            }
+            entries.push(model(&s, Budget::cutting()));
+        }
+    }
+    entries.reverse();
+    Ok((entries, next))
+}
+
 /// The whole conversation as agy's steps, oldest first.
 pub fn read_steps(path: &Path) -> Vec<Step> {
     Conversation::new(path)
