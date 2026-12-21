@@ -6,7 +6,7 @@
 //
 // Starts the server on a throwaway data folder (JARDIN_UI is this checkout's ui/), and streams
 // made-up output into the page: the chat's partial answers and a code session's steps, as the
-// server sends them. Needs Playwright with Chromium (require("playwright")).
+// server sends them. Needs Node with node:sqlite and Playwright with Chromium.
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
@@ -52,7 +52,7 @@ async function api(key, method, p, body) {
     await api(key, "POST", "/api/code/projects", { name: "p", description: "", repos: [] });
     const sess = await api(key, "POST", "/api/code/sessions", { title: "scroll", repos: [], project: "p", agent: "pi", start: false });
 
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({ executablePath: process.env.JARDIN_CHROMIUM || undefined });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -64,7 +64,8 @@ async function api(key, method, p, body) {
 
     // ---------------------------------------------------------------- a code session
     await page.goto(`${BASE}/#code/${sess.id}`);
-    await page.waitForSelector(".cc-steps");
+    await page.waitForSelector(".cc-empty");
+    await page.waitForFunction(() => document.querySelector('.cc-empty')?.textContent.includes('No conversation'));
     await page.evaluate(() => {
       window.T = { seq: 0, step(role, content, extra = {}) { return { id: `s${++T.seq}`, seq: T.seq, role, at: Date.now() / 1000, content, ...extra }; } };
       const steps = [];
@@ -241,6 +242,132 @@ async function api(key, method, p, body) {
       });
       assert.strictEqual(r.open, true, "the row stays open");
       assert.ok(Math.abs(r.top - top) < 2, `its scroll went from ${top} to ${r.top}`);
+    });
+
+    // Exercise real routing and delayed snapshots, not just repeated deltas on one pane.
+    const other = await api(key, "POST", "/api/code/sessions", { title: "Second", project: "p", agent: "pi", start: false });
+    const gotoSession = async (id) => {
+      await page.evaluate(id => { location.hash = `#code/${id}`; }, id);
+      await page.waitForFunction(id => CodeChat.active() === id && document.querySelector('.cc-steps')?.textContent.includes(`turn ${id}`), id);
+      await frames();
+    };
+    await page.route("**/api/code/sessions/*/chat", async route => {
+      const id = route.request().url().split('/').at(-2);
+      const steps = Array.from({ length: 100 }, (_, seq) => ({ id: `step${seq}`, seq, role: seq % 2 ? 'assistant' : 'user',
+        content: [{ type: 'text', text: `turn ${id} ${seq} ${'a few words '.repeat(40)}` }] }));
+      await route.fulfill({ json: { conversation: id, agent: 'pi', steps } });
+    });
+    await gotoSession(other.id);
+    await gotoSession(sess.id);
+    const scrollTop = () => page.locator('.cc-scroll').evaluate(el => el.scrollTop);
+    const readAt = async top => { await page.locator('.cc-scroll').evaluate((el, top) => { el.scrollTop = top; }, top); await frames(); };
+    await check('code: switching to terminal and back keeps the reading position', async () => {
+      await readAt(1500);
+      await page.click('.pane-seg [data-pane="terminal"]'); await frames();
+      await page.click('.pane-seg [data-pane="chat"]'); await frames();
+      assert.equal(await scrollTop(), 1500);
+    });
+    await check('code: A → B → A restores the right history, draft and position', async () => {
+      await readAt(1200);
+      await page.fill('.cc-composer textarea', 'draft for A');
+      await gotoSession(other.id);
+      assert.equal(await page.inputValue('.cc-composer textarea'), '');
+      await readAt(2300);
+      await gotoSession(sess.id);
+      assert.equal(await page.inputValue('.cc-composer textarea'), 'draft for A');
+      assert.equal(await scrollTop(), 1200);
+      await gotoSession(other.id);
+      assert.equal(await scrollTop(), 2300);
+    });
+    await check('code: alarm drafts belong to one session', async () => {
+      await gotoSession(sess.id);
+      await page.evaluate(() => toggleSettings(true));
+      await page.fill('.alarms textarea', 'Only A');
+      await gotoSession(other.id);
+      assert.equal(await page.inputValue('.alarms textarea'), '');
+      await gotoSession(sess.id);
+      assert.equal(await page.inputValue('.alarms textarea'), 'Only A');
+    });
+    await check('code: delayed stopped response must not replace the live conversation', async () => {
+      await page.evaluate(async () => {
+        const original = window.fetch;
+        let release;
+        window.fetch = () => new Promise(resolve => { release = resolve; });
+        const request = CodeChat.loadStopped(CodeChat.active());
+        window.fetch = original;
+        CodeChat.onState({state:'working'}, true, {agent:'pi'});
+        CodeChat.onSteps({reset:true, steps:[T.step('user', [{type:'text', text:'fresh message'}])]});
+        release(new Response(JSON.stringify({steps:[]})));
+        await request;
+      });
+      assert.match(await page.textContent('.cc-steps'), /fresh message/);
+    });
+    await check('code: large history rendering and incremental updates', async () => {
+      const stats = await page.evaluate(() => {
+        const steps = Array.from({length: 1000}, (_, i) => T.step(i % 2 ? 'assistant' : 'user', [{ type:'text', text:`Turn ${i} ${'some text '.repeat(30)}` }]));
+        const start = performance.now();
+        CodeChat.onSteps({reset:true, steps});
+        const first = performance.now();
+        const times = [];
+        for (let i=0; i<30; i++) {
+          const t = performance.now();
+          CodeChat.onSteps({steps:[{...steps.at(-1), content:[{type:'text', text:`Updated ${i}`}]}]});
+          times.push(performance.now()-t);
+        }
+        times.sort((a,b) => a-b);
+        return {initialMs: Math.round(first-start), p50Ms: +times[15].toFixed(2), p95Ms: +times[28].toFixed(2), nodes: document.querySelectorAll('.cc-steps *').length};
+      });
+      console.log('1000 entries + 30 deltas', stats);
+      assert.ok(stats.nodes < 2000, 'a large snapshot must not mount the entire history');
+      assert.match(await page.textContent('.cc-steps'), /Updated 29/);
+    });
+
+    await check('code: real stopped Pi history loads newest first and prepends without jumping', async () => {
+      await page.unroute('**/api/code/sessions/*/chat');
+      const dir = path.join(data, 'code/sessions', other.id, 'state/pi-sessions');
+      fs.mkdirSync(dir, {recursive: true});
+      const conv = '12345678-1234-1234-1234-123456789abc';
+      const file = path.join(dir, `test_${conv}.jsonl`);
+      const fd = fs.openSync(file, 'w');
+      for (let i = 0; i < 10000; i++) fs.writeSync(fd, JSON.stringify({type: 'message', id: `m${i}`, parentId: i ? `m${i-1}` : null,
+        message: {role: 'user', content: `Question ${i}: ${'some history '.repeat(80)}`}}) + '\n');
+      fs.closeSync(fd);
+      const db = new (require('node:sqlite').DatabaseSync)(path.join(data, 'state.db'));
+      db.prepare('update code_sessions set conversation=? where id=?').run(conv, other.id);
+      db.close();
+      const response = page.waitForResponse(r => r.url().endsWith(`/${other.id}/chat`));
+      const start = Date.now();
+      await page.evaluate(id => { location.hash = `#code/${id}`; }, other.id);
+      const dataPage = await (await response).json();
+      assert.equal(dataPage.steps.length, 80);
+      assert.equal(dataPage.steps[0].id, 'm9920');
+      assert.ok(dataPage.before);
+      await page.waitForSelector('[data-id="m9999"]');
+      await frames();
+      console.log('10k Pi entries', {fileBytes: fs.statSync(file).size, pageBytes: JSON.stringify(dataPage).length, routeToFramesMs: Date.now()-start});
+      assert.ok(await scrollTop() > 0);
+      await readAt(0);
+      const top = () => page.locator('[data-id="m9920"]').evaluate(el => el.getBoundingClientRect().top);
+      const y = await top();
+      await page.click('.cc-history');
+      await page.waitForSelector('[data-id="m9840"]');
+      await frames();
+      assert.ok(Math.abs((await top()) - y) < 2, 'the first visible turn stayed in place');
+      assert.equal(await page.locator('.cc-steps .turn').count(), 160);
+      // A late page from the previous branch cannot resurrect deleted steps or
+      // overwrite a reset, even if a transport ignores cancellation.
+      await page.evaluate(async () => {
+        const original = window.fetch;
+        let release;
+        window.fetch = () => new Promise(resolve => { release = resolve; });
+        document.querySelector('.cc-history').click();
+        window.fetch = original;
+        CodeChat.onSteps({reset:true, conversation:'changed', steps:[T.step('user', [{type:'text', text:'new branch'}])]});
+        release(new Response(JSON.stringify({conversation:'changed', steps:[T.step('user', [{type:'text', text:'stale branch'}])]})));
+      });
+      await frames();
+      assert.match(await page.textContent('.cc-steps'), /new branch/);
+      assert.doesNotMatch(await page.textContent('.cc-steps'), /stale branch/);
     });
 
     // ---------------------------------------------------------------- a chat

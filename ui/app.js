@@ -19,6 +19,14 @@ function h(tag, attrs = {}, ...children) {
     if (c === null || c === undefined || c === false) continue;
     el.append(c instanceof Node ? c : String(c));
   }
+  // Stacked list rows keep the actual desktop column labels.
+  if (tag === "table" && el.matches(".list:not(.usage-table)") && el.tHead?.rows.length) {
+    const labels = [...el.tHead.rows[0].cells].map((th) => th.textContent.trim());
+    for (const body of el.tBodies) for (const row of body.rows) {
+      for (const cell of row.cells) cell.dataset.column = labels[cell.cellIndex] || "";
+    }
+    el.classList.add("stackable");
+  }
   return el;
 }
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -79,8 +87,8 @@ function wsUrl(path) {
   return u.href;
 }
 
-async function api(method, path, body, raw = false) {
-  const opts = { method, headers: {} };
+async function api(method, path, body, raw = false, signal) {
+  const opts = { method, headers: {}, signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -242,6 +250,23 @@ function connect() {
 // Touch screens: Enter makes a new line (there's no Shift), the button sends; a long press
 // shows what a button does (its tooltip).
 const TOUCH = window.matchMedia("(pointer: coarse)").matches;
+const phone = matchMedia("(max-width: 600px)");
+phone.addEventListener("change", () => { closePopover(); renderTopbar(); });
+// iOS resizes the visual viewport, not 100dvh, when its keyboard appears.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const fit = () => {
+    const style = document.documentElement.style;
+    if (vv.scale !== 1 || (!TOUCH && !phone.matches)) {
+      style.removeProperty("--visible-h"); style.removeProperty("--visible-y"); return;
+    }
+    style.setProperty("--visible-h", `${vv.height}px`);
+    style.setProperty("--visible-y", `${vv.offsetTop}px`);
+  };
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+  fit();
+}
 if (TOUCH) {
   document.documentElement.classList.add("touch");
   let pressTimer = 0;
@@ -344,10 +369,12 @@ async function route() {
   flushPending();
   const [kind, id] = location.hash.replace(/^#\/?/, "").split("/");
   document.getElementById("app").classList.remove("show-side");
+  if (window.innerWidth <= 780) toggleSettings(false);
   closePopover();
   S.editing = null;
   if (typeof Code !== "undefined") {
     if (Code.VIEWS.has(kind)) { store("lastCodeHash", location.hash); return Code.route(kind, id); }
+    CodeChat.leave();
     Code.closeTerminal();
     if (kind !== "usage") Code.setMode("chat");
   }
@@ -532,14 +559,21 @@ function renderTopbar() {
       onclick: () => showStatus() }, a.label));
   }
   const i = statusInfo();
-  nodes.push(h("button", { id: "status-pill", class: `status-pill ${i.cls}`, title: i.detail || "", onclick: () => showStatus() },
+  nodes.push(h("button", { id: "status-pill", class: `status-pill ${i.cls}`, title: i.detail || i.text, "aria-label": `Status: ${i.text}`, onclick: () => showStatus() },
     h("span", { class: "lamp" }), i.text));
   if (v === "chat" && S.chat) {
-    if (hotTabs()[S.chat.id] !== undefined) {
-      nodes.push(iconButton("tab", "Show the tab holding this chat", () => api("POST", `api/tab/focus?chat=${S.chat.id}`).catch(fail)));
-    }
-    nodes.push(iconButton("article", "Copy the conversation as Markdown", copyConversation));
-    nodes.push(iconButton("trash", "Delete chat", deleteChat));
+    const id = S.chat.id;
+    const actions = [];
+    if (hotTabs()[id] !== undefined) actions.push(["tab", "Show the tab holding this chat", () => api("POST", `api/tab/focus?chat=${id}`).catch(fail)]);
+    actions.push(["article", "Copy the conversation as Markdown", copyConversation], ["trash", "Delete chat", deleteChat]);
+    if (phone.matches) {
+      nodes.push(h("button", { class: "icon chat-more", "aria-label": "Chat actions", onclick: () => {
+        const close = modal("Chat actions", actions.map(([ic, label, run]) => h("button", {
+          class: `chat-action${ic === "trash" ? " danger" : ""}`,
+          onclick: () => { close(); if (S.chat?.id === id) run(); },
+        }, icon(ic), label)), (done) => [h("button", { onclick: done }, "Cancel")]);
+      } }, "⋯"));
+    } else for (const [ic, label, run] of actions) nodes.push(iconButton(ic, label, run));
   }
   if (typeof Code !== "undefined" && Code.VIEWS.has(v)) { Code.topbarEnd(nodes); fill(bar, nodes); return; }
   nodes.push(iconButton("tune", "Run settings", () => toggleSettings()));
@@ -575,15 +609,22 @@ function showStatus(update = false) {
       h("button", { class: "small", onclick: togglePause }, st.paused ? "Resume queue" : "Pause queue"),
       h("button", { class: "small", onclick: () => { closePopover(); diagnostics(); } }, "Diagnostics")),
   ];
+  if (phone.matches) body.unshift(iconButton("close", "Close status", closePopover, "sheet-close"));
   if (existing) { fill(existing, body); return; }
+  closePopover();
   const pill = $("#status-pill");
   const r = pill.getBoundingClientRect(), mr = $("#main").getBoundingClientRect();
   const pop = h("div", { class: "popover status", style: `top:${r.bottom - mr.top + 6}px;right:${Math.max(8, mr.right - r.right)}px` }, body);
   $("#main").append(pop);
   const away = (e) => { if (!pop.contains(e.target) && !pill.contains(e.target)) closePopover(); };
-  const esc = (e) => { if (e.key === "Escape") closePopover(); };
-  setTimeout(() => { document.addEventListener("mousedown", away); document.addEventListener("keydown", esc); });
-  popoverClose = () => { pop.remove(); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); popoverClose = null; };
+  watchPopover(pop, away);
+}
+
+function watchPopover(pop, away) {
+  const esc = (e) => { if (e.key === "Escape" && !$("#modal-root").childElementCount) closePopover(); };
+  document.addEventListener("pointerdown", away);
+  document.addEventListener("keydown", esc);
+  popoverClose = () => { pop.remove(); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); popoverClose = null; };
 }
 
 // ------------------------------------------------------------------ Google accounts for chats
@@ -703,7 +744,7 @@ function toggleSettings(show) {
   const app = document.getElementById("app");
   const hide = show === true ? false : show === false ? true : !app.classList.contains("no-settings");
   app.classList.toggle("no-settings", hide);
-  store("settingsHidden", hide);
+  if (window.innerWidth > 780) store("settingsHidden", hide);
 }
 
 function renameChat(title) {
@@ -784,7 +825,7 @@ function openNew() {
   renderTopbar();
   renderSidebar();
   renderSettings();
-  setTimeout(() => $("#composer-text")?.focus());
+  if (!TOUCH) setTimeout(() => $("#composer-text")?.focus());
 }
 
 async function openChat(id) {
@@ -803,7 +844,7 @@ async function openChat(id) {
     renderTopbar();
   }
   renderSidebar();
-  setTimeout(() => $("#composer-text")?.focus({ preventScroll: true }));
+  if (!TOUCH) setTimeout(() => $("#composer-text")?.focus({ preventScroll: true }));
   await loadChat(id, !cached);
 }
 
@@ -1692,9 +1733,7 @@ async function showAttachMenu(anchor, upload, pick) {
   pop.style.left = `${Math.max(8, r.left - mr.left - 8)}px`;
   main.append(pop);
   const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target) && !e.target.closest("#modal-root")) closePopover(); };
-  const esc = (e) => { if (e.key === "Escape" && !$("#modal-root").childElementCount) closePopover(); };
-  setTimeout(() => { document.addEventListener("mousedown", away); document.addEventListener("keydown", esc); });
-  popoverClose = () => { pop.remove(); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); popoverClose = null; };
+  watchPopover(pop, away);
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const files = (S.recentFiles || []).filter((f) => !q || f.name.toLowerCase().includes(q));
@@ -1713,7 +1752,7 @@ async function showAttachMenu(anchor, upload, pick) {
   search.addEventListener("input", draw);
   try { S.recentFiles = await api("GET", "api/files"); } catch (e) { fail(e); S.recentFiles = []; }
   draw();
-  search.focus();
+  if (!TOUCH) search.focus();
 }
 
 const LONG_PASTE_CHARS = 4000, LONG_PASTE_LINES = 80;
@@ -2526,7 +2565,7 @@ function modal(title, body, buttons, wide = false) {
   backdrop = h("div", { class: "modal-backdrop", onmousedown: (e) => { if (e.target === backdrop) close(); } }, box);
   root.append(backdrop);
   close.box = box;
-  setTimeout(() => (box.querySelector("input:not([type=checkbox]):not([type=radio]), textarea, select") || box.querySelector(".row .primary"))?.focus());
+  if (!TOUCH) setTimeout(() => (box.querySelector("input:not([type=checkbox]):not([type=radio]), textarea, select") || box.querySelector(".row .primary"))?.focus());
   return close;
 }
 
@@ -2798,12 +2837,12 @@ document.addEventListener("keydown", (e) => {
   if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && S.view.kind === "chat") { e.preventDefault(); jumpTurn(e.key === "ArrowUp" ? -1 : 1); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#search").focus(); }
 });
-if (store("settingsHidden") ?? window.innerWidth <= 1180) document.getElementById("app").classList.add("no-settings");
+if (window.innerWidth <= 780 || (store("settingsHidden") ?? window.innerWidth <= 1180)) document.getElementById("app").classList.add("no-settings");
 // Where the settings panel floats over the chat (narrow windows), a click outside closes it.
-document.addEventListener("mousedown", (e) => {
+document.addEventListener("pointerdown", (e) => {
   const app = document.getElementById("app");
   if (window.innerWidth > 1180 || app.classList.contains("no-settings")) return;
-  if (e.target.closest("#settings, #modal-root, .popover, [aria-label='Run settings'], .chip")) return;
+  if (e.target.closest("#settings, #modal-root, .popover, #topbar button, .chip")) return;
   app.classList.add("no-settings");
 });
 

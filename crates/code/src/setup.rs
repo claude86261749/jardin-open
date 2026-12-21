@@ -71,15 +71,23 @@ pub fn instructions(row: &SessionRow, project: Option<(&str, &str, &Path)>) -> S
         }
         None => LEGACY_TOP.replace("{repos}", &lines),
     };
+    let git = if row.repos.is_empty() {
+        "No repositories are attached. Don't push or open pull requests. Never merge on your own.\n"
+    } else if row.github {
+        crate::consts::GITHUB_INSTRUCTIONS
+    } else {
+        "GitHub is off. Commit in the attached repositories locally; don't push, open or merge pull requests.\n"
+    };
     INSTRUCTIONS
+        .replace("{git}", git)
         .replace("{top}", &top)
         .replace("{notes}", &notes)
 }
 
 /// What a project session's sandbox mounts, in order (mode, folder, where): the project folder,
 /// writable, as its working folder; in it each repository's folder is the session's own clone,
-/// and the instructions file is the session's (read only). A folder of the project's own where a
-/// repository goes is never hidden: the session doesn't start, and says which folder to move.
+/// and the instructions file is the session's (read only). Only overlay the matching project
+/// clone or an empty legacy mount point; never hide an unrelated nonempty directory.
 pub fn mounts(
     row: &SessionRow,
     project_dir: &Path,
@@ -102,15 +110,14 @@ pub fn mounts(
                 p.subdir(&r.name, true).map_err(bad)?;
             }
             Some(rustix::fs::FileType::Directory) => {
-                if !p
-                    .subdir(&r.name, false)
-                    .map_err(bad)?
-                    .list()
-                    .map_err(bad)?
-                    .is_empty()
-                {
+                let dir = p.subdir(&r.name, false).map_err(bad)?;
+                let matching_clone = dir.kind(".git").map_err(bad)? == Some(rustix::fs::FileType::Directory)
+                    && jardin_github::git::repo_origin(&dest)
+                        .and_then(|url| jardin_github::git::parse_github(&url))
+                        .is_some_and(|slug| slug.eq_ignore_ascii_case(&r.slug));
+                if !matching_clone && !dir.list().map_err(bad)?.is_empty() {
                     return Err(ApiError::bad_request(format!(
-                        "The project folder has a folder {0} of its own, where the repository {0} goes, and it isn't empty: move or rename it ({1})",
+                        "The nonempty folder {0} isn't the expected GitHub clone. Check its origin or move it ({1})",
                         r.name,
                         dest.display()
                     )));

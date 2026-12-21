@@ -2,7 +2,8 @@
 
 A hand-off plan for making Jardin's web UI work as well on a phone as on a desktop, with **feature parity**: every
 action that exists on a desktop exists on a phone. It may live in a different place there (a "⋯" menu, a bottom sheet),
-but it is never dropped. Nothing here has been implemented yet. The findings come from an audit of the UI as of branch
+but it is never dropped. This is the original plan, not a current bug list. See `REVIEW.md` for implemented work,
+remaining checks and `tests/test_code_ui.js` coverage. The findings come from an audit of the UI as of branch
 `serve-under-a-path` (relative URLs, so the UI can be served under `/studio/`), at 390×844 with phone emulation,
 compared with 1280×800.
 

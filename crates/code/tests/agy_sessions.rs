@@ -247,9 +247,9 @@ async fn an_agy_session_behind_its_guard() {
     assert_eq!(declared["mcp"], json!(["colab"]));
     let gemini = std::fs::read_to_string(folder.join("workspace/GEMINI.md")).unwrap();
     assert!(
-        gemini.contains("pr open --repo NAME")
+        !gemini.contains("pr open --repo NAME")
             && gemini.contains("project folder is not a git repository")
-            && gemini.contains("origin on GitHub"),
+            && gemini.contains("No repositories are attached"),
         "{gemini}"
     );
     assert!(

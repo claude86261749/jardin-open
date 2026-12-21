@@ -48,6 +48,15 @@ pub struct Spawn {
     pub rows: u16,
 }
 
+/// The browser-facing cache is separate from the file reader. A new WebSocket
+/// can take the latest window without waiting on a file read or input reconciliation.
+#[derive(Default)]
+pub struct History {
+    pub name: Option<String>,
+    pub by_id: HashMap<String, i64>,
+    pub by_seq: std::collections::BTreeMap<i64, Value>,
+}
+
 pub struct Term {
     pub sid: String,
     pub folder: PathBuf,
@@ -70,7 +79,7 @@ pub struct Term {
     pub guard: tokio::sync::Mutex<Option<crate::guard::GuardSession>>,
     pub log: Mutex<crate::LogFollow>,
     pub conv: Mutex<Option<AnyConversation>>,
-    pub steps: Mutex<HashMap<String, Value>>,
+    pub steps: Mutex<History>,
     pub clients: AtomicUsize,
     pub watch: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub unmatched: AtomicUsize,
@@ -209,7 +218,7 @@ impl Term {
             guard: tokio::sync::Mutex::new(None),
             log: Mutex::new(crate::LogFollow::default()),
             conv: Mutex::new(None),
-            steps: Mutex::new(HashMap::new()),
+            steps: Mutex::new(History::default()),
             clients: AtomicUsize::new(0),
             watch: Mutex::new(None),
             unmatched: AtomicUsize::new(0),

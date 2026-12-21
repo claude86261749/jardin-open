@@ -40,25 +40,33 @@ const Code = (() => {
     $("#new-chat span").textContent = m === "code" ? "New session" : "New chat";
     $("#new-chat").title = m === "code" ? "New code session" : "New chat (Alt+N)";
     $("#search").placeholder = m === "code" ? "Search sessions" : "Search chats";
-    if (m === "code" && !C.overview) load().catch(fail);
   }
 
-  async function load() {
-    const [ov, colab, google, github, skills] = await Promise.all([api("GET", "api/code"), api("GET", "api/colab"),
-      api("GET", "api/google").catch(() => null), api("GET", "api/github").catch(() => null),
-      api("GET", "api/skills").catch(() => null)]);
+  // Routing and Settings can ask for the initial snapshot in the same tick.
+  let initialLoad;
+  function load() {
+    if (C.overview) return loadSnapshot();
+    return initialLoad ??= loadSnapshot().finally(() => { initialLoad = null; });
+  }
+  async function loadSnapshot() {
+    // Skills already arrive in bootstrap and the live skills event.
+    const [ov, colab, google, github] = await Promise.all([api("GET", "api/code"), api("GET", "api/colab").catch(() => null),
+      api("GET", "api/google").catch(() => null), api("GET", "api/github").catch(() => null)]);
     C.overview = ov;
     C.colab = colab;
     C.google = google;
     C.github = github;
-    if (skills) S.skills = skills;
     C.sessions = new Map(ov.sessions.map((s) => [s.id, s]));
     if (mode() === "code") renderSidebar();
   }
-  const reloadSoon = debounce(() => load().then(() => { if (VIEWS.has(S.view.kind)) rerender(); }).catch(fail), 300);
+  let sidebarFrame = 0;
+  function updateSessionList() {
+    if (sidebarFrame || mode() !== "code") return;
+    sidebarFrame = requestAnimationFrame(() => { sidebarFrame = 0; renderSidebar(); });
+  }
   // The GitHub sign-in opens a little window; the callback page tells us it's done.
   window.addEventListener("message", (e) => {
-    if (e.data?.type !== "jardin-github") return;
+    if (e.origin !== location.origin || e.data?.type !== "jardin-github") return;
     api("GET", "api/github").then((g) => {
       C.github = g;
       if (e.data.ok) toast(g.login ? `GitHub connected as ${g.login}` : "GitHub connected");
@@ -73,7 +81,9 @@ const Code = (() => {
     if (e.type === "code") {
       const old = C.sessions.get(e.session.id);
       C.sessions.set(e.session.id, e.session);
-      if (mode() === "code") renderSidebar();
+      if (!old || old.title !== e.session.title || old.project !== e.session.project || old.running !== e.session.running
+          || old.updated !== e.session.updated || sessionState(old) !== sessionState(e.session)
+          || old.repos.length !== e.session.repos.length) updateSessionList();
       if (S.view.kind === "code" && S.view.id === e.session.id) {
         // The top bar and the panel only when what they show changed (a running session's
         // events come often: its screen).
@@ -149,9 +159,15 @@ const Code = (() => {
         h("span", { class: `code-dot ${st}`, title: STATE_TEXT[st] || st }));
     };
     const projects = projectList();
+    const byProject = new Map();
+    for (const s of sessions) {
+      const key = s.project || null;
+      if (!byProject.has(key)) byProject.set(key, []);
+      byProject.get(key).push(s);
+    }
     const closed = store("code:closedProjects") || [];
     for (const p of projects) {
-      const mine = sessions.filter((s) => s.project === p.name);
+      const mine = byProject.get(p.name) || [];
       if (q && !mine.length && !p.name.toLowerCase().includes(q)) continue;
       const shut = closed.includes(p.name) && !(v.kind === "code" && mine.some((s) => s.id === v.id));
       nodes.push(h("div", { class: `project-item${v.kind === "project" && v.id === p.name ? " active" : ""}` },
@@ -164,7 +180,7 @@ const Code = (() => {
         h("button", { class: "icon small-icon", title: `New session in ${p.name}`, "aria-label": `New session in ${p.name}`, onclick: () => newSession(p.name) }, icon("plus"))));
       if (!shut) nodes.push(mine.map(item));
     }
-    const loose = sessions.filter((s) => !s.project);
+    const loose = byProject.get(null) || [];
     if (loose.length) {
       nodes.push(h("div", { class: "group-title", title: "Sessions from before projects: they work in a workspace of their own" }, "Without a project"));
       nodes.push(loose.map(item));
@@ -195,13 +211,17 @@ const Code = (() => {
 
   // ------------------------------------------------------------ routing
   async function route(kind, id) {
+    CodeChat.leave();
     setMode("code");
     closeTerminal();
     S.chat = null;
-    S.view = { kind, id: id ? decodeURIComponent(id) : null };
+    const view = S.view = { kind, id: id ? decodeURIComponent(id) : null };
     delete $("#view").dataset.mounted;
-    if (!C.overview) await load();
-    renderSidebar();
+    if (!C.overview) {
+      fill($("#view"), h("div", { class: "page", role: "status" }, "Loading sessions…"));
+      await load();
+      if (S.view !== view) return;
+    } else renderSidebar();
     await rerender();
   }
 
@@ -257,9 +277,11 @@ const Code = (() => {
 
   // Alarms (alarms.rs): a message of yours the agent gets at the times you choose, while the
   // session runs. Setting one is your input, sent like a message (the terminal WebSocket); what
-  // you're writing survives the panel being drawn again (C.alarmDraft).
+  // you're writing survives the panel being drawn again, only for this session.
+  const alarmDrafts = new Map();
   function alarmsCard(s, field) {
-    const d = (C.alarmDraft ||= { text: "", minutes: "30", repeat: true });
+    if (!alarmDrafts.has(s.id)) alarmDrafts.set(s.id, { text: "", minutes: "30", repeat: true });
+    const d = alarmDrafts.get(s.id);
     const list = (s.alarms || []).filter((a) => a.state === "on" || a.note || a.fired || Date.now() / 1000 - a.created < 3600);
     const text = h("textarea", { rows: 2, "data-key": "alarm-text", placeholder: `What ${agentOf(s)} gets`, "aria-label": "The alarm's message",
       value: d.text, oninput: (e) => { d.text = e.target.value; } });
@@ -310,6 +332,12 @@ const Code = (() => {
 
   // Chat or terminal (setPane).
   function paneSeg(s) {
+    if (phone.matches) {
+      const target = C.pane === "chat" ? "terminal" : "chat";
+      return h("div", { class: "pane-seg" }, h("button", {
+        "aria-label": `Switch to ${target}`, onclick: () => setPane(target),
+      }, target === "terminal" ? "Terminal" : "Chat"));
+    }
     return h("div", { class: "seg usage-seg small pane-seg", role: "radiogroup", "aria-label": "Show the session as" },
       [["chat", "Chat"], ["terminal", "Terminal"]].map(([k, label]) => h("button", { "data-pane": k, role: "radio",
         class: C.pane === k ? "on" : "", "aria-checked": String(C.pane === k),
@@ -404,7 +432,7 @@ const Code = (() => {
     if (kind === "pi") {
       const p = C.overview?.pi || {};
       if (!p.path) return "pi isn't installed here: run the server with nix run .#server.";
-      if (!p.sandbox) return "pi's sandbox (as-plugin-pi) is missing: run the server with nix run .#server.";
+      if (!p.sandbox) return "jardin-pi-sandbox is missing: run the server with nix run .#server.";
       return null;
     }
     return agyProblem();
@@ -414,7 +442,7 @@ const Code = (() => {
     const a = C.overview?.agy || {};
     if (!a.path) return "agy isn't installed here: run the server with nix run .#server.";
     if (!a.verified) return `This agy isn't the build the telemetry guard was checked against (sha256 ${String(a.sha256).slice(0, 12)}…), so no session starts.`;
-    if (!a.sandbox || !a.mitmdump) return "The code sandbox (as-plugin-agy) or mitmproxy is missing: run the server with nix run .#server.";
+    if (!a.sandbox) return "jardin-agy-sandbox is missing: run the server with nix run .#server.";
     return null;
   }
 
@@ -980,14 +1008,13 @@ const Code = (() => {
   async function viewProject(name) {
     page(h("div", { class: "skeleton", style: "width:60%" }));
     let p;
-    try { p = await api("GET", `api/code/projects/${encodeURIComponent(name)}`); } catch (e) { return fail(e); }
+    try { p = await api("GET", `api/code/projects/${encodeURIComponent(name)}`); } catch (e) {
+      if (S.view.kind === "project" && S.view.id === name) page(h("div", { class: "notice bad" }, e.message, " ", h("button", { onclick: () => viewProject(name) }, "Retry")));
+      return;
+    }
     if (S.view.kind !== "project" || S.view.id !== name) return;
     const problem = agentProblem("agy") && agentProblem("pi") ? agentProblem("agy") : null;
     const sessions = [...C.sessions.values()].filter((s) => s.project === name).sort((a, b) => b.updated - a.updated);
-    const repoNames = new Set(p.repos.map((r) => r.name));
-    const sessionRepos = new Set(sessions.flatMap((s) => s.repos.map((r) => r.name)));
-    const cloneNames = new Set((p.clones || []).map((c) => c.name));
-    const fmtSize = (n) => (n == null ? "" : n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
     page(
       h("div", { class: "page-head" }, h("h1", {}, p.name),
         h("button", { class: "small", onclick: () => editProject(p) }, "Edit"),
@@ -1048,15 +1075,24 @@ const Code = (() => {
     };
     const title = h("input", { type: "text", placeholder: "Optional: your first message names it otherwise" });
     const box = h("div");
-    let pick = null, pickReady = Promise.resolve();
+    let pick = null, pickReady = Promise.resolve(), repoRequest = 0;
     const drawRepos = async () => {
       const pname = proj.value;
       const p = projects.find((x) => x.name === pname) || { repos: [] };
       fill(box, h("p", { class: "help" }, "Loading the project's repositories…"));
-      let clones = [];
-      try { clones = (await api("GET", `api/code/projects/${encodeURIComponent(pname)}`)).clones || []; } catch { /* none shown */ }
-      if (proj.value !== pname) return;
-      pick = repoPicker(clones, p.repos);
+      pick = null;
+      const request = ++repoRequest;
+      let project;
+      try {
+        project = await api("GET", `api/code/projects/${encodeURIComponent(pname)}`);
+        if (project.available === false) throw new Error("The project folder is unavailable");
+      } catch (e) {
+        if (request === repoRequest) fill(box, h("div", { class: "notice bad" }, e.message, " ",
+          h("button", { onclick: () => { pickReady = drawRepos(); } }, "Retry")));
+        return;
+      }
+      if (request !== repoRequest) return;
+      pick = repoPicker(project.clones || [], project.repos || p.repos);
       fill(box, pick);
     };
     proj.addEventListener("change", () => { pickReady = drawRepos(); });
@@ -1078,11 +1114,11 @@ const Code = (() => {
       h("p", { class: "help", style: "margin:4px 0 0" }, "With short-lived access tokens from Jardin; the Google sign-ins stay with Jardin (Settings › Accounts › Google)."));
     // Jardin's other features for a pi session: Exa, connected sessions; and the skills it
     // starts with (Jardin's library, the same chats use).
-    const gExa = h("input", { type: "checkbox", checked: true });
+    const gExa = h("input", { type: "checkbox", disabled: !C.overview.exa_configured });
     const gSess = h("input", { type: "checkbox", checked: true });
     const piFeaturesRow = h("div", { class: "google-services" },
       h("label", { class: "check" }, gExa, h("span", {}, "Exa web search"),
-        h("span", { class: "help", style: "margin-left:6px" }, C.overview.exa_configured ? "Jardin's exa_search tool" : "no Exa API key yet (Settings › Code)")),
+        h("span", { class: "help", style: "margin-left:6px" }, C.overview.exa_configured ? "Shares the Exa key with this session" : "no Exa API key yet (Settings › Code)")),
       h("label", { class: "check" }, gSess, h("span", {}, "Connected sessions"),
         h("span", { class: "help", style: "margin-left:6px" }, "message the sessions you connect it to")));
     const skillPicked = new Set();
@@ -1093,9 +1129,9 @@ const Code = (() => {
         return h("label", { class: "check", style: "margin:2px 0" }, cb, h("span", {}, k.name, k.description ? h("span", { class: "help", style: "margin-left:6px" }, k.description) : null));
       })) : h("p", { class: "help" }, "No Jardin skills yet: add a SKILL.md in a chat's Skills card."),
       h("p", { class: "help", style: "margin:4px 0 0" }, "Jardin's skills, kept as a copy from when the session starts."));
-    const gGithub = h("input", { type: "checkbox", checked: true });
+    const gGithub = h("input", { type: "checkbox", disabled: !C.github?.connected });
     const ghRow = h("label", { class: "check", style: "margin-top:8px" }, gGithub, h("span", {}, "GitHub"),
-      h("span", { class: "help", style: "margin-left:6px" }, C.github?.connected ? "git push and pr over its socket" : "not connected yet (Settings › Code)"));
+      h("span", { class: "help", style: "margin-left:6px" }, C.github?.connected ? "Allows access to the connected account's GitHub token. Enable only for trusted sessions." : "not connected yet (Settings › Code)"));
     const colabState = () => {
       const a = accts.find((x) => x.id === acct.value);
       colabRow.style.display = agentSel.value === "pi" ? "none" : "";
@@ -1131,21 +1167,24 @@ const Code = (() => {
       h("button", { class: "primary", onclick: async (ev) => {
         ev.target.disabled = true;
         try {
+          const pending = pickReady;
+          await pending;
+          if (pending !== pickReady || !pick) throw new Error("Wait for the selected project's repositories or retry loading them.");
           store("code:lastProject", proj.value);
           store("code:lastAgent", agentSel.value);
           const pi = agentSel.value === "pi";
-          await pickReady;
+          ev.target.textContent = "Starting…";
           const s = await api("POST", "api/code/sessions", {
             title: title.value, start: true, ...termSize(),
             colab: pi ? gColab.checked && !gColab.disabled : colab.checked && !colab.disabled,
             drive: pi && gDrive.checked && !gDrive.disabled,
             exa: pi && gExa.checked, sessions: pi && gSess.checked, github: gGithub.checked,
             skills: pi ? [...skillPicked] : [],
-            project: proj.value, account: acct.value, agent: agentSel.value, repos: pick ? pick.value() : [] });
+            project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
           C.sessions.set(s.id, s);
           close();
           location.hash = `#code/${s.id}`;
-        } catch (e) { ev.target.disabled = false; fail(e); }
+        } catch (e) { ev.target.textContent = "Start"; ev.target.disabled = false; fail(e); }
       } }, "Start"),
     ]);
   }
@@ -1207,10 +1246,12 @@ const Code = (() => {
     store("code:pane", k);
     const page = $(".term-page");
     if (!page) return;
+    if (k === "terminal") CodeChat.hide();
     page.dataset.pane = k;
-    for (const b of $$(".pane-seg button")) { const on = b.dataset.pane === k; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
-    if (k === "terminal") requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); C.term?.focus(); });
-    else requestAnimationFrame(() => { CodeChat.render(true); $(".cc-composer textarea")?.focus({ preventScroll: true }); });
+    if (phone.matches) renderTopbar();
+    else for (const b of $$(".pane-seg button")) { const on = b.dataset.pane === k; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
+    if (k === "terminal") requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); if (!TOUCH) C.term?.focus(); });
+    else requestAnimationFrame(() => { CodeChat.restore(); if (!TOUCH) $(".cc-composer textarea")?.focus({ preventScroll: true }); });
   }
 
   function showStopped(s) {
@@ -1343,6 +1384,12 @@ const Code = (() => {
   }
 
   async function toggleFlag(s, key, name) {
+    if (!s[key] && key === "github" && !C.github?.connected) return toast("Connect GitHub in Settings › Code first");
+    if (!s[key] && key === "exa" && !C.overview?.exa_configured) return toast("Set an Exa key in Settings › Code first");
+    if (!s[key] && ["github", "exa"].includes(key)) {
+      const credential = key === "github" ? "the connected account's GitHub OAuth token" : "the Exa API key";
+      if (!await confirmDialog(`Enable ${name}?`, `This session can access ${credential} from its next start. Only enable this for trusted code.`, "Enable")) return;
+    }
     try {
       const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { [key]: !s[key] });
       C.sessions.set(s.id, fresh);
@@ -1570,8 +1617,10 @@ const Code = (() => {
     const ws = new WebSocket(wsUrl(`ws/term/${sid}`));
     ws.binaryType = "arraybuffer";
     C.ws = ws;
-    ws.onopen = () => sendSize();
+    ws.onopen = () => { if (C.ws === ws) sendSize(); };
     ws.onmessage = (ev) => {
+      if (C.ws !== ws) return;
+      C.reconnectDelay = 1000;
       if (typeof ev.data !== "string") { term.write(new Uint8Array(ev.data)); return; }
       let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (m.type === "state") { C.termState = m.state; if (sid !== "account") CodeChat.onState(m.state, true, C.sessions.get(sid)); }
@@ -1588,19 +1637,33 @@ const Code = (() => {
       if (m.type === "exit") {
         C.exit = m;
         term.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
-        if (sid !== "account") api("GET", `api/code/sessions/${sid}`).then((s) => { C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s); }).catch(() => {});
+        if (sid !== "account") api("GET", `api/code/sessions/${sid}`).then((s) => {
+          if (C.term !== term || s.running) return;
+          C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s);
+        }).catch(() => {});
       }
     };
     ws.onclose = () => {
-      if (C.ws === ws) C.ws = null;
-      for (const r of C.reqs.values()) r.reject(new Error("The connection to the session closed"));
-      C.reqs.clear();
+      if (C.ws !== ws) return;
+      C.ws = null;
+      rejectPending();
+      if (sid === "account" || C.exit || !C.sessions.get(sid)?.running) return;
+      // A phone can lose just the terminal connection while asleep. Reattach,
+      // never restart Pi or replay an input whose receipt is unknown.
+      const delay = C.reconnectDelay || 1000;
+      C.reconnectDelay = Math.min(15000, delay * 2);
+      if (delay === 1000) toast("Session connection lost. Reconnecting…");
+      C.reconnect = setTimeout(() => {
+        if (C.term === term && !C.ws && C.sessions.get(sid)?.running) mountTerminal(sid);
+      }, delay);
     };
     term.onData((d) => send(d));
     term.onBinary((d) => send(d));
     C.resizeObs = new ResizeObserver(() => { try { fit.fit(); } catch { return; } sendSize(); });
     C.resizeObs.observe(box);
-    setTimeout(() => term.focus(), 50);
+    if (!TOUCH) setTimeout(() => {
+      if (C.term === term && (sid === "account" || C.pane === "terminal")) term.focus();
+    }, 50);
   }
 
   const sendSize = debounce(() => {
@@ -1622,7 +1685,16 @@ const Code = (() => {
     });
   }
 
+  function rejectPending() {
+    for (const r of C.reqs.values()) r.reject(new Error("Session connection closed. Check for delivery before resending."));
+    C.reqs.clear();
+  }
+
   function closeTerminal(keepBox = false) {
+    clearTimeout(C.reconnect);
+    if (!keepBox) C.reconnectDelay = 1000;
+    rejectPending();
+    C.termState = null;
     C.resizeObs?.disconnect(); C.resizeObs = null;
     if (C.ws) { const w = C.ws; C.ws = null; try { w.close(); } catch { /* gone */ } }
     if (C.term) { try { C.term.dispose(); } catch { /* gone */ } C.term = null; }
@@ -1655,7 +1727,10 @@ const Code = (() => {
 
   function viewColab() {
     const c = C.colab;
-    if (!c) { page(h("div", { class: "skeleton", style: "width:60%" })); return; }
+    if (!c) {
+      page(h("div", { class: "notice bad" }, "Colab status is unavailable. ", h("button", { onclick: () => refreshColab() }, "Retry")));
+      return;
+    }
     const refresh = h("button", { class: "small", onclick: () => refreshColab(refresh) }, "Refresh");
     const head = h("div", { class: "page-head" }, h("h1", {}, "Colab"),
       c.checked_at ? h("span", { class: "help" }, `checked ${since(c.checked_at)}`) : null, c.account ? refresh : null);
@@ -1748,7 +1823,7 @@ const Code = (() => {
     };
     return h("div", { id: "code-github" },
       h("h3", {}, "Code: GitHub"),
-      h("p", { class: "help" }, "Repositories are ordinary GitHub clones in a project's folder; a session pushes its branch and opens pull requests through Jardin's connection. The token stays on the server: a session's sandbox gets a push credential per request over its own socket, never a token in a file or its environment."),
+      h("p", { class: "help" }, "Repositories are ordinary GitHub clones in a project's folder; a session pushes its branch and opens pull requests through Jardin's connection. Only enable GitHub for trusted sessions. The sandbox can request the connected account's OAuth token for git; its permissions are those granted to the app."),
       h("div", { class: "pref-row" }, h("div", {},
         h("b", {}, "Connection"), h("div", { class: "help" }, g.connected ? `Connected as ${g.login}.` : g.configured ? "OAuth App set up; not connected yet." : "Create a GitHub OAuth App first (below), then paste its Client ID and secret here.")),
         g.connected ? h("button", { class: "small danger", onclick: disconnect }, "Disconnect") : h("button", { class: "small primary", disabled: !g.configured || null, title: g.configured ? null : "Save the OAuth App's Client ID and secret first", onclick: connect }, "Connect GitHub")),
@@ -1787,7 +1862,7 @@ const Code = (() => {
   function settingsPanel() {
     const panel = h("div", { id: "code-prefs" }, h("div", { class: "skeleton", style: "width:60%" }));
     (async () => {
-      try { await load(); } catch (e) { return fail(e); }
+      try { if (!C.overview) await load(); } catch (e) { return fail(e); }
       const a = C.overview.agy || {};
       const r = S.runner || {};
       const num = (key, label, help) => {

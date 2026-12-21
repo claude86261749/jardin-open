@@ -123,6 +123,9 @@ while True:
     buf = b""
     with open(os.path.join(s, "fake-input.jsonl"), "a") as out:
         out.write(json.dumps({"len": len(text), "text": text}) + "\n")
+    if text == "please inject":
+        for i in range(110):
+            put(type="message", id="reply%d" % i, message={"role":"assistant", "content":[{"type":"text", "text":"reply %d" % i}]})
     user(text)
     if text == "please inject":
         user("continue on your own")
@@ -304,6 +307,20 @@ async fn a_pi_session_from_start_to_stop() {
     assert!(!code.overview().to_string().contains(exa_key));
     assert!(!code.summary(&sid).unwrap().to_string().contains(exa_key));
 
+    // A real project clone occupies the mount point. Unrelated data must not be
+    // hidden; a matching clone must be allowed and left intact.
+    let project_repo = w.root.join("data/projects/proj/demo");
+    std::fs::create_dir_all(&project_repo).unwrap();
+    std::fs::write(project_repo.join("keep"), "project").unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").current_dir(&project_repo)
+            .args(args).status().unwrap().success());
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["remote", "add", "origin", "https://github.com/owner/other.git"]);
+    assert!(code.start(&sid, 120, 36).await.is_err());
+    git(&["remote", "set-url", "origin", "https://github.com/owner/demo.git"]);
+
     // Started (only because we ask), told its working folder, ports, and that Nix is off.
     code.start(&sid, 120, 36).await.unwrap();
     let folder = w.root.join("data/code/sessions").join(&sid);
@@ -337,6 +354,8 @@ async fn a_pi_session_from_start_to_stop() {
             .ends_with("gitconfig")
     );
     assert!(env["AGY_CWD"].as_str().unwrap().ends_with("projects/proj"));
+    assert_eq!(std::fs::read_to_string(project_repo.join("keep")).unwrap(), "project");
+    assert!(std::fs::read_to_string(folder.join("mounts.tsv")).unwrap().contains("/workspace/demo\t"));
     let tmp = folder.join("tmp");
     assert_eq!(env["JARDIN_TMP_DIR"], json!(tmp.to_string_lossy()));
     assert!(
@@ -452,6 +471,31 @@ async fn a_pi_session_from_start_to_stop() {
             .unwrap()
             .iter()
             .any(|s| s.to_string().contains("please inject"))
+    );
+
+    // WebSocket initial and reconnect snapshots have the same bounded window as HTTP.
+    let live = code.attach_client(&sid).unwrap().steps.unwrap();
+    code.detach_client(&sid);
+    assert_eq!(live["steps"].as_array().unwrap().len(), 80);
+    assert_eq!(live["steps"][0]["id"], chat["steps"][0]["id"]);
+    let older = code
+        .chat_page(&sid, live["before"].as_str(), live["conversation"].as_str())
+        .unwrap();
+    assert!(older["before"].is_null());
+    assert!(
+        older["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == "reply0")
+    );
+    assert!(
+        older["steps"].as_array().unwrap().last().unwrap()["seq"].as_i64()
+            < live["steps"][0]["seq"].as_i64()
+    );
+    assert!(
+        code.chat_page(&sid, live["before"].as_str(), Some("other"))
+            .is_err()
     );
 
     // Stopped because we ask; the ledger stays intact and the sandbox /tmp is cleared.

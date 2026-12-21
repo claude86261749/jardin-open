@@ -98,8 +98,9 @@ impl Repos for GithubRepos {
     ) -> ApiResult<Cloned> {
         let dir = project_repo(name, project_dir)?;
         let info = self.info(name, project_dir)?;
-        let origin = jardin_github::git::origin_url(&dir)
-            .ok_or_else(|| ApiError::bad_request(format!("{name} has no origin")))?;
+        // The session's credential helper supports GitHub HTTPS, even when the
+        // project was originally cloned over SSH.
+        let origin = jardin_github::git::github_url(&info.slug);
         // Bring the project's clone up to date from GitHub when it can (offline, the copy it
         // has is what the session starts from).
         if let Some(token) = self.github.token_opt()

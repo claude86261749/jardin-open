@@ -152,6 +152,11 @@ async function chromium(url) {
   await send("Page.enable", {}, sessionId);
   const page = {
     errors,
+    async phone(width, height = 780) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
+      await send("Emulation.setDeviceMetricsOverride", { width, height, mobile: true, deviceScaleFactor: 1 }, sessionId);
+      await page.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
+    },
     async eval(expr, ms = 3_000) {
       const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId, ms);
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -314,6 +319,10 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
     await api(key, "POST", "/api/code/projects", { name: "p", description: "", repos: [] });
     const sess = await api(key, "POST", "/api/code/sessions", { title: "google", repos: [], project: "p", agent: "pi", start: false });
 
+    await check("new sessions don't implicitly share GitHub or Exa credentials", async () => {
+      assert.equal(!!sess.github, false);
+      assert.equal(!!sess.exa, false);
+    });
     await check("a new pi session gets the defaults: Drive on, Colab off", async () => {
       assert.strictEqual(sess.drive, 1);
       assert.strictEqual(sess.colab, 0);
@@ -376,6 +385,44 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
       await page.shot("7-new-session");
     });
 
+    await check("phone: session, project, chat actions, status and run settings fit", async () => {
+      const dismiss = `document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`;
+      await page.eval(dismiss);
+      const chat = await api(key, "POST", "/api/chats", { title: "Phone layout with a long title", settings: { provider: "aistudio" } });
+      const fits = async (selector) => {
+        const layout = await page.eval(`(() => {
+          const els = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => e.offsetWidth);
+          const outside = els.filter(e => { const r = e.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1; });
+          return [els.length, document.documentElement.scrollWidth - innerWidth, outside.map(e => e.className)];
+        })()`);
+        assert.ok(layout[0], selector);
+        assert.deepStrictEqual(layout.slice(1), [0, []], `${selector} ${JSON.stringify(layout)}`);
+      };
+      for (const w of [320, 390, 430]) {
+        await page.phone(w);
+        await page.eval(`location.hash = '#code/${sess.id}'`);
+        await page.until(`document.querySelector('.cc-composer .send-btn')`, "the composer");
+        await fits("#topbar button, .cc-composer button");
+        await page.eval(`document.querySelector('.pane-seg button[aria-label="Switch to terminal"]').click()`);
+        await fits(".term-line button, #topbar button");
+        await page.eval(`document.querySelector('.pane-seg button[aria-label="Switch to chat"]').click()`);
+        await page.eval(`location.hash = '#project/p'`);
+        await page.until(`document.querySelector('.code-page table.stackable')`, "session cards");
+        await fits(".code-page table.stackable td");
+        await page.eval(`location.hash = '#chat/${chat.id}'`);
+        await page.until(`document.querySelector('.chat-more')`, "chat actions");
+        await fits("#topbar button");
+        await page.eval(`document.querySelector('.chat-more').click()`);
+        await fits(".chat-action");
+        await page.eval(`${dismiss}; document.querySelector('#status-pill').click()`);
+        await fits(".popover.status, .popover.status button");
+        await page.eval(`closePopover(); document.querySelector('#topbar button.icon[aria-label="Run settings"]').click()`);
+        await page.until(`!document.querySelector('#app').classList.contains('no-settings')`, "settings open");
+        await page.eval(`toggleSettings(false); openPrefs('ui')`);
+        await fits(".prefs-tabs button, .ui-row .seg button");
+        await page.eval(dismiss);
+      }
+    });
     await check("no errors in the page", async () => assert.deepStrictEqual(page.errors, []));
     if (UNDER) {
       await check(`the page asked for nothing outside ${UNDER}`, async () => {

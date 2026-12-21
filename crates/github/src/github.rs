@@ -252,7 +252,7 @@ impl Github {
         Ok(overview)
     }
 
-    /// The token, for the server's own git and API calls. Never handed to a sandbox wholesale.
+    /// OAuth token for server operations and the opted-in session's git credential helper.
     pub fn token(&self) -> ApiResult<String> {
         store::account(&self.db)?
             .map(|a| a.token)
@@ -298,6 +298,9 @@ impl Github {
         let text = resp.text().await.unwrap_or_default();
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if status.is_success() {
+            if !v.is_object() && !v.is_array() {
+                return Err(bad("GitHub returned an invalid response"));
+            }
             return Ok(v);
         }
         let msg = v
@@ -314,7 +317,11 @@ impl Github {
                 "GitHub no longer accepts the connected account: reconnect it in Settings › Code › GitHub",
             ));
         }
-        Err(bad(format!("GitHub: {msg}")))
+        let reasons: Vec<_> = v["errors"].as_array().into_iter().flatten()
+            .filter_map(|e| e.as_str().or_else(|| e["message"].as_str()))
+            .take(3).collect();
+        let detail = if reasons.is_empty() { msg } else { format!("{msg}: {}", reasons.join("; ")) };
+        Err(bad(format!("GitHub: {detail}")))
     }
 
     /// The pull requests of a repository (all states, newest first), optionally only one head
@@ -370,7 +377,7 @@ impl Github {
                         reqwest::Method::PATCH,
                         &format!("/repos/{slug}/pulls/{number}"),
                         &[],
-                        Some(json!({"title": title, "body": body})),
+                        Some(json!({"title": title, "body": body, "base": into})),
                     )
                     .await?;
                 return Ok(normalize_pr(slug, &v));
@@ -415,14 +422,17 @@ impl Github {
     }
 
     /// Merges a pull request (a merge commit, as GitHub's Merge button does), and returns it.
-    pub async fn merge_pr(&self, slug: &str, number: i64) -> ApiResult<Value> {
-        self.call(
+    pub async fn merge_pr(&self, slug: &str, number: i64, sha: &str) -> ApiResult<Value> {
+        let result = self.call(
             reqwest::Method::PUT,
             &format!("/repos/{slug}/pulls/{number}/merge"),
             &[],
-            Some(json!({"merge_method": "merge"})),
+            Some(json!({"merge_method": "merge", "sha": sha})),
         )
         .await?;
+        if result["merged"] != true {
+            return Err(bad("GitHub did not confirm the merge. Check pr status."));
+        }
         let pr = self.get_pr(slug, number).await?;
         Ok(normalize_pr(slug, &pr))
     }

@@ -78,11 +78,11 @@ struct NewSession {
     colab: Option<bool>,
     /// pi's Google Drive tools; the same default.
     drive: Option<bool>,
-    /// pi's Exa search tool (when its key is set); not given: on.
+    /// pi's Exa search tool shares a key; opt in explicitly.
     exa: Option<bool>,
     /// pi: messages with connected sessions; not given: on.
     sessions: Option<bool>,
-    /// GitHub over the session's socket (push and `pr`); not given: on.
+    /// GitHub over the session's socket (push and `pr`); opt in explicitly.
     github: Option<bool>,
     /// pi: Jardin's skills (ids), kept as a snapshot from now on.
     #[serde(default)]
@@ -299,9 +299,9 @@ async fn create_session(State(c): S, Body(b): Body<NewSession>) -> J {
             &repos,
             colab.unwrap_or(colab_default),
             drive.unwrap_or(drive_default),
-            b.exa.unwrap_or(true),
+            b.exa.unwrap_or(false),
             b.sessions.unwrap_or(true),
-            b.github.unwrap_or(true),
+            b.github.unwrap_or(false),
             &b.skills,
             project.as_deref(),
             account.as_deref(),
@@ -423,8 +423,17 @@ async fn delete_session(State(c): S, Path(sid): Path<String>, Query(q): Query<Fi
     ok(json!({"ok": true}))
 }
 
-async fn session_chat(State(c): S, Path(sid): Path<String>) -> J {
-    ok(blocking(&c, move |c| c.chat(&sid)).await?)
+#[derive(Deserialize)]
+struct History {
+    before: Option<String>,
+    conversation: Option<String>,
+}
+
+async fn session_chat(State(c): S, Path(sid): Path<String>, Query(q): Query<History>) -> J {
+    ok(blocking(&c, move |c| {
+        c.chat_page(&sid, q.before.as_deref(), q.conversation.as_deref())
+    })
+    .await?)
 }
 
 async fn session_chat_step(State(c): S, Path((sid, eid)): Path<(String, String)>) -> J {

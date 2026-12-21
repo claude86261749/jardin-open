@@ -73,7 +73,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 
 /// `owner/repo`, when `url` is a GitHub HTTPS or SSH URL (or already `owner/repo`).
 pub fn parse_github(url: &str) -> Option<String> {
-    let s = url.trim();
+    let s = url.trim().trim_end_matches('/');
     let s = s.strip_suffix(".git").unwrap_or(s);
     let rest = if let Some(r) = s.strip_prefix("https://github.com/") {
         r
@@ -116,15 +116,15 @@ pub fn github_url(slug: &str) -> String {
 pub fn fetch_origin(dir: &Path, token: Option<&str>) -> ApiResult<()> {
     let mut c = git_cmd();
     c.arg("-C").arg(dir);
-    if let Some(t) = token
-        && origin_url(dir)
-            .as_deref()
-            .and_then(parse_github)
-            .is_some()
-    {
+    let slug = origin_url(dir).as_deref().and_then(parse_github)
+        .ok_or_else(|| ApiError::bad_request("Expected a GitHub origin"))?;
+    if let Some(t) = token {
         with_token(&mut c, t);
     }
-    c.args(["fetch", "-q", "--no-tags", "origin"]);
+    c.args(["-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+        "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
+        "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--prune",
+        &github_url(&slug), "+refs/heads/*:refs/remotes/origin/*"]);
     run(c, "fetch").map(|_| ())
 }
 
@@ -165,14 +165,19 @@ pub fn clone_into(
             dest.display()
         )));
     }
-    let mut c = git_cmd();
-    c.arg("-C").arg(src).args([
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        &format!("{base}^{{commit}}"),
-    ]);
-    let sha = run(c, "resolve the base branch")?;
+    // Fetch updates remote-tracking refs, not the project's checked-out branch.
+    // Never reset that checkout. Local-only clones may not have tracking refs yet.
+    let mut check = git_cmd();
+    check.args(["check-ref-format", &format!("refs/heads/{base}")]);
+    run(check, "validate the base branch")?;
+    let resolve = |prefix: &str| {
+        let mut c = git_cmd();
+        c.arg("-C").arg(src).args(["rev-parse", "--verify", "--end-of-options",
+            &format!("{prefix}/{base}^{{commit}}")]);
+        opt(c, "resolve the base branch")
+    };
+    let sha = resolve("refs/remotes/origin").or_else(|| resolve("refs/heads"))
+        .ok_or_else(|| ApiError::bad_request(format!("No base branch named {base} in the project clone")))?;
 
     let mut c = git_cmd();
     c.args(["clone", "-q", "--no-hardlinks", "--no-checkout", "--"])
@@ -189,7 +194,10 @@ pub fn clone_into(
         let _ = std::fs::remove_dir_all(dest);
         return Err(e);
     }
-    if let Err(e) = at(&["checkout", "-q", "-b", branch, &sha, "--"]) {
+    // A local clone otherwise advertises the stale local branch as origin/<base>.
+    if let Err(e) = at(&["update-ref", &format!("refs/remotes/origin/{base}"), &sha])
+        .and_then(|_| at(&["checkout", "-q", "-b", branch, &sha, "--"]))
+    {
         let _ = std::fs::remove_dir_all(dest);
         return Err(e);
     }
@@ -201,7 +209,7 @@ pub fn clone_into(
 /// Is this a repository folder the server can clone from: a directory with its own `.git` and a
 /// GitHub `origin`.
 pub fn repo_origin(dir: &Path) -> Option<String> {
-    if !dir.is_dir() || !dir.join(".git").exists() {
+    if dir.is_symlink() || !dir.is_dir() || dir.join(".git").is_symlink() || !dir.join(".git").is_dir() {
         return None;
     }
     let url = origin_url(dir)?;
@@ -274,6 +282,7 @@ mod tests {
             ("https://github.com/owner/repo", "owner/repo"),
             ("https://github.com/owner/repo.git", "owner/repo"),
             ("http://github.com/owner/repo/", "owner/repo"),
+            ("https://github.com/owner/repo.git/", "owner/repo"),
             ("git@github.com:owner/repo.git", "owner/repo"),
             ("ssh://git@github.com/owner/repo.git", "owner/repo"),
             ("owner/repo", "owner/repo"),
@@ -336,6 +345,13 @@ mod tests {
         assert_eq!(clones[0]["slug"], "owner/repo");
         assert_eq!(clones[0]["default"], "main");
 
+        // Simulate a fetch after a merge: only origin/main moves, not local main.
+        sh(&repo, &["checkout", "-qb", "upstream"]);
+        std::fs::write(repo.join("a.txt"), "merged\n").unwrap();
+        sh(&repo, &["commit", "-qam", "merge"]);
+        sh(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        sh(&repo, &["checkout", "-q", "main"]);
+        sh(&repo, &["branch", "-D", "upstream"]);
         let dest = tmp.path().join("session/repo");
         let sha = clone_into(
             &repo,
@@ -353,7 +369,9 @@ mod tests {
             origin_url(&dest).as_deref(),
             Some("https://github.com/owner/repo.git")
         );
-        assert!(dest.join("a.txt").is_file());
+        assert_eq!(std::fs::read_to_string(dest.join("a.txt")).unwrap(), "merged\n");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "hello\n");
+        sh(&dest, &["diff", "--exit-code", "origin/main", "HEAD"]);
         // A branch name that isn't the session's is refused by check_branch (the caller).
         assert!(check_branch("main", "s1").is_err());
     }

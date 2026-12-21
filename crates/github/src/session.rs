@@ -193,13 +193,18 @@ async fn merge(State(ctx): State<Ctx>, raw: Bytes) -> ApiResult<Json<Value>> {
         .pointer("/head/ref")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if head.is_empty() || git::check_branch(head, &ctx.grant.session).is_err() {
+    let source = pr.pointer("/head/repo/full_name").and_then(Value::as_str);
+    if !source.is_some_and(|slug| slug.eq_ignore_ascii_case(&repo.slug))
+        || git::check_branch(head, &ctx.grant.session).is_err()
+    {
         return Err(ApiError::bad_request(format!(
             "#{number} in {} isn't one of this session's pull requests",
             repo.slug
         )));
     }
-    let merged = ctx.github.merge_pr(&repo.slug, number).await?;
+    let sha = pr.pointer("/head/sha").and_then(Value::as_str).filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("GitHub didn't report the PR's head commit"))?;
+    let merged = ctx.github.merge_pr(&repo.slug, number, sha).await?;
     tracing::info!(session = %ctx.grant.session, repo = %repo.slug, number, asked = %asked, "the agent merged a pull request as the user asked");
     Ok(Json(merged))
 }
