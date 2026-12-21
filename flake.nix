@@ -94,9 +94,10 @@
       };
       # What the agent (and its shell tool) can run inside a session's sandbox.
       agentTools = pkgs: with pkgs; [
+        # Coreutils also ships `pr` (a text paginator). Resolve Jardin's helper first.
+        (prTool pkgs) (credTool pkgs)
         bashInteractive coreutils findutils diffutils gnugrep gnused gawk gnutar gzip xz
         patch less which file git ripgrep fd jq curl wget nix socat procps python3
-        (prTool pkgs) (credTool pkgs)
       ];
       agyTools = pkgs: agentTools pkgs ++ [
         (agy pkgs)
@@ -240,6 +241,15 @@
           agy-cli = agy pkgs;
           pi-cli = pi pkgs;
         });
+
+      checks = forAllSystems (pkgs: pkgs.lib.optionalAttrs (linux pkgs) {
+        session-pr = pkgs.runCommand "check-session-pr" { } ''
+          for tools in '${pkgs.lib.makeBinPath (piTools pkgs)}' '${pkgs.lib.makeBinPath (agyTools pkgs)}'; do
+            test "$(PATH="$tools" command -v pr)" = '${prTool pkgs}/bin/pr'
+          done
+          touch "$out"
+        '';
+      });
 
       apps = forAllSystems (pkgs:
         let p = self.packages.${pkgs.stdenv.hostPlatform.system}; in {
