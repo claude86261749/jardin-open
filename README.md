@@ -36,8 +36,10 @@ nix run .#plugin
 ```
 
 Data lives in `~/.local/share/jardin/server` (`JARDIN_DATA` moves it; the data folder of the
-Python version, AI Studio Local, works as it is: the database and folders have the same layout). `nix develop` gives a
-shell with Rust and everything the server runs.
+Python version, AI Studio Local, works as it is: the database and folders have the same layout). Project folders
+live under `<data>/projects` by default; `JARDIN_PROJECT_ROOTS` (colon-separated paths) adds more locations to pick
+from when making a project, e.g. a second disk (`/data/jardin/projects` on nixbox); a missing extra root is shown as
+unavailable rather than stopping the server. `nix develop` gives a shell with Rust and everything the server runs.
 
 The extension installs for good once signed by Mozilla as "unlisted": `nix run .#sign` with
 your AMO API credentials in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`, then install the `.xpi`

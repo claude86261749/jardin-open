@@ -1,8 +1,10 @@
 //! Projects: a name, the repositories its new sessions start with, and a folder of its own that
-//! is kept (`<data>/projects/<name>/`). The project folder is the session's working folder in
-//! its sandbox; it keeps the clones of the repositories (each with its origin on GitHub), and
-//! each repository a session works on is mounted inside it by its name. The folder itself isn't
-//! a git repository and must never become one (the session's instructions say so).
+//! is kept under one of the configured project roots (the first is `<data>/projects/`, and
+//! `JARDIN_PROJECT_ROOTS` may add more, e.g. a second disk on nixbox). The project folder is the
+//! session's working folder in its sandbox; it keeps the clones of the repositories (each with
+//! its origin on GitHub), and each repository a session works on is mounted inside it by its
+//! name. The folder itself isn't a git repository and must never become one (the session's
+//! instructions say so).
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +15,9 @@ use serde_json::{Value, json};
 use crate::consts::RESERVED;
 
 pub struct Projects {
+    /// The default (first) root; kept for callers that need a fallback path.
     pub dir: PathBuf,
+    pub roots: Vec<PathBuf>,
     db: Db,
 }
 
@@ -29,13 +33,73 @@ pub fn check(name: &str) -> ApiResult<()> {
 }
 
 impl Projects {
-    pub fn new(dir: PathBuf, db: Db) -> Self {
-        Self { dir, db }
+    pub fn new(roots: Vec<PathBuf>, db: Db) -> Self {
+        let roots = if roots.is_empty() {
+            vec![PathBuf::from("projects")]
+        } else {
+            roots
+        };
+        let dir = roots[0].clone();
+        Self { dir, roots, db }
     }
 
+    /// The configured project roots as the UI sees them: path, whether it is the default, and
+    /// whether it exists now (a missing second disk is shown as unavailable, not fatal).
+    pub fn roots_info(&self) -> Vec<Value> {
+        self.roots
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                json!({"path": r.to_string_lossy(), "default": i == 0, "available": r.is_dir()})
+            })
+            .collect()
+    }
+
+    fn configured_root(&self, root: &str) -> ApiResult<PathBuf> {
+        let want = root.trim().trim_end_matches('/');
+        self.roots
+            .iter()
+            .find(|r| r.to_string_lossy().trim_end_matches('/') == want)
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "That isn't a configured project folder location: {root:?}"
+                ))
+            })
+    }
+
+    fn root_of(&self, row: &serde_json::Map<String, Value>) -> PathBuf {
+        row.get("root")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.dir.clone())
+    }
+
+    /// A project's folder on disk: under its chosen root (the default for older projects).
     pub fn dir_of(&self, name: &str) -> ApiResult<PathBuf> {
         check(name)?;
-        Ok(self.dir.join(name))
+        let row = self.row(name)?;
+        Ok(self.root_of(&row).join(name))
+    }
+
+    fn ensure_folder(root: &Path, name: &str) -> ApiResult<PathBuf> {
+        if !root.is_dir() {
+            return Err(ApiError::bad_request(format!(
+                "The project folder location {} isn't available now (is its disk mounted?)",
+                root.display()
+            )));
+        }
+        let folder = root.join(name);
+        if folder.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+            return Err(ApiError::bad_request(format!(
+                "{} is there, and isn't a folder",
+                folder.display()
+            )));
+        }
+        std::fs::create_dir_all(&folder)?;
+        Ok(folder)
     }
 
     fn row(&self, name: &str) -> ApiResult<serde_json::Map<String, Value>> {
@@ -56,7 +120,10 @@ impl Projects {
             .to_string();
         let repos = jardin_core::json::parse_or(r.get("repos").and_then(Value::as_str), json!([]));
         r.insert("repos".into(), repos);
-        r.insert("path".into(), self.dir.join(&name).to_string_lossy().into());
+        let root = self.root_of(&r);
+        r.insert("root".into(), root.to_string_lossy().into());
+        r.insert("path".into(), root.join(&name).to_string_lossy().into());
+        r.insert("available".into(), root.is_dir().into());
         let ids: Vec<String> = self
             .db
             .q("select id from code_sessions where project=?", [&name])
@@ -128,11 +195,21 @@ impl Projects {
         Ok(out)
     }
 
-    /// A project: its folder (made, or an existing one under projects/ taken as it is) and the
-    /// repositories its new sessions start with.
-    pub fn create(&self, name: &str, description: &str, repos: &[Value]) -> ApiResult<()> {
+    /// A project: its folder (made, or an existing one under the chosen project root taken as it
+    /// is) and the repositories its new sessions start with.
+    pub fn create(
+        &self,
+        name: &str,
+        description: &str,
+        repos: &[Value],
+        root: Option<&str>,
+    ) -> ApiResult<()> {
         let name = name.trim();
-        let folder = self.dir_of(name)?;
+        check(name)?;
+        let root = match root.map(str::trim).filter(|r| !r.is_empty()) {
+            Some(r) => self.configured_root(r)?,
+            None => self.dir.clone(),
+        };
         if self
             .db
             .q1(
@@ -146,18 +223,12 @@ impl Projects {
             )));
         }
         let repos = Self::check_repos(repos)?;
-        if folder.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
-            return Err(ApiError::bad_request(format!(
-                "{} is there, and isn't a folder",
-                folder.display()
-            )));
-        }
-        std::fs::create_dir_all(&folder)?;
+        Self::ensure_folder(&root, name)?;
         let now = jardin_core::time::now();
         let description: String = description.trim().chars().take(2000).collect();
         self.db.exec(
-            "insert into code_projects(name, description, repos, created, updated) values(?,?,?,?,?)",
-            jardin_store::params![name, description, Value::Array(repos).to_string(), now, now],
+            "insert into code_projects(name, description, repos, created, updated, root) values(?,?,?,?,?,?)",
+            jardin_store::params![name, description, Value::Array(repos).to_string(), now, now, root.to_string_lossy()],
         )?;
         Ok(())
     }
@@ -198,12 +269,13 @@ impl Projects {
                 if n > 1 { "s" } else { "" }
             )));
         }
+        let root = self.root_of(&self.row(name)?);
         self.db
             .exec("delete from code_projects where name=?", [name])?;
-        if files {
-            let root = crate::fsx::SafeDir::open(&self.dir)
+        if files && root.is_dir() {
+            let dir = crate::fsx::SafeDir::open(&root)
                 .map_err(|e| ApiError::internal(e.to_string()))?;
-            root.remove_tree(name)
+            dir.remove_tree(name)
                 .map_err(|e| ApiError::internal(e.to_string()))?;
         }
         Ok(())
@@ -261,8 +333,13 @@ impl Projects {
     /// One folder of the project folder, for the file tree: `path` is relative to the project
     /// folder (empty for its root), and symlinks are listed but never followed.
     pub fn list_dir(&self, name: &str, rel: &str, limit: usize) -> ApiResult<Value> {
-        self.row(name)?;
         let d = self.dir_of(name)?;
+        if !d.is_dir() {
+            return Err(ApiError::bad_request(format!(
+                "The project folder isn't available now (is its disk mounted?): {}",
+                d.display()
+            )));
+        }
         let root = crate::fsx::SafeDir::open(&d).map_err(|e| ApiError::internal(e.to_string()))?;
         let rel = rel.trim().trim_matches('/');
         let dir = if rel.is_empty() {
@@ -279,12 +356,17 @@ impl Projects {
     /// A file in the project folder for a browser preview: its bytes and MIME type. Symlinks and
     /// special files are refused, and files over [`PREVIEW_MAX`] are too large to show.
     pub fn preview(&self, name: &str, rel: &str) -> ApiResult<(Vec<u8>, String)> {
-        self.row(name)?;
         let rel = rel.trim().trim_matches('/');
         if rel.is_empty() || rel.contains('\0') {
             return Err(ApiError::bad_request("No file path"));
         }
         let d = self.dir_of(name)?;
+        if !d.is_dir() {
+            return Err(ApiError::bad_request(format!(
+                "The project folder isn't available now (is its disk mounted?): {}",
+                d.display()
+            )));
+        }
         let root = crate::fsx::SafeDir::open(&d).map_err(|e| ApiError::internal(e.to_string()))?;
         let f = root.open_file(rel).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -319,7 +401,9 @@ impl Projects {
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+        self.row(name)
+            .map(|row| self.root_of(&row).join(name))
+            .unwrap_or_else(|_| self.dir.join(name))
     }
 }
 

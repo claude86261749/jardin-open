@@ -77,6 +77,9 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
                 }
                 Ok(())
             }),
+            // 7: a project's folder can be under one of the configured project roots
+            // (JARDIN_PROJECT_ROOTS, e.g. a second disk); empty means the default root.
+            Step::Code(|tx| ensure_column(tx, "code_projects", "root", "text not null default ''")),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on

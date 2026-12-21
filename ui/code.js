@@ -863,16 +863,23 @@ const Code = (() => {
   }
 
   async function newProject(after) {
+    if (!C.overview) await load();
     const name = h("input", { type: "text", placeholder: "my-project", pattern: "[A-Za-z0-9][A-Za-z0-9._-]*" });
     const desc = h("input", { type: "text", placeholder: "Optional: what it is" });
+    const roots = C.overview?.project_roots || [];
+    const available = roots.filter((r) => r.available);
+    const sel = roots.length > 1 ? h("select", { "aria-label": "Project folder location" }, roots.map((r) => h("option", { value: r.path, disabled: !r.available || null,
+      selected: r === (available[0] || roots[0]) ? "selected" : null }, `${r.path}${r.default ? " (default)" : ""}${r.available ? "" : " — not available now"}`))) : null;
     modal("New project", [
       h("label", { class: "field" }, "Name"), name,
       h("label", { class: "field" }, "Description"), desc,
-      h("p", { class: "help" }, "Its folder is made in the data folder, under projects/, and isn't a git repository: the repository clones it works on are kept in it (clone them from GitHub on the project page), and each session gets its own clone of each on a branch of its own."),
+      ...(sel ? [h("label", { class: "field" }, "Project folder location"), sel] : []),
+      sel ? h("p", { class: "help" }, "Where its folder is kept, on one of the configured disks. A location that isn't available now (its disk isn't mounted) can't be chosen.") : null,
+      h("p", { class: "help" }, "Its folder isn't a git repository: the repository clones it works on are kept in it (clone them from GitHub on the project page), and each session gets its own clone of each on a branch of its own."),
     ], (close) => [h("button", { onclick: close }, "Cancel"), h("button", { class: "primary", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
-        const p = await api("POST", "api/code/projects", { name: name.value.trim(), description: desc.value, repos: [] });
+        const p = await api("POST", "api/code/projects", { name: name.value.trim(), description: desc.value, repos: [], root: sel ? sel.value : null });
         close();
         await load();
         if (after) after(p);
@@ -986,6 +993,7 @@ const Code = (() => {
         h("button", { class: "small", onclick: () => editProject(p) }, "Edit"),
         h("button", { class: "primary", disabled: !!problem || !signedIn() || null, onclick: () => newSession(p.name) }, icon("plus"), "New session")),
       p.description ? h("p", { class: "help" }, p.description) : null,
+      p.available === false ? h("div", { class: "notice bad" }, h("b", {}, "The project folder isn't available now. "), "Is its disk mounted? Its sessions can't run until the folder is back: ", h("span", { class: "mono" }, p.path)) : null,
       h("div", { class: "card" },
         h("label", { class: "field" }, "Project folder"),
         h("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" },
@@ -1807,7 +1815,10 @@ const Code = (() => {
         bool("code_nix_daemon", "Sessions may use this computer's Nix",
           "agy and pi can install tools with nix through this computer's nix-daemon, which downloads them itself, outside agy's guard. Each session shows whether it may."),
         h("div", { class: "pref-row" }, h("div", {}, h("b", {}, "Project folders"),
-          h("div", { class: "help" }, "Each project's folder, kept between its sessions and not a git repository, is in the data folder under projects/<name>. Its sessions work in it, with their repositories mounted inside it.")),
+          h("div", { class: "help" }, [
+            "Each project's folder, kept between its sessions and not a git repository, is in one of the project locations; each session works in it, with its repositories mounted inside it. ",
+            ...(C.overview?.project_roots || []).map((r, i) => [i ? " · " : "", h("span", { class: "mono" }, r.path), r.default ? " (default)" : "", r.available ? "" : " (not available now)"])
+          ])),
           h("button", { class: "small", onclick: () => { location.hash = "#code"; $(".modal.prefs > .row:last-child button.primary")?.click(); } }, "Projects")),
         txt("colab_account", "Colab account (email)", "Whose compute units and runtimes Code › Colab shows, read through Firefox. With several Google accounts signed in there, this picks the one."),
         num("colab_poll_min", "Check Colab every (min)", "Opens a Colab tab in the server's window for a moment; every 2 minutes while a runtime runs, with the tab kept open."),

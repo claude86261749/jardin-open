@@ -181,6 +181,8 @@ struct NewProject {
     description: String,
     #[serde(default)]
     repos: Vec<Value>,
+    /// Which configured project root to put it in (first when omitted).
+    root: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -525,7 +527,7 @@ async fn list_projects(State(c): S) -> J {
 
 async fn create_project(State(c): S, Body(b): Body<NewProject>) -> J {
     let r = blocking(&c, move |c| {
-        c.create_project(&b.name, &b.description, &b.repos)
+        c.create_project_at(&b.name, &b.description, &b.repos, b.root.as_deref())
     })
     .await?;
     c.notify_projects();

@@ -118,6 +118,9 @@ pub struct CodeOptions {
     pub pi_sessions_ext: PathBuf,
     /// pi's extension for Exa Lite web search, in every pi session (agents/pi_exa.ts).
     pub pi_exa_ext: PathBuf,
+    /// Where project folders may live. The first is the default; more come from JARDIN_PROJECT_ROOTS
+    /// (colon-separated, e.g. a second disk on nixbox). Missing extra roots are shown as unavailable.
+    pub project_roots: Vec<PathBuf>,
     /// The agy binary whose sha256 is checked against the guard's verified builds; the sandbox is
     /// told to run exactly it (JARDIN_AGY_BIN).
     pub agy_bin: Option<PathBuf>,
@@ -140,8 +143,18 @@ impl CodeOptions {
                 .map(PathBuf::from)
                 .filter(|p| !p.as_os_str().is_empty())
         };
+        let mut project_roots = vec![data.join("projects")];
+        if let Ok(extra) = std::env::var("JARDIN_PROJECT_ROOTS") {
+            for p in extra.split(':').map(str::trim).filter(|p| !p.is_empty()) {
+                let p = PathBuf::from(p);
+                if !project_roots.contains(&p) {
+                    project_roots.push(p);
+                }
+            }
+        }
         Self {
             data: data.to_path_buf(),
+            project_roots,
             pi_live_ext: var("JARDIN_PI_LIVE_EXT", "JARDIN_PI_LIVE_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_live.ts")),
             pi_google_ext: var("JARDIN_PI_GOOGLE_EXT", "JARDIN_PI_GOOGLE_EXT")
@@ -231,7 +244,11 @@ impl Code {
         let sessions_dir = root.join("sessions");
         let accounts_dir = root.join("accounts");
         let ca_dir = root.join("guard-ca");
-        let projects_dir = opts.data.join("projects");
+        let mut roots = opts.project_roots.clone();
+        if roots.is_empty() {
+            roots.push(opts.data.join("projects"));
+        }
+        let projects_dir = roots[0].clone();
         for d in [&sessions_dir, &accounts_dir, &ca_dir, &projects_dir] {
             std::fs::create_dir_all(d)?;
         }
@@ -240,7 +257,7 @@ impl Code {
         db::migrate(&db)?;
         let code = Arc::new_cyclic(|me| Code {
             accounts: Accounts::new(accounts_dir, db.clone(), config.clone()),
-            projects: Projects::new(projects_dir, db.clone()),
+            projects: Projects::new(roots, db.clone()),
             db,
             ui,
             config,
@@ -461,6 +478,7 @@ impl Code {
     pub fn overview(&self) -> Value {
         json!({
             "sessions": self.list(), "projects": self.projects(), "accounts": self.accounts_list(),
+            "project_roots": self.projects.roots_info(),
             "exa_configured": self.exa_configured(),
             "default_account": self.accounts.default_account(Kind::Agy),
             "default_account_pi": self.accounts.default_account(Kind::Pi),
@@ -831,7 +849,18 @@ impl Code {
         description: &str,
         repos: &[Value],
     ) -> ApiResult<Value> {
-        self.projects.create(name, description, repos)?;
+        self.create_project_at(name, description, repos, None)
+    }
+
+    /// A new project, in one of the configured `project_roots` (the first when `root` is None).
+    pub fn create_project_at(
+        &self,
+        name: &str,
+        description: &str,
+        repos: &[Value],
+        root: Option<&str>,
+    ) -> ApiResult<Value> {
+        self.projects.create(name, description, repos, root)?;
         self.projects.get(name.trim(), &|s| self.is_running(s))
     }
 

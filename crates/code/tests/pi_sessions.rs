@@ -156,6 +156,7 @@ fn world() -> World {
         pi_google_ext: root.join("pi_google.ts"),
         pi_sessions_ext: root.join("pi_sessions.ts"),
         pi_exa_ext: root.join("pi_exa.ts"),
+        project_roots: vec![data.join("projects")],
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
@@ -1496,4 +1497,48 @@ async fn pi_setup_saves_the_selected_model_as_default() {
     assert!(!code.accounts.set_pi_default_model(&aid, "mock/pro-1").unwrap());
     assert!(code.accounts.set_pi_default_model(&aid, "no-slash").is_err());
     assert!(code.accounts.set_pi_default_model(&aid, "mock/bad id").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn projects_can_live_on_more_than_one_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let extra = tmp.path().join("disk2/projects");
+    let missing = tmp.path().join("disk3/projects");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::create_dir_all(data.join("projects")).unwrap();
+    let db = jardin_store::Db::open(&data.join("state.db")).unwrap();
+    jardin_code::db::migrate(&db).unwrap();
+    let p = jardin_code::projects::Projects::new(
+        vec![data.join("projects"), extra.clone(), missing.clone()],
+        db,
+    );
+    let info = p.roots_info();
+    assert_eq!(info[0]["default"], true);
+    assert_eq!(info[0]["available"], true);
+    assert_eq!(info[1]["available"], true);
+    assert_eq!(info[2]["available"], false);
+
+    // Default root when none is given, and a chosen second root.
+    p.create("default-one", "", &[], None).unwrap();
+    assert!(data.join("projects/default-one").is_dir());
+    p.create("second", "", &[], Some(&extra.to_string_lossy())).unwrap();
+    assert!(extra.join("second").is_dir());
+    assert_eq!(p.path("second"), extra.join("second"));
+    let got = p.get("second", &|_| false).unwrap();
+    assert_eq!(got["root"], json!(extra.to_string_lossy()));
+    assert_eq!(got["path"], json!(extra.join("second").to_string_lossy()));
+    assert_eq!(got["available"], true);
+    // A root that isn't configured or isn't available is refused, never created on the root disk.
+    assert!(p.create("bad", "", &[], Some("/tmp/not-a-root")).is_err());
+    let e = p.create("nope", "", &[], Some(&missing.to_string_lossy())).unwrap_err();
+    assert!(e.detail.contains("isn't available"), "{}", e.detail);
+    assert!(!missing.exists(), "a missing disk root is not created on the root disk");
+    // File listing and delete work on the non-default root; deleting files removes only that folder.
+    std::fs::write(extra.join("second/a.txt"), b"hi").unwrap();
+    assert!(p.list_dir("second", "", 50).unwrap()["entries"].as_array().unwrap().len() == 1);
+    p.delete("second", true, &|_| false).unwrap();
+    assert!(!extra.join("second").exists());
+    assert!(extra.is_dir());
 }

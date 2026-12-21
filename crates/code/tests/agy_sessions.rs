@@ -116,6 +116,7 @@ fn world(trust: bool) -> World {
         pi_google_ext: root.join("pi_google.ts"),
         pi_sessions_ext: root.join("pi_sessions.ts"),
         pi_exa_ext: root.join("pi_exa.ts"),
+        project_roots: vec![data.join("projects")],
         agy_bin: Some(agy),
         pi_bin: None,
         agy_launcher: launcher.to_string_lossy().into_owned(),
