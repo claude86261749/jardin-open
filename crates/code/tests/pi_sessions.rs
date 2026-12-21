@@ -91,7 +91,8 @@ import json, os, re, sys, time, uuid, tty
 s = os.environ["PI_SESSION"]
 open(os.path.join(s, "fake-env.json"), "w").write(json.dumps({k: os.environ.get(k) for k in
     ("JARDIN_PI_PORTS", "JARDIN_NIX_DAEMON", "PI_AGENT_DIR", "PI_LIVE_EXT", "AGY_CWD", "AGY_PR_DIR",
-     "JARDIN_SOCK", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT")}))
+     "JARDIN_SOCK", "PI_SESSIONS_EXT", "JARDIN_GOOGLE", "JARDIN_GOOGLE_DRIVE_ACCESS", "PI_GOOGLE_EXT",
+     "PI_EXA_EXT", "EXA_API_KEY")}))
 # As pi's Google extension does: access tokens from the session's socket, for each service on.
 if os.environ.get("JARDIN_GOOGLE"):
     import socket
@@ -172,11 +173,13 @@ fn world() -> World {
     std::fs::write(root.join("pi"), "not really pi").unwrap();
     std::fs::write(root.join("pi_live.ts"), "// the extension").unwrap();
     std::fs::write(root.join("pi_sessions.ts"), "// connected sessions").unwrap();
+    std::fs::write(root.join("pi_exa.ts"), "// exa search").unwrap();
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
         pi_google_ext: root.join("pi_google.ts"),
         pi_sessions_ext: root.join("pi_sessions.ts"),
+        pi_exa_ext: root.join("pi_exa.ts"),
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
         agy_launcher: "jardin-agy-sandbox-not-here".into(),
@@ -336,6 +339,10 @@ async fn a_pi_session_from_start_to_stop() {
     assert_eq!(
         env["PI_SESSIONS_EXT"],
         json!(w.root.join("pi_sessions.ts").to_string_lossy())
+    );
+    assert_eq!(
+        env["PI_EXA_EXT"],
+        json!(w.root.join("pi_exa.ts").to_string_lossy())
     );
     assert_eq!(env["JARDIN_GOOGLE"], Value::Null);
     assert_eq!(env["AGY_PR_DIR"], "/run/pr");

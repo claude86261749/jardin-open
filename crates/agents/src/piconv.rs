@@ -49,7 +49,7 @@ pub fn tool_kind(name: &str) -> ToolKind {
         "read" => ToolKind::Read,
         "edit" => ToolKind::Edit,
         "write" => ToolKind::Write,
-        "grep" | "find" | "ls" => ToolKind::Search,
+        "grep" | "find" | "ls" | "exa_search" => ToolKind::Search,
         "web_search" | "web_fetch" | "fetch" => ToolKind::Web,
         "todo" => ToolKind::Plan,
         "question" | "ask" => ToolKind::Ask,

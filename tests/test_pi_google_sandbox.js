@@ -48,11 +48,11 @@ const jardin = http.createServer((req, res) => {
 const LOOK = [
   "ls -l /run/jardin",
   "test -S /run/jardin/jardin.sock && echo SOCKET_THERE",
-  "for e in pi_google pi_sessions; do (echo x >> /run/jardin/$e.ts) 2>/dev/null && echo $e WRITABLE || echo $e READ_ONLY; done",
+  "for e in pi_google pi_sessions pi_exa; do (echo x >> /run/jardin/$e.ts) 2>/dev/null && echo $e WRITABLE || echo $e READ_ONLY; done",
   "rm -f /run/jardin/jardin.sock 2>/dev/null; test -S /run/jardin/jardin.sock && echo SOCKET_STAYS",
   `ls ${S} 2>&1`,
   `test -e ${path.join(S, "google.jsonl")} && echo HOST_LOG_VISIBLE || echo HOST_LOG_HIDDEN`,
-  "env | grep -E '^(JARDIN|PI_GOOGLE)' | sort",
+  "env | grep -E '^(JARDIN|PI_GOOGLE|EXA_API_KEY)' | sort",
   "echo DRIVE=$(curl -s --unix-socket /run/jardin/jardin.sock http://jardin/v1/token/drive)",
   "echo COLAB=$(curl -s --unix-socket /run/jardin/jardin.sock http://jardin/v1/token/colab)",
 ].join("; ");
@@ -76,6 +76,7 @@ export default function (pi: any) {
     PI_SESSION: S, PI_AGENT_DIR: A, PI_LIVE_EXT: path.join(ROOT, "agents", "pi_live.ts"),
     JARDIN_PI_BIN: PI, JARDIN_PI_PORTS: "", JARDIN_NIX_DAEMON: "0", AGY_SESSION_ID: "abcd1234",
     JARDIN_SOCK: SOCK, PI_SESSIONS_EXT: path.join(ROOT, "agents", "pi_sessions.ts"),
+    PI_EXA_EXT: path.join(ROOT, "agents", "pi_exa.ts"), EXA_API_KEY: "exa-sandbox-fake",
     JARDIN_GOOGLE: "drive", JARDIN_GOOGLE_DRIVE_ACCESS: "full",
     PI_GOOGLE_EXT: path.join(ROOT, "agents", "pi_google.ts"),
     // Set for the launcher, never passed into the sandbox.
@@ -115,6 +116,7 @@ export default function (pi: any) {
     assert.match(seen, /SOCKET_THERE/);
     assert.match(seen, /pi_google READ_ONLY/);
     assert.match(seen, /pi_sessions READ_ONLY/);
+    assert.match(seen, /pi_exa READ_ONLY/);
     assert.match(seen, /SOCKET_STAYS/);
   });
   check("nothing of the session's folder on this computer but its workspace", () => {
@@ -125,7 +127,8 @@ export default function (pi: any) {
     assert.match(seen, /JARDIN_GOOGLE=drive\n/);
     assert.match(seen, /JARDIN_SOCK=\/run\/jardin\/jardin\.sock/);
     assert.match(seen, /JARDIN_GOOGLE_DRIVE_ACCESS=full/);
-    assert.doesNotMatch(seen, /JARDIN_TEST|evil\.example|1\/\/0gMustNotLeak|PI_GOOGLE_EXT|PI_SESSIONS_EXT/);
+    assert.match(seen, /EXA_API_KEY=exa-sandbox-fake/);
+    assert.doesNotMatch(seen, /JARDIN_TEST|evil\.example|1\/\/0gMustNotLeak|PI_GOOGLE_EXT|PI_SESSIONS_EXT|PI_EXA_EXT/);
   });
   check("the socket answers with an access token for Drive, and refuses Colab", () => {
     assert.match(seen, /DRIVE=\{"access_token":"ya29\.sandbox-fake"/);

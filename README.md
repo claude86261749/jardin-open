@@ -150,6 +150,16 @@ new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com
 - Removing a sign-in here doesn't revoke it at Google: rclone, or wherever it came from, keeps
   working.
 
+### Exa Lite web search for pi
+
+pi sessions get an `exa_search` tool (`agents/pi_exa.ts`) when the server has `EXA_API_KEY` in its
+environment (`EXA_API_KEY=... nix run .#serve`). It calls Exa's Search API with `type: "lite"`
+(fast, cached, no live crawl) and `contents: { highlights: true }`, and returns ranked titles,
+URLs, dates and highlights. The tool is read-only and never sends messages to pi. The key is
+passed into the sandbox's environment so pi's extension can call Exa directly; an agent can read
+it, so use a key with limits you're comfortable with. Without `EXA_API_KEY`, the extension adds
+no tool. The key stays out of Jardin's summaries, logs and database.
+
 ### Connected pi sessions
 
 pi sessions you connect can message each other, so agents working on different parts of a
@@ -209,7 +219,7 @@ version's README (as-plugin) describes all of it in detail; it applies here as w
 | `crates/dither` | The UI's 1-bit dithered art |
 | `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
 | `sandbox/` | The sandbox launchers (built by the flake) and the agent's `pr` tool |
-| `extension/`, `ui/`, `agents/pi_*.ts` | The Firefox extension, the web UI, pi's extensions: what pi is doing (`pi_live`), connected sessions (`pi_sessions`), Google Drive and Colab (`pi_google`) |
+| `extension/`, `ui/`, `agents/pi_*.ts` | The Firefox extension, the web UI, pi's extensions: what pi is doing (`pi_live`), connected sessions (`pi_sessions`), Google Drive and Colab (`pi_google`), Exa Lite search (`pi_exa`) |
 
 ```bash
 nix develop -c cargo test --workspace
@@ -217,6 +227,7 @@ tests/run-e2e.sh    # the server, headless Firefox with the extension, and a moc
 node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
 node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
 nix develop -c node tests/test_pi_google.js "$JARDIN_PI"           # pi's Google extension in real pi, against stand-ins for Drive and Colab
+nix develop -c node tests/test_pi_exa.js "$JARDIN_PI"              # pi's Exa search extension in real pi, against a stand-in for Exa
 nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in the real sandbox: what an agent there can see and do
 nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected sessions' messages in real pi: woken, labelled, replied to
 nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"   # two live pi sessions ping and pong, nothing typed but your message

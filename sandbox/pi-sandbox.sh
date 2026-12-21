@@ -19,7 +19,8 @@
 # extension for them (PI_SESSIONS_EXT, read only) adds to the conversation; and, with Google Drive
 # or Colab on (JARDIN_GOOGLE: drive,colab), short-lived access tokens, which pi's Google extension
 # (PI_GOOGLE_EXT, read only) asks for. The Google sign-ins stay with the server: nothing here
-# holds a refresh token.
+# holds a refresh token. Every session also gets pi's Exa Lite search extension (PI_EXA_EXT, read
+# only); its EXA_API_KEY comes from the server's environment when set.
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"; prdir="${AGY_PR_DIR:-$ws/.pr}"
@@ -75,14 +76,18 @@ args+=(--chdir "$cwd")
 # the terminal where you set up an account).
 ext=()
 if [ -n "${JARDIN_SOCK:-}" ]; then
-  : "${PI_SESSIONS_EXT:?pi_sessions.ts}"
+  : "${PI_SESSIONS_EXT:?pi_sessions.ts}" "${PI_EXA_EXT:?pi_exa.ts}"
   [ -S "$JARDIN_SOCK" ] || { echo "jardin-pi-sandbox: no socket at $JARDIN_SOCK" >&2; exit 1; }
   args+=(
     --ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock
     --ro-bind "$PI_SESSIONS_EXT" /run/jardin/pi_sessions.ts
+    --ro-bind "$PI_EXA_EXT" /run/jardin/pi_exa.ts
     --setenv JARDIN_SOCK /run/jardin/jardin.sock
   )
-  ext+=(-e /run/jardin/pi_sessions.ts)
+  ext+=(-e /run/jardin/pi_sessions.ts -e /run/jardin/pi_exa.ts)
+  if [ -n "${EXA_API_KEY:-}" ]; then
+    args+=(--setenv EXA_API_KEY "$EXA_API_KEY")
+  fi
   if [ -n "${JARDIN_GOOGLE:-}" ]; then
     : "${PI_GOOGLE_EXT:?pi_google.ts}"
     args+=(

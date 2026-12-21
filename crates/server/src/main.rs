@@ -75,6 +75,9 @@ async fn main() -> anyhow::Result<()> {
     if std::env::var_os("JARDIN_PI_SESSIONS_EXT").is_none() {
         code_opts.pi_sessions_ext = repo_path("agents/pi_sessions.ts");
     }
+    if std::env::var_os("JARDIN_PI_EXA_EXT").is_none() {
+        code_opts.pi_exa_ext = repo_path("agents/pi_exa.ts");
+    }
     let code = jardin_code::Code::new(
         db.clone(),
         ui.clone(),

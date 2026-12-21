@@ -116,6 +116,8 @@ pub struct CodeOptions {
     /// pi's extension for connected sessions' messages, in every pi session
     /// (agents/pi_sessions.ts).
     pub pi_sessions_ext: PathBuf,
+    /// pi's extension for Exa Lite web search, in every pi session (agents/pi_exa.ts).
+    pub pi_exa_ext: PathBuf,
     /// The agy binary whose sha256 is checked against the guard's verified builds; the sandbox is
     /// told to run exactly it (JARDIN_AGY_BIN).
     pub agy_bin: Option<PathBuf>,
@@ -146,6 +148,8 @@ impl CodeOptions {
                 .unwrap_or_else(|| PathBuf::from("agents/pi_google.ts")),
             pi_sessions_ext: var("JARDIN_PI_SESSIONS_EXT", "JARDIN_PI_SESSIONS_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_sessions.ts")),
+            pi_exa_ext: var("JARDIN_PI_EXA_EXT", "JARDIN_PI_EXA_EXT")
+                .unwrap_or_else(|| PathBuf::from("agents/pi_exa.ts")),
             agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
@@ -974,10 +978,11 @@ impl Code {
         let rows = rows.clamp(10, 200);
         // JARDIN_GPUQ: where a machine's GPU queue is offered (nixbox): the sandboxes then get its socket and
         // its command, and an agent queues GPU jobs with `gpuq run -- COMMAND`.
-        let mut env: Vec<(String, String)> = ["PATH", "LANG", "LC_ALL", "TZ", "JARDIN_GPUQ"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
-            .collect();
+        let mut env: Vec<(String, String)> =
+            ["PATH", "LANG", "LC_ALL", "TZ", "JARDIN_GPUQ", "EXA_API_KEY"]
+                .iter()
+                .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+                .collect();
         env.push(("TERM".into(), "xterm-256color".into()));
         env.push(("AGY_SESSION".into(), folder.to_string_lossy().into()));
         env.push(("AGY_SESSION_ID".into(), sid.into()));
@@ -1248,6 +1253,16 @@ impl Code {
         env.push((
             "PI_SESSIONS_EXT".into(),
             self.opts.pi_sessions_ext.to_string_lossy().into_owned(),
+        ));
+        if !self.opts.pi_exa_ext.is_file() {
+            return Err(ApiError::bad_request(format!(
+                "pi's Exa extension isn't at {} (run the server with nix run .#serve)",
+                self.opts.pi_exa_ext.display()
+            )));
+        }
+        env.push((
+            "PI_EXA_EXT".into(),
+            self.opts.pi_exa_ext.to_string_lossy().into_owned(),
         ));
         // A socket left from before (the session can't be running) goes first.
         let old = lock(&self.sockets).remove(&row.id);

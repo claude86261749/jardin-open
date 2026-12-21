@@ -167,6 +167,7 @@
               export JARDIN_PI_LIVE_EXT="''${JARDIN_PI_LIVE_EXT:-$agents/pi_live.ts}"
               export JARDIN_PI_GOOGLE_EXT="''${JARDIN_PI_GOOGLE_EXT:-$agents/pi_google.ts}"
               export JARDIN_PI_SESSIONS_EXT="''${JARDIN_PI_SESSIONS_EXT:-$agents/pi_sessions.ts}"
+              export JARDIN_PI_EXA_EXT="''${JARDIN_PI_EXA_EXT:-$agents/pi_exa.ts}"
               exec ${server}/bin/jardin "$@"
             '';
           };
