@@ -54,6 +54,24 @@ read [Status and platform support](#status-and-platform-support) and
   checks its SHA-256. A different or updated agy installation is refused for code sessions.
 - The flake supports `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
 
+## Two ways Jardin is run
+
+Both ways must keep working. A feature is not done if it only works in one of them.
+
+1. **Local run from a checkout** — `nix run .#serve` (and `nix run .#plugin`), then use the web
+   UI. The user does not write or export any environment variables: everything is a default or
+   a choice made in the UI, and it works from a fresh clone.
+2. **nixbox deployment** — `jardin-deploy` installs the server built from this flake and the
+   nixbox module (`configuration/remote-compute/jardin.nix`) runs it as a service with its
+   Firefox, gateway, data folder and project roots. It is fully automated; there is no manual
+   environment setup on the machine.
+
+Environment variables in the server and sandbox are internal plumbing set by `nix run` or the
+NixOS module, not instructions for the user. Feature flags — for example a background-shell
+switch — must be wired into the UI as a setting or per-session switch and carried through the
+API, the server and the deployment module. A flag that only exists as "export
+`JARDIN_PI_BG_SHELL=1` yourself" will never be usable in either mode.
+
 ## Quick start
 
 You need [Nix](https://nixos.org/download/) with flakes enabled. From a checkout:
@@ -108,7 +126,8 @@ chat pages.
 ### Data and configuration
 
 Data lives in `~/.local/share/jardin/server` on Linux and macOS (`$XDG_DATA_HOME/jardin/server`
-when set). The old Python server's data folder works unchanged.
+when set). The old Python server's data folder works unchanged. The variables below are
+overrides for development and deployment; a normal local run needs none of them.
 
 | Variable | Meaning |
 | --- | --- |
