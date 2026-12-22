@@ -50,12 +50,13 @@ pub const OPINION_DEFAULTS: &[OpinionDefault] = &[
     },
     OpinionDefault {
         id: "merge-policy",
-        label: "Merging pull requests",
-        text: r#"The user reviews and merges pull requests on GitHub. You may merge one of yours only when the user explicitly asks for it, in this conversation:
+        label: "Merging or closing pull requests",
+        text: r#"The user reviews and merges pull requests on GitHub. You may merge or close a pull request in an attached repository only when the user explicitly asks for it, in this conversation:
 
     pr merge --repo NAME --number N --asked "the user's words asking for it"
+    pr close --repo NAME --number N --asked "the user's words asking for it"
 
-Never merge on your own: not to finish a task, not because the tests pass, not because the user approved the change or said "looks good" without asking you to merge. If in doubt, ask. `--asked` is recorded with the merge; `pr status` shows the pull requests and their state."#,
+Never merge or close on your own: not to finish a task, not because the tests pass, not because the user approved the change or said "looks good" without asking you to merge or close. If in doubt, ask. `--asked` is recorded with the action; `pr status` shows all pull requests in the attached repositories and their state."#,
     },
     OpinionDefault {
         id: "image-replies",

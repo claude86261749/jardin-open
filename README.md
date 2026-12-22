@@ -99,7 +99,8 @@ Their messages don't go through the terminal and are never taken for yours.)
   An enabled sandbox can request the actual OAuth token through its socket for an attached
   repository. This is **not** a per-repository or branch-scoped token. Its GitHub permissions
   follow the OAuth grant. `pr merge` requires `--asked`, the agent's record of your request,
-  not independent proof of approval. Use GitHub branch protection for enforced review.
+  not independent proof of approval; `pr status` lists all pull requests in the attached
+  repositories and `pr close` can close any of them. Use GitHub branch protection for enforced review.
   GitHub and Exa are opt-in for new sessions in the UI and HTTP API. This does not revoke
   existing grants. Review existing sessions and stop/restart after changing their switches.
 - **Only you connect sessions.** pi sessions talk to each other only over connections you made in
@@ -272,4 +273,7 @@ nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected s
 nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"   # two live pi sessions ping and pong, nothing typed but your message
 nix develop -c node tests/test_code_ui.js target/debug/jardin      # Settings › Accounts › Google, a session's chips, connecting sessions, in headless Chromium
 JARDIN_UI_UNDER=/studio/ nix develop -c node tests/test_code_ui.js target/debug/jardin   # the same under a path, as nixbox serves it
+
+python3 tests/mock_state.py /tmp/jardin-mock   # mock data for UI renders: 4 chats, 2 projects, 4 code sessions
+JARDIN_DATA=/tmp/jardin-mock JARDIN_UI="$PWD/ui" target/debug/jardin   # then open the URL in signin-url
 ```

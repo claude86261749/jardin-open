@@ -871,9 +871,29 @@ impl Code {
 
     /// Clones a GitHub repository into a project's folder, with the connected account. `repo` is
     /// `owner/repo` or a GitHub URL; `name` its folder there (empty: the repository's name).
+    /// The connected GitHub token, refreshing an expired OAuth token. None when this server has
+    /// no GitHub connection at all (tests without one).
+    pub async fn github_token(&self) -> ApiResult<Option<String>> {
+        match self.github() {
+            Some(github) => Ok(Some(github.token().await?)),
+            None => Ok(None),
+        }
+    }
+
     pub fn clone_project_repo(&self, project: &str, repo: &str, name: &str) -> ApiResult<Value> {
+        let token = self.github().and_then(|g| g.token_opt());
+        self.clone_project_repo_with_token(project, repo, name, token.as_deref())
+    }
+
+    pub fn clone_project_repo_with_token(
+        &self,
+        project: &str,
+        repo: &str,
+        name: &str,
+        token: Option<&str>,
+    ) -> ApiResult<Value> {
         self.projects.get(project, &|s| self.is_running(s))?;
-        let github = self
+        let _github = self
             .github()
             .ok_or_else(|| ApiError::bad_request("GitHub isn't available in this server"))?;
         let slug = jardin_github::git::parse_github(repo).ok_or_else(|| {
@@ -896,11 +916,13 @@ impl Code {
                 "A repository named {name} can't go in a project folder (the session's GEMINI.md or AGENTS.md is there)"
             )));
         }
-        let token = github.token()?;
+        let token = token.ok_or_else(|| {
+            ApiError::bad_request("GitHub isn't connected: connect it in Jardin (Settings › Code › GitHub)")
+        })?;
         let dir = self.projects.path(project);
         std::fs::create_dir_all(&dir)?;
         let dest = dir.join(&name);
-        jardin_github::git::clone_from_github(&slug, &dest, &token)?;
+        jardin_github::git::clone_from_github(&slug, &dest, token)?;
         let branch = jardin_github::git::current_branch(&dest).unwrap_or_else(|| "main".into());
         tracing::info!(project, repo = %slug, "cloned into the project folder");
         Ok(json!({
@@ -1225,6 +1247,21 @@ impl Code {
             return Err(ApiError::not_found("No such session"));
         }
         setup::image(&row, &self.cwd(&row), &ws, path)
+    }
+
+    /// A file linked from a reply, for download: a regular file in the session's working folder
+    /// (or its own repository clone), opened without following symlinks.
+    pub fn session_file(
+        &self,
+        sid: &str,
+        path: &str,
+    ) -> ApiResult<(std::fs::File, u64, String)> {
+        let row = self.row(sid)?;
+        let ws = self.sessions_dir.join(sid).join("workspace");
+        if !ws.is_dir() {
+            return Err(ApiError::not_found("No such session"));
+        }
+        setup::session_file(&row, &self.cwd(&row), &ws, path)
     }
 
     /// Changes a session's title, and what it has on (from its next start): agy's or pi's Colab,

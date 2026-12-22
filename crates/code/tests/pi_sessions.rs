@@ -580,6 +580,16 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     symlink(&secret, project.join("key.png")).unwrap();
     assert!(code.image(&sid, "key.png").is_err());
 
+    // A linked file in the project folder is downloadable; escapes and symlinks are refused.
+    std::fs::write(project.join("blue-kiln-fixed.zip"), b"ZIPBYTES").unwrap();
+    let (mut f, size, name) = code.session_file(&sid, "blue-kiln-fixed.zip").unwrap();
+    assert_eq!((size, name.as_str()), (8, "blue-kiln-fixed.zip"));
+    let mut got = String::new();
+    std::io::Read::read_to_string(&mut f, &mut got).unwrap();
+    assert_eq!(got, "ZIPBYTES");
+    assert!(code.session_file(&sid, "../blue-kiln-fixed.zip").is_err());
+    assert!(code.session_file(&sid, "key.png").is_err());
+
     // pi's account folder is its sessions' to write: a symlinked auth.json isn't read.
     let pi_dir = code.accounts.pi_dir(&aid).unwrap();
     std::fs::remove_file(pi_dir.join("auth.json")).unwrap();
@@ -1543,9 +1553,9 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
     assert!(
         defaults
             .iter()
-            .any(|o| o["id"] == "merge-policy" && o["label"] == "Merging pull requests")
+            .any(|o| o["id"] == "merge-policy" && o["label"] == "Merging or closing pull requests")
     );
-    assert!(info["text"].as_str().unwrap().contains("Never merge on your own"));
+    assert!(info["text"].as_str().unwrap().contains("Never merge or close on your own"));
 
     // A new session gets the setting in its instructions, next to the factual workspace details.
     let s = code
@@ -1559,7 +1569,7 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
         .join("workspace/AGENTS.md");
     let text = std::fs::read_to_string(file).unwrap();
     assert!(text.contains("## Global system instructions"), "{text}");
-    assert!(text.contains("Never merge on your own"));
+    assert!(text.contains("Never merge or close on your own"));
     assert!(text.contains("The project folder is not a git repository"));
     assert!(text.contains("Markdown image syntax"));
 
@@ -1579,7 +1589,7 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
     )
     .unwrap();
     assert!(text2.contains("Only the facts."));
-    assert!(!text2.contains("Never merge on your own"));
+    assert!(!text2.contains("Never merge or close on your own"));
     assert!(!text2.contains("Big files (data, downloads)"));
     assert!(text2.contains("The project folder is not a git repository"));
 

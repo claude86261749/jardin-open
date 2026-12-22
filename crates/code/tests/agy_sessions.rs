@@ -255,7 +255,7 @@ async fn an_agy_session_behind_its_guard() {
         "{gemini}"
     );
     assert!(
-        gemini.contains("Never merge on your own"),
+        gemini.contains("Never merge or close on your own"),
         "the opinion defaults tell the agent a merge waits for you"
     );
 

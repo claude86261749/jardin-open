@@ -245,6 +245,10 @@ button.chip:hover { background: var(--surface-2); color: var(--text); }
   border: 1px solid var(--border); background: var(--surface); }
 .cc-more { display: flex; width: fit-content; margin-top: 8px; }
 .md .md-img-missing { display: flex; margin: 8px 0; align-items: center; gap: 6px; flex-wrap: wrap; }
+.md .md-file-link { display: inline-flex; align-items: center; gap: 4px; text-decoration: none;
+  font-weight: 500; border: 1px solid var(--border-strong); border-radius: var(--r-chip); padding: 2px 8px; background: var(--surface); }
+.md .md-file-link:hover { background: var(--hover); text-decoration: underline; }
+.md .md-file-link svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
 .md .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
 .md table { border-collapse: collapse; font-size: 14px; width: 100%; }
 .md th, .md td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }

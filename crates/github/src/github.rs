@@ -211,6 +211,18 @@ impl Github {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let now = jardin_core::time::now();
+        let tokens = store::Tokens {
+            token,
+            refresh_token: v
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            token_expires_at: expiry_after(&v, "expires_in", now),
+            refresh_expires_at: expiry_after(&v, "refresh_token_expires_in", now),
+        };
+        let token = tokens.token.clone();
         let resp = self
             .http
             .get(format!("{}/user", self.endpoints.api.trim_end_matches('/')))
@@ -231,14 +243,7 @@ impl Github {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| bad("GitHub didn't say which account this is"))?;
         let avatar = u.get("avatar_url").and_then(Value::as_str);
-        store::save_account(
-            &self.db,
-            login,
-            avatar,
-            &scope,
-            &token,
-            jardin_core::time::now(),
-        )?;
+        store::save_account(&self.db, login, avatar, &scope, &tokens, now)?;
         let overview = self.overview();
         self.ui.send(json!({"type": "github", "github": overview}));
         tracing::info!(login, "GitHub connected");
@@ -252,18 +257,104 @@ impl Github {
         Ok(overview)
     }
 
-    /// OAuth token for server operations and the opted-in session's git credential helper.
-    pub fn token(&self) -> ApiResult<String> {
-        store::account(&self.db)?
-            .map(|a| a.token)
-            .filter(|t| !t.is_empty())
+    /// OAuth token for server operations and the opted-in session's git credential helper,
+    /// refreshed with the stored refresh token when it has expired (or is about to).
+    pub async fn token(&self) -> ApiResult<String> {
+        let acct = store::account(&self.db)?
+            .filter(|a| !a.token.is_empty())
             .ok_or_else(|| {
                 bad("GitHub isn't connected: connect it in Jardin (Settings › Code › GitHub)")
-            })
+            })?;
+        self.access_token(&acct, false).await
     }
 
+    async fn access_token(&self, acct: &store::Account, force: bool) -> ApiResult<String> {
+        let now = jardin_core::time::now();
+        let expiring = acct
+            .token_expires_at
+            .is_some_and(|expires| expires <= now + 60.0);
+        if !force && !expiring {
+            return Ok(acct.token.clone());
+        }
+        Ok(self.refresh(acct).await?.token)
+    }
+
+    async fn refresh(&self, acct: &store::Account) -> ApiResult<store::Tokens> {
+        let now = jardin_core::time::now();
+        if acct.refresh_token.is_empty()
+            || acct
+                .refresh_expires_at
+                .is_some_and(|expires| expires <= now)
+        {
+            return Err(ApiError::unauthorized(
+                "The GitHub sign-in has expired: reconnect it in Settings › Code › GitHub",
+            ));
+        }
+        let (id, secret) = self.client()?;
+        let resp = self
+            .http
+            .post(&self.endpoints.token)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(encode_pairs(&[
+                ("client_id", id.as_str()),
+                ("client_secret", secret.as_str()),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", acct.refresh_token.as_str()),
+            ]))
+            .send()
+            .await
+            .map_err(|e| bad(format!("Couldn't reach GitHub: {e}")))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let token = v
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let (Some(token), true) = (token, status.is_success()) else {
+            let what = v
+                .get("error_description")
+                .and_then(Value::as_str)
+                .or_else(|| v.get("error").and_then(Value::as_str))
+                .or_else(|| v.get("message").and_then(Value::as_str))
+                .unwrap_or("GitHub refused the refresh");
+            return Err(ApiError::unauthorized(format!(
+                "The GitHub sign-in couldn't be refreshed ({what}): reconnect it in Settings › Code › GitHub"
+            )));
+        };
+        let tokens = store::Tokens {
+            token,
+            refresh_token: v
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| acct.refresh_token.clone()),
+            token_expires_at: expiry_after(&v, "expires_in", now),
+            refresh_expires_at: expiry_after(&v, "refresh_token_expires_in", now)
+                .or(acct.refresh_expires_at),
+        };
+        store::update_tokens(&self.db, &tokens)?;
+        tracing::info!("GitHub token refreshed");
+        Ok(tokens)
+    }
+
+    /// The stored token, without network access (used where an async refresh can't run; skip
+    /// fetching from GitHub when it has expired).
     pub fn token_opt(&self) -> Option<String> {
-        self.token().ok()
+        let acct = store::account(&self.db).ok().flatten()?;
+        if acct.token.is_empty() {
+            return None;
+        }
+        if acct
+            .token_expires_at
+            .is_some_and(|expires| expires <= jardin_core::time::now())
+        {
+            return None;
+        }
+        Some(acct.token)
     }
 
     async fn call(
@@ -273,79 +364,108 @@ impl Github {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> ApiResult<Value> {
-        let token = self.token()?;
+        let acct = store::account(&self.db)?
+            .filter(|a| !a.token.is_empty())
+            .ok_or_else(|| {
+                bad("GitHub isn't connected: connect it in Jardin (Settings › Code › GitHub)")
+            })?;
+        let mut token = self.access_token(&acct, false).await?;
         let mut url = format!("{}{}", self.endpoints.api.trim_end_matches('/'), path);
         if !query.is_empty() {
             let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
             url.push('?');
             url.push_str(&encode_pairs(&pairs));
         }
-        let mut rb = self
-            .http
-            .request(method, &url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "jardin");
-        if let Some(b) = body {
-            rb = rb.json(&b);
-        }
-        let resp = rb
-            .send()
-            .await
-            .map_err(|e| bad(format!("Couldn't reach GitHub: {e}")))?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if status.is_success() {
-            if !v.is_object() && !v.is_array() {
-                return Err(bad("GitHub returned an invalid response"));
+        let mut retried = false;
+        loop {
+            let mut rb = self
+                .http
+                .request(method.clone(), &url)
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "jardin");
+            if let Some(b) = &body {
+                rb = rb.json(b);
             }
-            return Ok(v);
+            let resp = rb
+                .send()
+                .await
+                .map_err(|e| bad(format!("Couldn't reach GitHub: {e}")))?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if status.is_success() {
+                if !v.is_object() && !v.is_array() {
+                    return Err(bad("GitHub returned an invalid response"));
+                }
+                return Ok(v);
+            }
+            if status.as_u16() == 401 && !retried {
+                let has_refresh = !acct.refresh_token.is_empty()
+                    && !acct
+                        .refresh_expires_at
+                        .is_some_and(|expires| expires <= jardin_core::time::now());
+                if has_refresh {
+                    token = self.access_token(&acct, true).await?;
+                    retried = true;
+                    continue;
+                }
+            }
+            let msg = v
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    let t = text.trim();
+                    (!t.is_empty()).then(|| t.chars().take(300).collect())
+                })
+                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+            if status.as_u16() == 401 {
+                return Err(ApiError::unauthorized(
+                    "GitHub no longer accepts the connected account: reconnect it in Settings › Code › GitHub",
+                ));
+            }
+            let reasons: Vec<_> = v["errors"].as_array().into_iter().flatten()
+                .filter_map(|e| e.as_str().or_else(|| e["message"].as_str()))
+                .take(3).collect();
+            let detail = if reasons.is_empty() { msg } else { format!("{msg}: {}", reasons.join("; ")) };
+            return Err(bad(format!("GitHub: {detail}")));
         }
-        let msg = v
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| {
-                let t = text.trim();
-                (!t.is_empty()).then(|| t.chars().take(300).collect())
-            })
-            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-        if status.as_u16() == 401 {
-            return Err(ApiError::unauthorized(
-                "GitHub no longer accepts the connected account: reconnect it in Settings › Code › GitHub",
-            ));
-        }
-        let reasons: Vec<_> = v["errors"].as_array().into_iter().flatten()
-            .filter_map(|e| e.as_str().or_else(|| e["message"].as_str()))
-            .take(3).collect();
-        let detail = if reasons.is_empty() { msg } else { format!("{msg}: {}", reasons.join("; ")) };
-        Err(bad(format!("GitHub: {detail}")))
     }
 
     /// The pull requests of a repository (all states, newest first), optionally only one head
-    /// branch (`head=owner:branch`).
+    /// branch (`head=owner:branch`). Without a head filter, reads every page GitHub returns
+    /// (up to 1,000 PRs) so `pr status` can show all of them.
     pub async fn list_prs(&self, slug: &str, head_branch: Option<&str>) -> ApiResult<Vec<Value>> {
         let owner = split_slug(slug)?.0;
-        let mut query = vec![
-            ("state", "all".to_string()),
-            ("per_page", "50".to_string()),
-        ];
-        if let Some(b) = head_branch {
-            query.push(("head", format!("{owner}:{b}")));
+        let mut out = Vec::new();
+        let pages = if head_branch.is_some() { 1 } else { 10 };
+        for page in 1..=pages {
+            let mut query = vec![
+                ("state", "all".to_string()),
+                ("per_page", "100".to_string()),
+                ("page", page.to_string()),
+            ];
+            if let Some(b) = head_branch {
+                query.push(("head", format!("{owner}:{b}")));
+            }
+            let v = self
+                .call(
+                    reqwest::Method::GET,
+                    &format!("/repos/{slug}/pulls"),
+                    &query,
+                    None,
+                )
+                .await?;
+            let arr = v.as_array().cloned().unwrap_or_default();
+            let n = arr.len();
+            out.extend(arr.iter().map(|x| normalize_pr(slug, x)));
+            if head_branch.is_some() || n < 100 {
+                break;
+            }
         }
-        let v = self
-            .call(
-                reqwest::Method::GET,
-                &format!("/repos/{slug}/pulls"),
-                &query,
-                None,
-            )
-            .await?;
-        Ok(v.as_array()
-            .map(|a| a.iter().map(|x| normalize_pr(slug, x)).collect())
-            .unwrap_or_default())
+        Ok(out)
     }
 
     /// Opens a pull request from `branch` into `into`, or updates the open one for `branch`.
@@ -421,6 +541,19 @@ impl Github {
         .await
     }
 
+    /// Closes a pull request, and returns it.
+    pub async fn close_pr(&self, slug: &str, number: i64) -> ApiResult<Value> {
+        let v = self
+            .call(
+                reqwest::Method::PATCH,
+                &format!("/repos/{slug}/pulls/{number}"),
+                &[],
+                Some(json!({"state": "closed"})),
+            )
+            .await?;
+        Ok(normalize_pr(slug, &v))
+    }
+
     /// Merges a pull request (a merge commit, as GitHub's Merge button does), and returns it.
     pub async fn merge_pr(&self, slug: &str, number: i64, sha: &str) -> ApiResult<Value> {
         let result = self.call(
@@ -436,6 +569,11 @@ impl Github {
         let pr = self.get_pr(slug, number).await?;
         Ok(normalize_pr(slug, &pr))
     }
+}
+
+fn expiry_after(v: &Value, key: &str, now: f64) -> Option<f64> {
+    let secs = v.get(key).and_then(|x| x.as_f64()).filter(|s| *s > 0.0)?;
+    Some(now + secs)
 }
 
 fn encode_pairs(pairs: &[(&str, &str)]) -> String {

@@ -5,7 +5,8 @@
 # session's clones in it, its AGENTS.md read only), plus pi's own: its account's
 # configuration folder (PI_AGENT_DIR, ~/.pi/agent: sign-ins, models, settings, shared by the
 # account's sessions), the session's conversations, and the live file the chat view's extension
-# (PI_LIVE_EXT, read only) writes.
+# (PI_LIVE_EXT, read only) writes, and the image conversion extension (pi_images.ts, read
+# only) re-encodes images read by tools as WebP at quality 80 before they go to the model.
 #
 # pi has no guard (it sends nothing of its own) and reaches the internet, for the provider you
 # configure, through a network namespace of its own (pasta): not this computer's network. So it
@@ -74,6 +75,7 @@ args=(
   --bind "$st/pi-sessions" "$home/.pi/sessions"
   --bind "$st/pi-live" /run/pi-live
   --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
+  --ro-bind @piImages@ /run/jardin/pi_images.ts
 )
 # /tmp: the session's own host folder while it runs (the server puts dropped files there), else
 # a tmpfs as before (the sign-in terminal and tests that start the launcher directly).
@@ -175,4 +177,4 @@ done
 # through the gated connector, never a new listener on the host.
 if [ "${#forward[@]}" -eq 0 ]; then forward+=(-T none); fi
 exec pasta --config-net --quiet --no-map-gw -t none -u none -U none "${dns_opts[@]}" "${forward[@]}" -- \
-  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts "${ext[@]}" "$@"
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts -e /run/jardin/pi_images.ts "${ext[@]}" "$@"

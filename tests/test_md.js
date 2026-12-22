@@ -31,4 +31,22 @@ check("echo $HOME and $PATH", "$HOME and $PATH");
 check("x \\(a\nb\\) y", 'data-tex="a\nb"', "<br>");
 check("see ![plot](out/a.png)", "![plot](out/a.png)", "<img");
 
+// Local file links go to the caller's link() hook, while web links stay normal links.
+const linked = MD.render("[blue-kiln-fixed.zip](blue-kiln-fixed.zip)", {
+  link: (text, src) => `<a class="local" href="${src}" download>${text}</a>`,
+});
+if (linked.includes('<a class="local" href="blue-kiln-fixed.zip" download>blue-kiln-fixed.zip</a>')) {
+  console.log("PASS local file link hook");
+} else {
+  console.log(`FAIL local file link hook: ${linked}`);
+  failed++;
+}
+const web = MD.render("[site](https://example.test/a.zip)", { link: () => '<a class="local">bad</a>' });
+if (web.includes('href="https://example.test/a.zip"') && !web.includes('class="local"')) {
+  console.log("PASS web link stays a web link");
+} else {
+  console.log(`FAIL web link stays a web link: ${web}`);
+  failed++;
+}
+
 process.exit(failed ? 1 : 0);

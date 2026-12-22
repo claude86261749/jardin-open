@@ -429,6 +429,72 @@ pub fn image(
     }
 }
 
+/// A file the agent linked in its reply (Markdown `[name](path)`): any regular file in the
+/// session's working folder (relative to it, absolute, or file://), where a repository's folder is
+/// the session's own clone. Opens it beneath that folder without following symlinks.
+pub fn session_file(
+    row: &SessionRow,
+    cwd: &Path,
+    workspace: &Path,
+    path: &str,
+) -> ApiResult<(std::fs::File, u64, String)> {
+    let mut p = path.trim().to_string();
+    if let Some(rest) = p.strip_prefix("file://") {
+        let rest = rest.split(['?', '#']).next().unwrap_or("");
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        p = percent_encoding::percent_decode_str(rest)
+            .decode_utf8_lossy()
+            .into_owned();
+    }
+    if p.is_empty() || p.contains('\0') {
+        return Err(ApiError::bad_request("No file path"));
+    }
+    let seen = normalise(&if p.starts_with('/') {
+        PathBuf::from(&p)
+    } else {
+        cwd.join(&p)
+    });
+    let what = if row.project.is_some() {
+        "project folder"
+    } else {
+        "workspace"
+    };
+    let refuse = || ApiError::bad_request(format!("Only files in the session's {what} can be downloaded"));
+    let rel = seen.strip_prefix(cwd).map_err(|_| refuse())?.to_path_buf();
+    let first = rel
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (base, rel) = if row.project.is_some() && row.repos.iter().any(|r| r.name == first) {
+        (
+            workspace.join(&first),
+            rel.strip_prefix(&first)
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        )
+    } else {
+        (cwd.to_path_buf(), rel)
+    };
+    if rel.as_os_str().is_empty() {
+        return Err(refuse());
+    }
+    let name = rel
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dir = SafeDir::open(&base).map_err(|_| ApiError::not_found(path.to_string()))?;
+    let rel_s = rel.to_string_lossy();
+    match dir.kind(&rel_s) {
+        Ok(Some(rustix::fs::FileType::RegularFile)) => {}
+        Ok(None) => return Err(ApiError::not_found(path.to_string())),
+        Ok(Some(_)) | Err(_) => return Err(refuse()),
+    }
+    let file = dir.open_file(&rel_s).map_err(|_| refuse())?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok((file, size, name))
+}
+
 /// `a/./b/../c` as `a/c`, without touching the disk (os.path.normpath).
 fn normalise(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();

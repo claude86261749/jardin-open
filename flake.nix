@@ -108,7 +108,7 @@
         '')
       ];
       piTools = pkgs: agentTools pkgs ++ [
-        (pi pkgs) pkgs.nodejs
+        (pi pkgs) pkgs.nodejs pkgs.libwebp
         (pkgs.writeShellScriptBin "xdg-open" ''
           # There's no browser in the sandbox: pi's sign-in link is shown in its terminal.
           printf '\nOpen this in your browser:\n  %s\n\n' "$1" >&2
@@ -137,6 +137,7 @@
           bash = "${pkgs.bashInteractive}"; coreutils = "${pkgs.coreutils}"; cacert = "${pkgs.cacert}";
           piPath = pkgs.lib.makeBinPath (piTools pkgs); nixpkgs = "${pkgs.path}";
           piForward = "${./agents/pi_forward.ts}";
+          piImages = "${./agents/pi_images.ts}";
         } ./sandbox/pi-sandbox.sh;
       };
 
@@ -262,7 +263,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config web-ext nodejs curl socat ]
+          packages = with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config web-ext nodejs curl socat libwebp ]
             ++ runtimeInputs pkgs ++ pkgs.lib.optional (linux pkgs) pkgs.firefox;
           shellHook = runtimeEnv pkgs;
         };

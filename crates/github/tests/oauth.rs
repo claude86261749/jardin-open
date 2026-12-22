@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{Request, StatusCode, Uri};
 use axum::routing::{get, post, put};
 use axum::Json;
@@ -23,16 +23,34 @@ struct Mock {
     opened: Arc<AtomicBool>,
 }
 
-fn pr(state: &str, merged: bool) -> Value {
+fn pr_number(number: i64, state: &str, merged: bool, head_ref: &str, head_repo: &str) -> Value {
     json!({
-        "number": 7, "title": "Add x", "state": state, "merged": merged,
-        "html_url": "https://github.com/owner/repo/pull/7",
-        "head": {"ref": "session/s1/work", "sha":"abc123", "repo":{"full_name":"Owner/Repo"}}, "base": {"ref": "main"}
+        "number": number, "title": format!("PR #{number}"), "state": state, "merged": merged,
+        "html_url": format!("https://github.com/owner/repo/pull/{number}"),
+        "head": {"ref": head_ref, "sha":"abc123", "repo":{"full_name": head_repo}}, "base": {"ref": "main"}
     })
 }
 
-async fn token() -> Json<Value> {
-    Json(json!({"access_token": "tok-123", "scope": "repo", "token_type": "bearer"}))
+fn pr(state: &str, merged: bool) -> Value {
+    pr_number(7, state, merged, "session/s1/work", "Owner/Repo")
+}
+
+fn other_pr(number: i64, state: &str, merged: bool) -> Value {
+    pr_number(number, state, merged, "feature/other", "Someone/Fork")
+}
+
+async fn token(body: axum::body::Bytes) -> Json<Value> {
+    let body = String::from_utf8_lossy(&body);
+    if body.contains("grant_type=refresh_token") {
+        return Json(json!({
+            "access_token": "tok-new", "refresh_token": "ref-2", "expires_in": 3600,
+            "scope": "repo", "token_type": "bearer"
+        }));
+    }
+    Json(json!({
+        "access_token": "tok-123", "refresh_token": "ref-1", "expires_in": 3600,
+        "scope": "repo", "token_type": "bearer"
+    }))
 }
 
 async fn user() -> Json<Value> {
@@ -41,6 +59,14 @@ async fn user() -> Json<Value> {
 
 async fn list_pulls(State(m): State<Mock>, uri: Uri) -> Json<Value> {
     let q = uri.query().unwrap_or("");
+    if q.contains("state=all") && !q.contains("head=") {
+        let merged = m.merged.load(Ordering::SeqCst);
+        return Json(json!([
+            pr(if merged { "closed" } else { "open" }, merged),
+            other_pr(9, "open", false),
+            other_pr(11, "open", false),
+        ]));
+    }
     if q.contains("state=all") || m.opened.load(Ordering::SeqCst) {
         Json(json!([pr("open", false)]))
     } else {
@@ -58,15 +84,25 @@ async fn create_pull(State(m): State<Mock>, Json(body): Json<Value>) -> (StatusC
     (StatusCode::CREATED, Json(pr("open", false)))
 }
 
-async fn patch_pull(Json(body): Json<Value>) -> Json<Value> {
-    let mut updated = pr("open", false);
-    updated["base"]["ref"] = body["base"].clone();
+async fn patch_pull(Path(number): Path<i64>, Json(body): Json<Value>) -> Json<Value> {
+    let mut updated = if number == 7 {
+        pr("open", false)
+    } else {
+        other_pr(number, "open", false)
+    };
+    if body.get("state").and_then(Value::as_str) == Some("closed") {
+        updated["state"] = json!("closed");
+    }
+    if let Some(base) = body.get("base") {
+        updated["base"]["ref"] = base.clone();
+    }
     Json(updated)
 }
 
-async fn get_pull(State(m): State<Mock>) -> Json<Value> {
+async fn get_pull(State(m): State<Mock>, Path(number): Path<i64>) -> Json<Value> {
     let merged = m.merged.load(Ordering::SeqCst);
-    Json(pr(if merged { "closed" } else { "open" }, merged))
+    let state = if merged { "closed" } else { "open" };
+    Json(if number == 7 { pr(state, merged) } else { other_pr(number, state, merged) })
 }
 
 async fn merge_pull(State(m): State<Mock>, Json(body): Json<Value>) -> Json<Value> {
@@ -80,8 +116,8 @@ async fn mock_github() -> String {
         .route("/login/oauth/access_token", post(token))
         .route("/api/user", get(user))
         .route("/api/repos/owner/repo/pulls", get(list_pulls).post(create_pull))
-        .route("/api/repos/owner/repo/pulls/7", get(get_pull).patch(patch_pull))
-        .route("/api/repos/owner/repo/pulls/7/merge", put(merge_pull))
+        .route("/api/repos/owner/repo/pulls/{number}", get(get_pull).patch(patch_pull))
+        .route("/api/repos/owner/repo/pulls/{number}/merge", put(merge_pull))
         .with_state(Mock::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -96,7 +132,7 @@ async fn oauth_and_session_socket() {
     let base = mock_github().await;
     let db = Db::open(&tempfile::tempdir().unwrap().path().join("state.db")).unwrap();
     let g = Github::with_endpoints(
-        db,
+        db.clone(),
         UiHub::new(),
         Endpoints {
             authorize: format!("{base}/login/oauth/authorize"),
@@ -248,16 +284,45 @@ async fn oauth_and_session_socket() {
     let (st, v) = call("GET", "/github/prs", Value::Null).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v[0]["number"], 7);
+    assert!(
+        v.as_array().unwrap().iter().any(|p| p["number"] == 9 && p["source"] == "feature/other"),
+        "pr status lists every PR in the attached repository, not only the session's branch: {v}"
+    );
 
-    // Merging needs what the user said; with it, the merge happens on GitHub.
+    // Merging needs what the user said; with it, any PR in the attached repository can merge.
     let (st, _) = call("POST", "/github/merge", json!({"repo": "repo", "number": 7})).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     let (st, v) = call(
         "POST",
         "/github/merge",
-        json!({"repo": "repo", "number": 7, "asked": "please merge it"}),
+        json!({"repo": "repo", "number": 9, "asked": "please merge it"}),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(v["state"], "merged");
+
+    // Any PR in the attached repository can also be closed, recording what the user said.
+    let (st, v) = call(
+        "POST",
+        "/github/close",
+        json!({"repo": "repo", "number": 11, "asked": "please close it"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["state"], "closed");
+    let (st, _) = call("POST", "/github/close", json!({"repo": "other", "number": 11})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "only attached repositories");
+
+    // An expired OAuth token is refreshed from the stored refresh token, and the session's git
+    // credential gets the refreshed one.
+    db.exec("update github_account set token_expires_at=0 where id=1", [])
+        .unwrap();
+    let (st, v) = call(
+        "POST",
+        "/github/credential",
+        json!({"host": "github.com", "path": "/owner/repo.git"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["password"], "tok-new");
 }

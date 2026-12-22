@@ -389,7 +389,7 @@ const PAGE_TEXT = `[document.documentElement.outerHTML, ...[...document.querySel
       await page.eval(`openPrefs("code")`);
       await page.until(`document.querySelector("#code-system-instruction textarea")`, "the system instruction setting");
       const start = await page.eval(`document.querySelector("#code-system-instruction textarea").value`);
-      assert.match(start, /Never merge on your own/);
+      assert.match(start, /Never merge or close on your own/);
       assert.match(await page.eval(`document.querySelector("#code-system-instruction").textContent`), /Global instructions for every code session/);
       await page.eval(`(${SET})(document.querySelector("#code-system-instruction textarea"), "Keep it brief.")`);
       await page.eval(`${button("#code-system-instruction", "Save")}.click()`);

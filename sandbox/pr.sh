@@ -1,15 +1,16 @@
-# pr: this session's GitHub pull requests (Jardin code session).
+# pr: GitHub pull requests in this session's attached repositories (Jardin code session).
 #
 #   pr open [--repo NAME] [--title TITLE] [--into BRANCH]   (description on standard input)
 #   pr status
 #   pr merge --repo NAME --number N --asked "the user's words"   (ONLY when the user asks)
+#   pr close --repo NAME --number N [--asked "the user's words"]
 #
 # Each repository is checked out on a branch of this session's own (session/<id>/...), with
 # origin on GitHub. Commit, `git push origin HEAD`, then `pr open`: it asks Jardin (over the
 # session's own socket) to open a pull request on GitHub from that branch into the branch the
 # session started from, or --into, or to update the open one. `pr` itself needs no GitHub token.
-# pr merge merges one of this session's pull requests on GitHub, only when the user asked for it:
-# --asked is what they said, recorded with the merge.
+# pr status lists all pull requests in the attached repositories. pr merge/close act on any of
+# them, only when the user asked for it: --asked is what they said, recorded with the action.
 set -euo pipefail
 sock="${JARDIN_SOCK:-/run/jardin/jardin.sock}"
 ws="${AGY_WORKSPACE:-$PWD}"
@@ -58,6 +59,23 @@ case "$cmd" in
       '{repo:$repo, number:$number, asked:$asked}')"
     resp="$(call POST /github/merge "$body")"
     echo "pr: merged #$number of $repo (into $(printf '%s' "$resp" | jq -r '.target // "?"'))."
+    exit 0 ;;
+  close)
+    repo="" number="" asked=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --repo) repo="$2"; shift 2 ;;
+        --number) number="${2#\#}"; shift 2 ;;
+        --asked) asked="$2"; shift 2 ;;
+        *) die "unknown argument $1" ;;
+      esac
+    done
+    [ -n "$repo" ] || die "give --repo NAME"
+    case "$number" in ''|*[!0-9]*) die "give --number N (pr status shows them)" ;; esac
+    body="$(jq -n --arg repo "$repo" --argjson number "$number" --arg asked "$asked" \
+      '{repo:$repo, number:$number} + (if $asked == "" then {} else {asked:$asked} end)')"
+    resp="$(call POST /github/close "$body")"
+    echo "pr: closed #$number of $repo."
     exit 0 ;;
   *) awk '/^# /{on=1} on&&!/^#/{exit} on' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

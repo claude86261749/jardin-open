@@ -484,10 +484,7 @@ const CodeChat = (() => {
     r.e = e; r.running = X.running;
     if (r.raw !== raw) {
       r.tail = null;
-      // Links to files in the sandbox: the file's name as code, not a link this browser can't
-      // open. (Images are shown: see image().)
-      const text = raw.replace(/(?<!!)\[([^\]\n]+)\]\(file:\/\/[^)\s]+\)/g, (_, t) => (/^`.*`$/.test(t) ? t : `\`${t}\``));
-      streamMd(r.md, text, false, { image });
+      streamMd(r.md, raw, false, { image, link: fileLink });
       images(r.md);
       r.raw = raw;
     }
@@ -563,6 +560,17 @@ const CodeChat = (() => {
     const url = `api/code/sessions/${encodeURIComponent(X.sid)}/image?path=${encodeURIComponent(src)}`;
     return `<a class="md-img-link" href="${MD.esc(url)}" target="_blank" rel="noopener" title="${MD.esc(src)}">`
       + `<img class="md-img" src="${MD.esc(url)}" alt="${MD.esc(alt || "")}" loading="lazy" data-path="${MD.esc(src)}"></a>`;
+  }
+
+  // A link to a file in the session's workspace or project folder: a downloadable file link.
+  // Web links (http/https) are left to the Markdown renderer's normal links.
+  function fileLink(text, src) {
+    if (!src || src.startsWith("#")) return null;
+    if (/^[a-z][\w+.-]*:/i.test(src) && !/^file:/i.test(src)) return null;
+    const url = `api/code/sessions/${encodeURIComponent(X.sid)}/file?path=${encodeURIComponent(src)}`;
+    return `<a class="md-file-link" href="${MD.esc(url)}" download title="${MD.esc(`Download ${src}`)}">`
+      + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"></path></svg>`
+      + `${MD.esc(text)}</a>`;
   }
 
   // An image that can't be shown says so, with its path and why.
