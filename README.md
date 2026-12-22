@@ -260,4 +260,7 @@ nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected s
 nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"   # two live pi sessions ping and pong, nothing typed but your message
 nix develop -c node tests/test_code_ui.js target/debug/jardin      # Settings › Accounts › Google, a session's chips, connecting sessions, in headless Chromium
 JARDIN_UI_UNDER=/studio/ nix develop -c node tests/test_code_ui.js target/debug/jardin   # the same under a path, as nixbox serves it
+
+python3 tests/mock_state.py /tmp/jardin-mock   # mock data for UI renders: 4 chats, 2 projects, 4 code sessions
+JARDIN_DATA=/tmp/jardin-mock JARDIN_UI="$PWD/ui" target/debug/jardin   # then open the URL in signin-url
 ```
