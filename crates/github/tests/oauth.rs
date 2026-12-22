@@ -31,8 +31,18 @@ fn pr(state: &str, merged: bool) -> Value {
     })
 }
 
-async fn token() -> Json<Value> {
-    Json(json!({"access_token": "tok-123", "scope": "repo", "token_type": "bearer"}))
+async fn token(body: axum::body::Bytes) -> Json<Value> {
+    let body = String::from_utf8_lossy(&body);
+    if body.contains("grant_type=refresh_token") {
+        return Json(json!({
+            "access_token": "tok-new", "refresh_token": "ref-2", "expires_in": 3600,
+            "scope": "repo", "token_type": "bearer"
+        }));
+    }
+    Json(json!({
+        "access_token": "tok-123", "refresh_token": "ref-1", "expires_in": 3600,
+        "scope": "repo", "token_type": "bearer"
+    }))
 }
 
 async fn user() -> Json<Value> {
@@ -96,7 +106,7 @@ async fn oauth_and_session_socket() {
     let base = mock_github().await;
     let db = Db::open(&tempfile::tempdir().unwrap().path().join("state.db")).unwrap();
     let g = Github::with_endpoints(
-        db,
+        db.clone(),
         UiHub::new(),
         Endpoints {
             authorize: format!("{base}/login/oauth/authorize"),
@@ -260,4 +270,17 @@ async fn oauth_and_session_socket() {
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(v["state"], "merged");
+
+    // An expired OAuth token is refreshed from the stored refresh token, and the session's git
+    // credential gets the refreshed one.
+    db.exec("update github_account set token_expires_at=0 where id=1", [])
+        .unwrap();
+    let (st, v) = call(
+        "POST",
+        "/github/credential",
+        json!({"host": "github.com", "path": "/owner/repo.git"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["password"], "tok-new");
 }

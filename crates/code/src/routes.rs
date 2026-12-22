@@ -631,7 +631,11 @@ async fn project_file(
 }
 
 async fn clone_repo(State(c): S, Path(name): Path<String>, Body(b): Body<CloneRepo>) -> J {
-    let r = blocking(&c, move |c| c.clone_project_repo(&name, &b.repo, &b.name)).await?;
+    let token = c.github_token().await?;
+    let r = blocking(&c, move |c| {
+        c.clone_project_repo_with_token(&name, &b.repo, &b.name, token.as_deref())
+    })
+    .await?;
     c.notify_projects();
     ok(r)
 }

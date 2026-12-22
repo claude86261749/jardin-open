@@ -109,7 +109,7 @@ async fn credential(State(ctx): State<Ctx>, raw: Bytes) -> ApiResult<Json<Value>
             "{path} isn't one of this session's repositories"
         )));
     };
-    let token = ctx.github.token()?;
+    let token = ctx.github.token().await?;
     tracing::info!(session = %ctx.grant.session, repo = %grant.slug, "handed the session a push credential");
     Ok(Json(
         json!({"username": "x-access-token", "password": token}),

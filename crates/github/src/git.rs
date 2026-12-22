@@ -43,6 +43,14 @@ fn run(mut cmd: Command, what: &str) -> ApiResult<String> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
+        if err.contains("could not read Username")
+            || err.contains("Authentication failed")
+            || err.contains("terminal prompts disabled")
+        {
+            return Err(ApiError::unauthorized(format!(
+                "GitHub wouldn't authenticate git {what}: the connected account may not have access to the repository, or its sign-in expired. Reconnect GitHub in Settings › Code › GitHub"
+            )));
+        }
         return Err(ApiError::bad_request(format!(
             "git {what} failed: {}",
             if err.is_empty() { "no message" } else { err }

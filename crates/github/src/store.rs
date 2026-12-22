@@ -2,13 +2,14 @@
 //! never shown again), and the short-lived states of sign-ins in flight.
 
 use jardin_core::ApiResult;
-use jardin_store::{Db, Step};
+use jardin_store::{Db, Step, ensure_column};
 
 pub(crate) fn migrate(db: &Db) -> anyhow::Result<()> {
     db.migrate(
         "github",
-        &[Step::Sql(
-            "create table if not exists github_config(key text primary key, value text not null);
+        &[
+            Step::Sql(
+                "create table if not exists github_config(key text primary key, value text not null);
              create table if not exists github_account(
                id integer primary key check (id = 1),
                login text not null,
@@ -21,7 +22,15 @@ pub(crate) fn migrate(db: &Db) -> anyhow::Result<()> {
                state text primary key,
                redirect_uri text not null,
                created real not null);",
-        )],
+            ),
+            // 2: OAuth Apps with expiring user tokens return a refresh token and an expiry.
+            Step::Code(|tx| {
+                ensure_column(tx, "github_account", "refresh_token", "text not null default ''")?;
+                ensure_column(tx, "github_account", "token_expires_at", "real")?;
+                ensure_column(tx, "github_account", "refresh_expires_at", "real")?;
+                Ok(())
+            }),
+        ],
     )
 }
 
@@ -46,8 +55,20 @@ pub(crate) struct Account {
     pub avatar: Option<String>,
     pub scopes: String,
     pub token: String,
+    pub refresh_token: String,
+    pub token_expires_at: Option<f64>,
+    pub refresh_expires_at: Option<f64>,
     pub created: f64,
     pub updated: f64,
+}
+
+/// The token pair from an OAuth exchange or refresh, with absolute expiry times.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Tokens {
+    pub token: String,
+    pub refresh_token: String,
+    pub token_expires_at: Option<f64>,
+    pub refresh_expires_at: Option<f64>,
 }
 
 pub(crate) fn account(db: &Db) -> ApiResult<Option<Account>> {
@@ -73,6 +94,13 @@ pub(crate) fn account(db: &Db) -> ApiResult<Option<Account>> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
+            refresh_token: r
+                .get("refresh_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            token_expires_at: r.get("token_expires_at").and_then(|v| v.as_f64()),
+            refresh_expires_at: r.get("refresh_expires_at").and_then(|v| v.as_f64()),
             created: r.get("created").and_then(|v| v.as_f64()).unwrap_or(0.0),
             updated: r.get("updated").and_then(|v| v.as_f64()).unwrap_or(0.0),
         }))
@@ -83,17 +111,42 @@ pub(crate) fn save_account(
     login: &str,
     avatar: Option<&str>,
     scopes: &str,
-    token: &str,
+    tokens: &Tokens,
     now: f64,
 ) -> ApiResult<()> {
     let prev = account(db)?;
     let created = prev.as_ref().map(|a| a.created).unwrap_or(now);
     db.exec(
-        "insert into github_account(id, login, avatar, scopes, token, created, updated)
-         values(1, ?, ?, ?, ?, ?, ?)
+        "insert into github_account(id, login, avatar, scopes, token, refresh_token, token_expires_at, refresh_expires_at, created, updated)
+         values(1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do update set login=excluded.login, avatar=excluded.avatar,
-           scopes=excluded.scopes, token=excluded.token, updated=excluded.updated",
-        jardin_store::params![login, avatar, scopes, token, created, now],
+           scopes=excluded.scopes, token=excluded.token, refresh_token=excluded.refresh_token,
+           token_expires_at=excluded.token_expires_at, refresh_expires_at=excluded.refresh_expires_at,
+           updated=excluded.updated",
+        jardin_store::params![
+            login,
+            avatar,
+            scopes,
+            tokens.token,
+            tokens.refresh_token,
+            tokens.token_expires_at,
+            tokens.refresh_expires_at,
+            created,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_tokens(db: &Db, tokens: &Tokens) -> ApiResult<()> {
+    db.exec(
+        "update github_account set token=?, refresh_token=?, token_expires_at=?, refresh_expires_at=? where id=1",
+        jardin_store::params![
+            tokens.token,
+            tokens.refresh_token,
+            tokens.token_expires_at,
+            tokens.refresh_expires_at
+        ],
     )?;
     Ok(())
 }
