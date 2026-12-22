@@ -1,275 +1,244 @@
 # Jardin
 
-A local chat UI for Google AI Studio and the Gemini app, and coding agents (agy, pi) in
-sandboxes of their own. Everything runs on your computer: a Rust server keeps your chats,
-settings, repositories and code sessions; the sites only ever see Temporary chats, driven by a
-Firefox extension; and **every input a coding agent receives comes from you**.
+**jardin-open** is a local, open source web harness for Gemini chats and for coding agents
+(**pi** and **agy**) running in sandboxes on your own computer. A Rust server keeps your chats,
+settings, projects and sessions; a browser UI and a Firefox extension drive Google AI Studio,
+the Gemini app and Colab; and **every input a coding agent receives comes from you**.
 
-Jardin began as AI Studio Local, a Python server; this is its Rust port (from as-plugin's
-`pi-sessions` branch), in the `jardin-open` repository. The extension, the web UI and the data
-folder's layout are the same; the server was rewritten, the holes a review found were closed
-(below), and the UI wears jardin.dev's palette and dithering.
+This repository is the Rust port of the Python server AI Studio Local. It is an early project:
+read [Status and platform support](#status-and-platform-support) and
+[Security model and limits](#security-model-and-limits) before relying on it.
 
-```
-browser UI  http://127.0.0.1:8787   (signed in: the link the server prints)
-      ⇅  HTTP + WebSocket
-jardin       Rust: axum + SQLite. chats, queue, retries, batches, tools, GitHub, code sessions
-      ⇅  WebSocket (/ws/bridge, paired with a token)
-extension/   Firefox extension, keeps no state; drives AI Studio, the Gemini app, Colab
-      ⇅
-code sessions: agy behind its guard, pi in a network namespace of its own, both in bubblewrap
-```
+![Code sessions in light mode](docs/screenshots/code-light.png)
 
-## Screenshots
-
-| Light | Dark |
+| Dark | Terminal |
 | --- | --- |
-| ![Code sessions in light mode](docs/screenshots/code-light.png) | ![Code sessions in dark mode](docs/screenshots/code-dark.png) |
+| ![Code sessions in dark mode](docs/screenshots/code-dark.png) | ![Code session terminal](docs/screenshots/code-terminal.png) |
 
-Code sessions with a project's conversation, agent reasoning and tool work, and the session panel.
+## What it does
 
-A code session in its terminal view:
+- **Gemini chats** on Google AI Studio and the Gemini app, kept in Temporary chats, with
+  retries, batches, files, skills, function calling, usage limits per account and replay.
+- **Code sessions** with **pi** and **agy** (Google's Antigravity CLI), each in a sandbox of
+  its own, with projects, GitHub repositories, terminals, embedded previews and an input log.
+- **OpenAI models through pi.** The built-in chat pages are Gemini-only; OpenAI models are
+  available inside pi code sessions after signing pi in to OpenAI (or another provider) in the
+  pi account terminal.
+- **Optional integrations:** GitHub pull requests, Google Drive and Colab for pi sessions, Exa
+  Lite search, connected pi sessions, and skills.
+- **Local by default:** the server listens on `127.0.0.1:8787`, signs browsers in with a link
+  printed at startup, stores data in a local SQLite database, and keeps every coding-agent
+  input auditable.
 
-![Code session terminal](docs/screenshots/code-terminal.png)
+## Status and platform support
 
-## Running it
+| Platform | Chat side (AI Studio, Gemini app, Colab) | Code sessions (pi, agy) |
+| --- | --- | --- |
+| Linux x86_64 / aarch64 | Yes | Yes — requires Nix, bubblewrap, passt/pasta and Chromium |
+| macOS aarch64 | Yes, with Nix and your own Firefox | Not packaged |
+| Windows | No | No |
+
+- **Installation is Nix-only for now.** There are no prebuilt binaries, installers or containers.
+  The first build compiles the Rust workspace and fetches dependencies, including the unfree
+  `antigravity-cli` package used for agy.
+- **Chat requires Firefox 142+** with the bundled extension loaded or installed. There is no
+  signed public `.xpi` release yet; use `nix run .#plugin` for a temporary profile, or sign an
+  unlisted build with your own Mozilla AMO credentials (see [The Firefox extension](#the-firefox-extension)).
+- **Code sessions are Linux-only.** The sandbox launchers are built by the flake on Linux; the
+  host must allow unprivileged user namespaces. On macOS the server and chat side work, but code
+  sessions are unavailable.
+- **Google chat is browser automation**, not an API integration. Keep a Google account signed in
+  in the Firefox profile that has the extension. Page changes at Google can break selectors and
+  require an update.
+- **agy only runs the exact build the guard was verified against.** The flake pins that build and
+  checks its SHA-256. A different or updated agy installation is refused for code sessions.
+- The flake supports `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
+
+## Quick start
+
+You need [Nix](https://nixos.org/download/) with flakes enabled. From a checkout:
 
 ```bash
+git clone https://github.com/claude86261749/jardin-open.git
+cd jardin-open
 nix run .#serve
 ```
 
-The server prints a sign-in link, `http://127.0.0.1:8787/?key=…`, and writes it to
-`<data>/signin-url`. Open it once in the Firefox that has the extension: it signs that browser
-in (a cookie) and pairs the extension. For development, start Firefox with the extension loaded
-temporarily, in a profile of its own (it opens the sign-in link when the server has written it):
+The server prints a sign-in link such as `http://127.0.0.1:8787/?key=…` and writes the same
+link to `<data>/signin-url`. Leave the server running, then in a second terminal start Firefox
+with the extension in a dedicated profile:
 
 ```bash
 nix run .#plugin
 ```
 
-Data lives in `~/.local/share/jardin/server` (`JARDIN_DATA` moves it; the data folder of the
-Python version, AI Studio Local, works as it is: the database and folders have the same layout). Project folders
-live under `<data>/projects` by default; `JARDIN_PROJECT_ROOTS` (colon-separated paths) adds more locations to pick
-from when making a project, e.g. a second disk (`/data/jardin/projects` on nixbox); a missing extra root is shown as
-unavailable rather than stopping the server. `nix develop` gives a shell with Rust and everything the server runs.
+That profile loads the extension temporarily, opens the sign-in link, signs that browser in
+with a cookie and pairs the extension. On Linux the flake supplies Firefox; on macOS install
+Firefox 142+ yourself. The plugin profile is kept under
+`~/.local/share/jardin/firefox-profile` (`JARDIN_PROFILE` overrides it), so sign in to Google
+once in that profile.
 
-The extension installs for good once signed by Mozilla as "unlisted": `nix run .#sign` with
-your AMO API credentials in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`, then install the `.xpi`
-from `./dist`. `nix run .#lint` runs AMO's checks.
+On Linux, build the Python/Node/Chromium tools used by chat function calling and the sandboxed
+agents with the same command; `nix run .#serve` already wraps them. `nix develop` opens a shell
+with Rust, Node, Firefox and everything the server runs.
 
-## What you can count on
+### First chat
 
-### Coding agents are driven by you
+1. Open the signed-in page in the Firefox profile that has the extension.
+2. Sign in to your Google account in that Firefox profile.
+3. Choose **Chat**, pick **AI Studio** or **Gemini app**, and send a message.
 
-A code session runs agy (Google's Antigravity CLI) or pi in a terminal of its own. The app
-**never types into it on its own**: it never sends a prompt, never answers a question for you,
-never starts or resumes a session, and never retries one. The one exception is an **alarm you
-set**: your message, pasted at the times you chose, behind a preamble that says so. (And pi
-sessions you connect to each other message each other by themselves: see *Connected pi sessions*.
-Their messages don't go through the terminal and are never taken for yours.)
+The sites see Temporary chats. The conversation, files and settings are kept locally.
 
-- **Only your input reaches the agent.** The agent's terminal accepts one kind of value,
-  `HumanInput` (crates/provenance), which can't be built, copied or read from JSON anywhere in
-  the server except the terminal WebSocket, where each frame a signed-in browser sends (a key,
-  a paste, the chat view's Send, a click on one of the agent's options) becomes one input. A
-  test fails the build if any other file can make one.
-- **Every input is recorded.** Each session keeps `inputs.jsonl` (outside the sandbox): when,
-  what kind, how many bytes and their SHA-256, which browser tab, and the start of a message
-  (never of keystrokes, which may be a password). Each line carries the hash of the one before,
-  so a line changed or removed later shows. *Input log* in the session's top bar shows it.
-- **What the agent received is checked against it.** agy's log and pi's session file record the
-  agent's inputs. Any that no input of yours accounts for (something else typed into the agent:
-  a pi extension, a program in the sandbox) is listed as a warning, with a badge on the session.
-- **Alarms are yours, and say so.** In the session's panel you can set a message for the agent
-  to get after N minutes, once or every N minutes, while the session runs (even while it works;
-  not while agy shows a question, where an Enter would answer it). Setting one is your input,
-  recorded in `inputs.jsonl` with its exact text and schedule; the server keeps only when to
-  fire. Each time, it reads the alarm back from that line (its hash as written, the chain intact
-  past it) and pastes only that text, after `[Automatic alarm from Jardin, set by the user on
-  …; repeats every N minutes; not typed just now]`. Each firing is recorded as an alarm,
-  pointing at the line that set it, and the check above counts it as yours. A changed line turns
-  the alarm off.
-- **Long messages arrive whole.** The old server wrote without waiting and dropped what didn't
-  fit; a long message reached the agent cut off.
-- **What a session runs with is declared**, under *Runs with*: agy approves its own actions
-  (`--dangerously-skip-permissions`: your choice for these sessions; the sandbox is the
-  boundary), the folder it trusts, its own terminal sandbox off (it runs in ours), its network,
-  the ports it may reach, whether it may use this computer's Nix, its MCP servers.
-- **GitHub is for trusted sessions only.** Jardin stores the OAuth App sign-in on the server.
-  An enabled sandbox can request the actual OAuth token through its socket for an attached
-  repository. This is **not** a per-repository or branch-scoped token. Its GitHub permissions
-  follow the OAuth grant. `pr merge` requires `--asked`, the agent's record of your request,
-  not independent proof of approval. Use GitHub branch protection for enforced review.
-  GitHub and Exa are opt-in for new sessions in the UI and HTTP API. This does not revoke
-  existing grants. Review existing sessions and stop/restart after changing their switches.
-- **Only you connect sessions.** pi sessions talk to each other only over connections you made in
-  the app, and only while you keep them (below).
+### First code session (Linux)
 
-What this can't promise: that the person at the browser isn't a script of your own.
+1. Open **Settings › Accounts**.
+2. Add an **agy** account: choose **Sign in in a terminal…**, follow the link it shows, and make
+   sure agy's own telemetry check reports off, or import the sign-in from a folder where agy
+   already signed in. agy sessions copy the account's sign-in.
+3. Add a **pi** account: choose **Set up in a terminal…**, run `/login` in the terminal to sign
+   in to a provider (subscription or API key, including OpenAI), pick a model with `/model` and
+   press Ctrl+S to save the default, or copy an existing `~/.pi/agent` configuration folder.
+4. Create a **project** (its folder lives under `<data>/projects/<name>`), attach repositories if
+   you want, and start a session with pi or agy.
 
-### Sandboxes have no hidden ways out
+OpenAI is a pi provider. It is not available as a provider for the built-in AI Studio/Gemini
+chat pages.
 
-A review of the old server found ways out of the sandboxes; each is closed, and what the agent
-is meant to be able to do is kept:
+### Data and configuration
 
-| Was | Now |
-|---|---|
-| agy's guard forwarded anything that wasn't Google, including `127.0.0.1`: the agent could call this server's API, type into any session, merge pull requests, or run code outside every sandbox | The guard refuses this computer and the local network (it resolves a name once and connects to the address it checked), and the API needs a sign-in no sandbox has |
-| The API trusted any request without an `Origin`; the extension's socket any client claiming to be an extension | Sign-in (cookie, or a Bearer key for scripts), and the extension pairs with a token only a signed-in page has |
-| The guard decided on the `Host` header, so a request for Google's telemetry with another name in `Host` went through | It decides on where the connection goes; a `Host` that doesn't match is refused |
-| The server followed symlinks the agent planted in folders it can write (`.pr`, agy's state, pi's account folder, the project folder): it could write files anywhere you can, read your files into the agent's instructions, or hang on a FIFO | Those folders are read and written one name at a time without following symlinks, only regular files, with size caps |
-| pi shared this computer's network: this server, every local service, and the desktop's X11 and D-Bus sockets | pi has a network namespace of its own (pasta): the internet, and only the ports on this computer its account lists (local model servers) |
-| `GET /api/repos/{name}/log?ref=--output=…` on the old server's git store overwrote any file | Refs and branches can't be options to git; that store has since been replaced by GitHub clones |
-| The Nix daemon socket was a way to the network outside the guard nobody was told of | Declared on every session; Settings › Code can turn it off |
+Data lives in `~/.local/share/jardin/server` on Linux and macOS (`$XDG_DATA_HOME/jardin/server`
+when set). The old Python server's data folder works unchanged.
 
-agy's telemetry stays off, as before: the guard holds everything you or the agent write until
-agy's own check of your account says telemetry is off, uploads never leave, switching it on is
-refused, and only the agy build its rules were checked against runs (by sha256).
+| Variable | Meaning |
+| --- | --- |
+| `JARDIN_DATA` | Data folder (default `$XDG_DATA_HOME/jardin/server` or `~/.local/share/jardin/server`) |
+| `JARDIN_PROJECT_ROOTS` | Colon-separated extra roots for project folders; a missing extra root is shown unavailable |
+| `PORT`, `--port`, `--host` | Listen port (default `8787`) and address (default `127.0.0.1`); binding elsewhere warns that only browsers with the sign-in link get in |
+| `JARDIN_PROFILE` | Firefox profile used by `nix run .#plugin` |
+| `JARDIN_AGY`, `JARDIN_PI`, `JARDIN_CHROMIUM`, `JARDIN_UI` | Override packaged paths (development) |
+| `JARDIN_GPUQ` | Optional `gpuq` command and `/run/gpuq` socket for the nixbox GPU queue |
+| `WEB_EXT_API_KEY`, `WEB_EXT_API_SECRET` | Mozilla AMO credentials for `nix run .#sign` |
 
-**A machine's GPU queue.** Where the server is given `JARDIN_GPUQ` (the `gpuq` command of nixbox's
-GPU queue), both sandboxes get the queue's socket (`/run/gpuq`) and that command, and an agent runs
-GPU work with `gpuq run -- COMMAND`. The queue knows the caller by the server's systemd unit, and runs
-each job in a sandbox of its own, with the GPU, the project folder it was started from, and no
-network, so it is no way around agy's guard. Without `JARDIN_GPUQ`, nothing of it is there.
+Project folders live under `<data>/projects` by default. `JARDIN_PROJECT_ROOTS` adds locations
+such as a second disk (`/data/jardin/projects` on nixbox).
 
-### Google Drive and Colab for pi, with access tokens only
+## The Firefox extension
 
-A pi session can have **Google Drive** (Jardin's tools: search, list, read, download, upload,
-new folder) and **Colab** (Google's own MCP server, `colaboratory.googleapis.com/mcp`) on.
+The extension in `extension/` is MV2, requires Firefox 142+, keeps no state itself, and drives
+AI Studio, the Gemini app and Colab through WebSockets to the local server.
 
-- **You give the sign-in in the UI, nowhere else.** Settings › Accounts › Google: paste what
-  `rclone authorize "drive"` prints (or a remote as `rclone config show <remote>` prints it, or
-  agy-example-flake's Colab credential, or a refresh token), with its OAuth client if it has one of
-  its own (else rclone's). The server asks Google once with it before keeping it, shows what it
-  allows (Drive: every file, read only, or the app's files; Colab), and keeps it in its database.
-  No API answer, page, event or log shows it again; it can be replaced or removed, not read back.
-- **The refresh token never leaves the server.** Access tokens are made from it when needed, kept
-  in memory until five minutes before they expire, and handed out. **Access token** gives you one,
-  to use elsewhere for its hour.
-- **A session gets access tokens, and only from its own socket.** While a pi session with Drive or
-  Colab on runs, the server listens on a socket of that session's (mode 0600), mounted read-only in
-  its sandbox alone (`/run/jardin/google.sock`). It answers only for the services that session has
-  on, a few small requests at a time, and closes when the session stops. pi's extension for it
-  (`agents/pi_google.ts`, mounted read-only, loaded only then) keeps tokens in memory: no token is
-  written to a file the session can see. Each token handed out is logged in the session's folder
-  (`google.jsonl`, outside the sandbox): when, which service and sign-in, until when; never the token.
-- **What a token can do is what the sign-in allows, for an hour.** The agent can read it (it runs
-  in the same sandbox as pi), and Google can't call back one access token alone (revoking it
-  revokes the sign-in). A read-only sign-in gets only the tools that read; for less than every
-  file, connect an rclone remote made with `scope = drive.readonly` or `drive.file`.
-- **On or off, by you.** Settings chooses the sign-in each service uses and whether new pi sessions
-  start with it on (off unless you say). Each session has its own Drive and Colab chips (from its
-  next start) and declares them under *Runs with*; one with a service on but no sign-in for it
-  doesn't start, and says why. In pi, Colab is an MCP server (`/mcp`) and Drive's tools can be
-  left out with pi's own `defaultTools`.
-- pi follows its own rules for both: Colab is registered with `pi.registerMcpServer` and
-  `auth: { provider }`, which asks for the token on every call (so a new one applies without
-  reconnecting); Drive's tools with `pi.registerTool`, in a `drive` namespace, marked read-only or
-  not. The extension sends no messages: what the agent receives is still only yours.
-- Removing a sign-in here doesn't revoke it at Google: rclone, or wherever it came from, keeps
-  working.
+- **Temporary development profile:** `nix run .#plugin` (loads the extension with `web-ext run`
+  and opens the sign-in link). This is the easiest way to try the project.
+- **Lint like Mozilla's add-on store:** `nix run .#lint`.
+- **Build an unsigned `.xpi`:** `nix build .#xpi` (not installable permanently in normal Firefox).
+- **Sign for permanent installation:** create an AMO API key at
+  `addons.mozilla.org/developers/addon/api/key/`, then run:
 
-### Gated previews for Pi (nixbox)
+  ```bash
+  WEB_EXT_API_KEY=your-key WEB_EXT_API_SECRET=your-secret nix run .#sign
+  ```
 
-When the host supplies `/run/jardin-forward.sock`, Pi code sessions have a `forward` tool.
-Start an HTTP server on `127.0.0.1` serving only the intended preview, keep it running, and
-call `forward` with `{ "port": 5173 }` (or its actual port). Never serve the project root,
-credentials or private data. A successful registration returns an HTTPS URL for a signed-in
-browser, not proof the page rendered. People with access through the browser gate can use it.
-Failures (including no free name) are tool errors. Repeat the same request to recover its URL.
-Stop the listener or Pi to end it. Closing a browser tab does not stop Pi.
+  Install the signed `.xpi` from `./dist` in Firefox. There is no published signed extension
+  release yet.
 
-This needs both nixbox's preview broker and the updated `jardin-pi-sandbox`; no new network
-listener runs on the host. A machine without the broker has no tool. After deployment start a
-new session or stop/resume an existing one to pick up the socket and extension.
+## Optional integrations
 
-### Exa Lite web search for pi
+- **GitHub** — Settings › Code › GitHub asks for your own GitHub OAuth App's Client ID and
+  Client secret (callback URL `api/github/callback`). An enabled code session can request the
+  connected account's OAuth token through its socket for an attached repository. This is a
+  broad account token, not a per-repository or branch-scoped grant; use branch protection.
+- **Google Drive and Colab** — Settings › Accounts › Google accepts an `rclone authorize
+  "drive"` token (or an rclone remote, a Colab credential, or a refresh token) plus its OAuth
+  client if it has one. The refresh token stays on the server; pi sessions receive short-lived
+  access tokens from their own sockets.
+- **Exa Lite search** — save an Exa API key in Settings › Code to give pi sessions the
+  `exa_search` tool.
+- **Connected pi sessions** — connect sessions you choose in the session panel so they can
+  message each other. Connections are two-way, delete-on-disconnect, bounded (32 KB per message,
+  30/minute, at most 200 queued) and capped at 25 deliveries between your inputs.
+- **Gated previews** — when `/run/jardin-forward.sock` exists, pi sessions get a `forward` tool
+  for previews registered with nixbox's broker. Previews are visible to anyone with access to
+  the browser gate; serve only dedicated preview directories.
+- **Skills** — shared `SKILL.md` library for chats; a pi session keeps a snapshot from its start.
 
-Pi sessions with Exa enabled get `exa_search` (`agents/pi_exa.ts`) when a key is saved in
-Settings › Code (*Exa search API key*, from dashboard.exa.ai/api-keys). The server keeps the key
-in its database and never shows it back. It calls Exa's Search API with `type: "lite"` (fast,
-cached, no live crawl) and `contents: { highlights: true }`, and returns ranked titles, URLs,
-dates and highlights. The tool is read-only and never sends messages to pi. A running pi session
-gets the key from its next start in its sandbox's environment so pi's extension can call Exa
-directly; an agent can read it, so use a key with limits you're comfortable with. Without a saved
-key, the extension adds no tool.
+## Security model and limits
 
-### Connected pi sessions
+The full source review and open decisions are in [REVIEW.md](REVIEW.md). The main guarantees and
+limits:
 
-pi sessions you connect can message each other, so agents working on different parts of a
-project can ask and answer each other.
+- **Coding agents are driven by you.** The server never types prompts, answers questions,
+  starts or resumes a session, or retries on its own. The only exception is an alarm you set,
+  which is pasted with a preamble saying it is automatic and is recorded as yours. Connected pi
+  agents can message each other, but those messages are labelled and do not pass as human input.
+- **Only human input reaches the terminal.** `HumanInput` cannot be constructed outside the
+  terminal WebSocket; a test fails the build if another file gains that ability.
+- **Inputs are recorded and checked.** Each session keeps a hash-chained `inputs.jsonl` outside
+  the sandbox. agy's log and pi's session file are compared against it; unexplained inputs
+  appear as a warning badge.
+- **agy telemetry stays off.** The guard holds network traffic until agy's own check reports
+  telemetry off, refuses switches that turn it on, blocks this computer and the local network,
+  and only runs the verified agy build. Bubblewrap and a separate network namespace contain pi;
+  only explicitly allowed local model ports are reachable.
+- **What this cannot promise:** that the person at the browser is not a script of your own. A
+  project folder and a pi account are shared trust domains; use separate projects/accounts for
+  unrelated work. The GitHub token delivered to an enabled session is an account OAuth token.
+  Browser drafts persist locally. Preview audiences are gate-wide.
+- **Sandbox escapes found in the old server are closed** in this Rust rewrite: no localhost or
+  LAN access, origin-checked and authenticated API, symlink-safe file handling, no network
+  sharing for pi, no option injection in repository logs, and Nix daemon access declared per
+  session. The old trust of untrusted requests and the old git store are gone.
 
-- **Only you connect them**, in a session's panel (*Connected sessions* › *Connect…*), whether they
-  run or not; a connection works both ways and takes effect at once, also for sessions that
-  already run. An agent only ever learns of the sessions you connected to its own. *Disconnect*
-  ends it, and deletes the messages between them.
-- **A message reaches the other agent by itself.** Each running pi session has a socket to this
-  server of its own (mode 0600, mounted read-only only in its sandbox, at
-  `/run/jardin/jardin.sock`, closed when it stops): it answers only for that session, only over
-  its connections (and Google's tokens, above). pi's extension for it (`agents/pi_sessions.ts`,
-  read-only) waits there and adds each message to the conversation as a message from that
-  session, never as yours: it starts a turn if the agent is idle, and arrives at its next step if
-  it's working. A stopped session gets its messages when it starts. Replies go with the agent's
-  `session_send` tool; `session_peers` lists the connected sessions; both are on only while there
-  is a connection, and the system prompt names the connected sessions.
-- **They're messages from another agent, and say so**: labelled with the session they came from,
-  kept by pi as messages of that extension (not as user messages, so the input check above never
-  takes them for yours), shown in the chat view as *Message from “…”*, and the agent is told to
-  weigh them as a colleague's and to ask you before doing anything one asks that you wouldn't
-  expect.
-- **Two agents can't keep each other running without you.** A session is woken by at most 25
-  deliveries since your last input to it (a message, a key, an alarm of yours); after that its
-  messages still arrive, for its next turn, and its panel says so until you write to it.
-- **Bounded**: a message is at most 32 KB, without control characters; a session sends at most 30
-  a minute, and at most 200 wait undelivered for another. You read everything between two
-  sessions in the app (*Messages*), with whether each was taken.
-
-## The rest
-
-The chat side works as the Python version's did: chats on AI Studio or the Gemini app in Temporary
-chats, hot tabs and replay, retries with backoff, usage limits per account, function calling
-answered by the server (your Python tool files, a shell sandbox, a headless browser), batches,
-skills, files, the reader, Colab's compute units. Code mode has projects (their folders keep the
-GitHub clones the project works on), pull requests opened on GitHub through Jardin's own OAuth
-App connection (see the credential scope above), agy and pi accounts, per-session switches for
-Jardin's own features (Google Drive, Colab, Exa search, connected sessions, GitHub), and Jardin's
-skills (the same library chats use; a pi session keeps a copy from when it starts). The Python version's
-README (as-plugin) describes the chat side in detail; it applies here as written.
-
-## The code
-
-| Crate | What |
-|---|---|
-| `crates/core` | Errors as the API answers them, ids, time, the UI event hub, the seams between crates |
-| `crates/store` | SQLite: one connection, versioned migrations per module that accept the old schema |
-| `crates/provenance` | `HumanInput`, the input ledger, the check of what an agent received |
-| `crates/code` | Code sessions: agy and pi, projects, accounts, the terminal, a pi session's socket, connected sessions |
-| `crates/guard` | agy's guard: the egress proxy, its policy per verified agy build (`policies/`) |
-| `crates/agents` | Reading agy's log, screen and conversation file, pi's session and live files |
-| `crates/github` | GitHub's OAuth App sign-in, the token kept on the server, REST calls for pull requests, and the session socket's GitHub routes (push credential, `pr`) |
-| `crates/skills` | Jardin's skills library (`SKILL.md` files in `skills/`): snapshots for chats and code sessions |
-| `crates/chat` | Chats: the store, the runner, the providers (AI Studio, the Gemini app), batches |
-| `crates/pages` | Reading AI Studio's and the Gemini app's answers into Markdown |
-| `crates/bridge` | The extension's WebSocket protocol |
-| `crates/tools` | Function calling: tool files, the shell sandbox, the browser |
-| `crates/colab` | Colab's compute units and runtimes |
-| `crates/google` | Google sign-ins, access tokens made from them, what a pi session's socket answers about them |
-| `crates/dither` | The UI's 1-bit dithered art |
-| `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
-| `sandbox/` | The sandbox launchers (built by the flake), the agent's `pr` tool and git's credential helper (`git-credential-jardin`) |
-| `extension/`, `ui/`, `agents/pi_*.ts` | The Firefox extension, the web UI, pi's extensions: what pi is doing (`pi_live`), connected sessions (`pi_sessions`), Google Drive and Colab (`pi_google`), Exa Lite search (`pi_exa`) |
+## Development
 
 ```bash
 nix develop -c cargo test --workspace
-tests/run-e2e.sh    # the server, headless Firefox with the extension, and a mock AI Studio page
-node tests/test_gemini_modes.js   # the extension's Gemini mode picking, on a copy of the app's picker
-node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"   # nothing you read moves while an answer streams
-nix develop -c node tests/test_pi_google.js "$JARDIN_PI"           # pi's Google extension in real pi, against stand-ins for Drive and Colab
-nix develop -c node tests/test_pi_forward.js "$JARDIN_PI"         # real Pi, simulated preview broker
-nix develop -c node tests/test_pi_exa.js "$JARDIN_PI"              # pi's Exa search extension in real pi, against a stand-in for Exa
-nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"   # the same in the real sandbox: what an agent there can see and do
-nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"         # connected sessions' messages in real pi: woken, labelled, replied to
-nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"   # two live pi sessions ping and pong, nothing typed but your message
-nix develop -c node tests/test_code_ui.js target/debug/jardin      # Settings › Accounts › Google, a session's chips, connecting sessions, in headless Chromium
-JARDIN_UI_UNDER=/studio/ nix develop -c node tests/test_code_ui.js target/debug/jardin   # the same under a path, as nixbox serves it
+tests/run-e2e.sh    # server, headless Firefox with extension, mock AI Studio page
+node tests/test_gemini_modes.js
+node tests/test_scroll.js "$(nix build .#serve --no-link --print-out-paths)/bin/jardin-serve"
+nix develop -c node tests/test_pi_google.js "$JARDIN_PI"
+nix develop -c node tests/test_pi_forward.js "$JARDIN_PI"
+nix develop -c node tests/test_pi_exa.js "$JARDIN_PI"
+nix develop -c node tests/test_pi_google_sandbox.js "$JARDIN_PI"
+nix develop -c node tests/test_pi_sessions.js "$JARDIN_PI"
+nix develop -c node tests/test_sessions_live.js target/debug/jardin "$JARDIN_PI"
+nix develop -c node tests/test_code_ui.js target/debug/jardin
+JARDIN_UI_UNDER=/studio/ nix develop -c node tests/test_code_ui.js target/debug/jardin
 ```
+
+### Repository layout
+
+```text
+browser UI  http://127.0.0.1:8787   (signed in with the link the server prints)
+      ⇅  HTTP + WebSocket
+jardin       Rust: axum + SQLite. chats, queue, retries, batches, tools, GitHub, code sessions
+      ⇅  WebSocket (/ws/bridge, paired with a token)
+extension/   Firefox extension: drives AI Studio, the Gemini app and Colab
+      ⇅
+code sessions: agy behind its guard, pi in a network namespace, both in bubblewrap
+```
+
+| Path | What |
+| --- | --- |
+| `crates/core` | Shared errors, ids, time, UI event hub and crate seams |
+| `crates/store` | SQLite connection and migrations compatible with the old server's schema |
+| `crates/provenance` | `HumanInput`, input ledger and agent-received input checks |
+| `crates/code` | Code sessions, agy and pi, projects, accounts, terminals, peering sockets |
+| `crates/guard` | agy's egress guard and per-build policies |
+| `crates/agents` | Reading agy's log/screen/conversation and pi's session/live files |
+| `crates/github` | GitHub OAuth App sign-in, pull requests and session git credentials |
+| `crates/skills` | Skills library and snapshots for chats and sessions |
+| `crates/chat` | Chats, runner, AI Studio and Gemini app providers, batches |
+| `crates/pages` | Reading AI Studio and Gemini app answers into Markdown |
+| `crates/bridge` | Extension WebSocket protocol |
+| `crates/tools` | Function-calling tools, shell sandbox and headless browser |
+| `crates/colab` | Colab compute units and runtimes |
+| `crates/google` | Google sign-ins and short-lived access tokens |
+| `crates/dither` | The UI's 1-bit dithered art |
+| `crates/server` | The `jardin` binary: HTTP, WebSockets, sign-in |
+| `sandbox/` | Sandbox launchers, the agent's `pr` helper and git credential helper |
+| `extension/`, `ui/`, `agents/pi_*.ts` | Firefox extension, web UI and pi extensions |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
