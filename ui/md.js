@@ -2,6 +2,7 @@
 // and only http(s) links are kept. Covers what models usually produce.
 // Images (![alt](src)) are shown only where the caller says how: render(text, { image(src, alt) })
 // returns the HTML for one (or null to leave it as text); without it an http(s) image is a link.
+// Likewise render(text, { link(text, src) }) can turn local [text](path) links into links of its own.
 "use strict";
 
 const MD = (() => {
@@ -15,6 +16,8 @@ const MD = (() => {
 
   // ![alt](src), ![alt](<src with spaces>), ![alt](src "title")
   const IMAGE = /!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)/g;
+  // [text](path), but not an image: local file links can be handed to the caller's link().
+  const LINK = /(?<!!)\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)/g;
   let OPTS = {};
 
   // br: the text's line breaks become <br> (a paragraph's lines, formatted together so bold or
@@ -37,6 +40,12 @@ const MD = (() => {
       // $...$, also right after a word (Green$^+$): not a price ("$5 and $10", "US$5"): no space
       // just inside the dollars, no digit or letter right after the closing one.
       .replace(/(^|[^\\$])\$(?!\s)([^$\n]*?[^\s\\$])\$(?![\w$])/g, (_, pre, t) => pre + keep(mathEl(t, false)));
+    s = s.replace(LINK, (all, text, a, b) => {
+      const src = (a ?? b).trim();
+      if (/^https?:\/\//i.test(src) || !OPTS.link) return all;
+      const html = OPTS.link(text, src);
+      return html ? keep(html) : all;
+    });
     s = esc(s);
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);

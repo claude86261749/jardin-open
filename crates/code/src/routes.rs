@@ -245,6 +245,7 @@ pub fn routes(code: Arc<Code>) -> Router {
             get(session_chat_step),
         )
         .route("/api/code/sessions/{sid}/image", get(session_image))
+        .route("/api/code/sessions/{sid}/file", get(session_file))
         .route("/api/code/sessions/{sid}/guard", get(session_guard))
         .route("/api/code/sessions/{sid}/inputs", get(session_inputs))
         .route(
@@ -502,6 +503,47 @@ async fn session_image(
         bytes,
     )
         .into_response())
+}
+
+async fn session_file(
+    State(c): S,
+    Path(sid): Path<String>,
+    Query(q): Query<ImagePath>,
+) -> ApiResult<Response> {
+    let path = q.path.clone();
+    let (file, size, name) = blocking(&c, move |c| c.session_file(&sid, &q.path))
+        .await
+        .map_err(|e| {
+            if e.status == axum::http::StatusCode::NOT_FOUND {
+                ApiError::not_found(format!("No such file in the workspace: {path}"))
+            } else {
+                e
+            }
+        })?;
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(
+        tokio::fs::File::from_std(file),
+    ));
+    let encoded: String =
+        percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    let mut r = body.into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "attachment; filename*=UTF-8''{encoded}"
+    )) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(r)
 }
 
 async fn session_guard(State(c): S, Path(sid): Path<String>, Query(q): Query<Limit>) -> J {

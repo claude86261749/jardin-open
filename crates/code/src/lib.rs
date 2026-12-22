@@ -1245,6 +1245,21 @@ impl Code {
         setup::image(&row, &self.cwd(&row), &ws, path)
     }
 
+    /// A file linked from a reply, for download: a regular file in the session's working folder
+    /// (or its own repository clone), opened without following symlinks.
+    pub fn session_file(
+        &self,
+        sid: &str,
+        path: &str,
+    ) -> ApiResult<(std::fs::File, u64, String)> {
+        let row = self.row(sid)?;
+        let ws = self.sessions_dir.join(sid).join("workspace");
+        if !ws.is_dir() {
+            return Err(ApiError::not_found("No such session"));
+        }
+        setup::session_file(&row, &self.cwd(&row), &ws, path)
+    }
+
     /// Changes a session's title, and what it has on (from its next start): agy's or pi's Colab,
     /// pi's Drive. Switching a Google service on needs a sign-in for it.
     pub fn update(

@@ -579,6 +579,16 @@ async fn symlinks_the_agent_plants_are_not_followed() {
     symlink(&secret, project.join("key.png")).unwrap();
     assert!(code.image(&sid, "key.png").is_err());
 
+    // A linked file in the project folder is downloadable; escapes and symlinks are refused.
+    std::fs::write(project.join("blue-kiln-fixed.zip"), b"ZIPBYTES").unwrap();
+    let (mut f, size, name) = code.session_file(&sid, "blue-kiln-fixed.zip").unwrap();
+    assert_eq!((size, name.as_str()), (8, "blue-kiln-fixed.zip"));
+    let mut got = String::new();
+    std::io::Read::read_to_string(&mut f, &mut got).unwrap();
+    assert_eq!(got, "ZIPBYTES");
+    assert!(code.session_file(&sid, "../blue-kiln-fixed.zip").is_err());
+    assert!(code.session_file(&sid, "key.png").is_err());
+
     // pi's account folder is its sessions' to write: a symlinked auth.json isn't read.
     let pi_dir = code.accounts.pi_dir(&aid).unwrap();
     std::fs::remove_file(pi_dir.join("auth.json")).unwrap();
