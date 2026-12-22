@@ -435,27 +435,37 @@ impl Github {
     }
 
     /// The pull requests of a repository (all states, newest first), optionally only one head
-    /// branch (`head=owner:branch`).
+    /// branch (`head=owner:branch`). Without a head filter, reads every page GitHub returns
+    /// (up to 1,000 PRs) so `pr status` can show all of them.
     pub async fn list_prs(&self, slug: &str, head_branch: Option<&str>) -> ApiResult<Vec<Value>> {
         let owner = split_slug(slug)?.0;
-        let mut query = vec![
-            ("state", "all".to_string()),
-            ("per_page", "50".to_string()),
-        ];
-        if let Some(b) = head_branch {
-            query.push(("head", format!("{owner}:{b}")));
+        let mut out = Vec::new();
+        let pages = if head_branch.is_some() { 1 } else { 10 };
+        for page in 1..=pages {
+            let mut query = vec![
+                ("state", "all".to_string()),
+                ("per_page", "100".to_string()),
+                ("page", page.to_string()),
+            ];
+            if let Some(b) = head_branch {
+                query.push(("head", format!("{owner}:{b}")));
+            }
+            let v = self
+                .call(
+                    reqwest::Method::GET,
+                    &format!("/repos/{slug}/pulls"),
+                    &query,
+                    None,
+                )
+                .await?;
+            let arr = v.as_array().cloned().unwrap_or_default();
+            let n = arr.len();
+            out.extend(arr.iter().map(|x| normalize_pr(slug, x)));
+            if head_branch.is_some() || n < 100 {
+                break;
+            }
         }
-        let v = self
-            .call(
-                reqwest::Method::GET,
-                &format!("/repos/{slug}/pulls"),
-                &query,
-                None,
-            )
-            .await?;
-        Ok(v.as_array()
-            .map(|a| a.iter().map(|x| normalize_pr(slug, x)).collect())
-            .unwrap_or_default())
+        Ok(out)
     }
 
     /// Opens a pull request from `branch` into `into`, or updates the open one for `branch`.
@@ -529,6 +539,19 @@ impl Github {
             None,
         )
         .await
+    }
+
+    /// Closes a pull request, and returns it.
+    pub async fn close_pr(&self, slug: &str, number: i64) -> ApiResult<Value> {
+        let v = self
+            .call(
+                reqwest::Method::PATCH,
+                &format!("/repos/{slug}/pulls/{number}"),
+                &[],
+                Some(json!({"state": "closed"})),
+            )
+            .await?;
+        Ok(normalize_pr(slug, &v))
     }
 
     /// Merges a pull request (a merge commit, as GitHub's Merge button does), and returns it.

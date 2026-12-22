@@ -87,7 +87,8 @@ Their messages don't go through the terminal and are never taken for yours.)
   An enabled sandbox can request the actual OAuth token through its socket for an attached
   repository. This is **not** a per-repository or branch-scoped token. Its GitHub permissions
   follow the OAuth grant. `pr merge` requires `--asked`, the agent's record of your request,
-  not independent proof of approval. Use GitHub branch protection for enforced review.
+  not independent proof of approval; `pr status` lists all pull requests in the attached
+  repositories and `pr close` can close any of them. Use GitHub branch protection for enforced review.
   GitHub and Exa are opt-in for new sessions in the UI and HTTP API. This does not revoke
   existing grants. Review existing sessions and stop/restart after changing their switches.
 - **Only you connect sessions.** pi sessions talk to each other only over connections you made in

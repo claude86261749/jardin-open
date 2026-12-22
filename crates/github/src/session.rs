@@ -4,12 +4,14 @@
 //! - `POST /github/credential`: git asks for the push credential for the session's own
 //!   repositories (a per-request secret in the credential helper, never a file or an env var);
 //! - `POST /github/pr`: open (or update) a pull request from the session's branch;
-//! - `GET /github/prs`: the session's pull requests, for `pr status`;
-//! - `POST /github/merge`: merge one of the session's pull requests, only with what the user
-//!   said asking for it (`asked`).
+//! - `GET /github/prs`: all pull requests in the session's attached repositories, for `pr status`;
+//! - `POST /github/merge`: merge a pull request in an attached repository, with what the user
+//!   said asking for it (`asked`);
+//! - `POST /github/close`: close a pull request in an attached repository.
 //!
-//! Every request is checked against the session's grant: only its repositories, only its own
-//! `session/<id>/...` branches.
+//! Every request is checked against the session's grant: only its repositories. Opening a pull
+//! request is limited to the session's own `session/<id>/...` branches; seeing, merging and
+//! closing may act on any pull request in an attached repository.
 
 use std::sync::Arc;
 
@@ -52,6 +54,7 @@ pub fn session_routes(github: Arc<Github>, grant: Grant) -> Router {
         .route("/github/pr", post(open_pr))
         .route("/github/prs", get(list_prs))
         .route("/github/merge", post(merge))
+        .route("/github/close", post(close))
         .with_state(Ctx { github, grant })
 }
 
@@ -150,11 +153,11 @@ async fn open_pr(State(ctx): State<Ctx>, raw: Bytes) -> ApiResult<Json<Value>> {
     Ok(Json(pr))
 }
 
-/// `GET /github/prs` → this session's pull requests.
+/// `GET /github/prs` → all pull requests in the session's attached repositories.
 async fn list_prs(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     let mut out: Vec<Value> = Vec::new();
     for repo in &ctx.grant.repos {
-        match ctx.github.list_prs(&repo.slug, Some(&repo.branch)).await {
+        match ctx.github.list_prs(&repo.slug, None).await {
             Ok(prs) => out.extend(prs),
             Err(e) => return Err(e),
         }
@@ -189,24 +192,37 @@ async fn merge(State(ctx): State<Ctx>, raw: Bytes) -> ApiResult<Json<Value>> {
         ));
     }
     let pr = ctx.github.get_pr(&repo.slug, number).await?;
-    let head = pr
-        .pointer("/head/ref")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let source = pr.pointer("/head/repo/full_name").and_then(Value::as_str);
-    if !source.is_some_and(|slug| slug.eq_ignore_ascii_case(&repo.slug))
-        || git::check_branch(head, &ctx.grant.session).is_err()
-    {
-        return Err(ApiError::bad_request(format!(
-            "#{number} in {} isn't one of this session's pull requests",
-            repo.slug
-        )));
-    }
     let sha = pr.pointer("/head/sha").and_then(Value::as_str).filter(|s| !s.is_empty())
         .ok_or_else(|| ApiError::bad_request("GitHub didn't report the PR's head commit"))?;
     let merged = ctx.github.merge_pr(&repo.slug, number, sha).await?;
     tracing::info!(session = %ctx.grant.session, repo = %repo.slug, number, asked = %asked, "the agent merged a pull request as the user asked");
     Ok(Json(merged))
+}
+
+/// `POST /github/close` {repo, number, asked?} → the closed pull request.
+async fn close(State(ctx): State<Ctx>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let v = parse(&raw)?;
+    let repo = ctx.repo(text(&v, "repo"))?.clone();
+    let number = v
+        .get("number")
+        .and_then(|n| {
+            n.as_i64()
+                .or_else(|| n.as_str().and_then(|s| s.parse().ok()))
+        })
+        .ok_or_else(|| ApiError::bad_request("Give the pull request's number (--number N)"))?;
+    if number <= 0 {
+        return Err(ApiError::bad_request("That isn't a pull request number"));
+    }
+    let asked: String = text(&v, "asked")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(500)
+        .collect();
+    let pr = ctx.github.close_pr(&repo.slug, number).await?;
+    tracing::info!(session = %ctx.grant.session, repo = %repo.slug, number, asked = %asked, "the agent closed a pull request");
+    Ok(Json(pr))
 }
 
 #[cfg(test)]

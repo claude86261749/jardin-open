@@ -22,7 +22,7 @@ pub const GLOBAL_INSTRUCTIONS: &str = r#"
 pub const GITHUB_INSTRUCTIONS: &str = r#"Each repository is checked out on a branch of this session's own, with its origin on GitHub.
 
 `pr open` opens (or updates) the pull request on GitHub and prints its URL; `pr status` shows
-this session's pull requests. Pushing and `pr open` work from the sandbox without a GitHub token
+all pull requests in the attached repositories. Pushing and `pr open` work from the sandbox without a GitHub token
 of yours: Jardin lends the session its GitHub connection over a socket only the session can
 reach.
 "#;

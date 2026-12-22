@@ -1552,9 +1552,9 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
     assert!(
         defaults
             .iter()
-            .any(|o| o["id"] == "merge-policy" && o["label"] == "Merging pull requests")
+            .any(|o| o["id"] == "merge-policy" && o["label"] == "Merging or closing pull requests")
     );
-    assert!(info["text"].as_str().unwrap().contains("Never merge on your own"));
+    assert!(info["text"].as_str().unwrap().contains("Never merge or close on your own"));
 
     // A new session gets the setting in its instructions, next to the factual workspace details.
     let s = code
@@ -1568,7 +1568,7 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
         .join("workspace/AGENTS.md");
     let text = std::fs::read_to_string(file).unwrap();
     assert!(text.contains("## Global system instructions"), "{text}");
-    assert!(text.contains("Never merge on your own"));
+    assert!(text.contains("Never merge or close on your own"));
     assert!(text.contains("The project folder is not a git repository"));
     assert!(text.contains("Markdown image syntax"));
 
@@ -1588,7 +1588,7 @@ async fn opinions_are_a_global_code_system_instruction_setting() {
     )
     .unwrap();
     assert!(text2.contains("Only the facts."));
-    assert!(!text2.contains("Never merge on your own"));
+    assert!(!text2.contains("Never merge or close on your own"));
     assert!(!text2.contains("Big files (data, downloads)"));
     assert!(text2.contains("The project folder is not a git repository"));
 
