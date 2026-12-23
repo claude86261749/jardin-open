@@ -21,6 +21,9 @@ change:
   open): layout overflow, tap-target sizes, accessible names, text contrast, ARIA state, reduced
   motion, streaming smoothness (long tasks, frame gaps, layout shift), image opening, the
   composer, and loading/error states on a slow link.
+- `tests/test_session_didnt_answer.js` — a live reproduction of the "The session didn't answer"
+  error with a real pi session (frozen with SIGSTOP), including what the agent actually
+  received (§3.7).
 - Follow-up probes for keyboard focus (real `Tab` presses), modal focus trapping, input font
   sizes, and the settings-panel flash (timeline below).
 
@@ -43,6 +46,7 @@ Environment: headless Chromium 161 (Playwright), the server built from this comm
 | Reduced motion? | **Respected** — 0 animated elements under `prefers-reduced-motion: reduce` | `tests/ux_audit.js` |
 | Tap targets? | **Mostly dense.** 2–4 controls under 24 px (WCAG 2.5.8 AA failures: 22×22 icon buttons); 17–86 controls in the 24–44 px band per view | §3.6 |
 | Modal keyboard behaviour? | **Broken.** `aria-modal="true"` but **no focus trap** (Tab escapes to the background) and initial focus stays on `<body>` | §3.5 |
+| "The session didn't answer"? | **Reproduced live** (§3.7): frozen agent + a message larger than the PTY buffer → the error at **10.1 s**, draft kept — and the "failed" message **is delivered anyway** on resume | §3.7 |
 | Images in conversations? | Tool-result images open in 29–97 ms locally with **0 long tasks and at most 0.08 layout shift** (two runs: 0 and 0.082); but **user-message images cannot be viewed at all** (text chip only) | §3.4 |
 
 ---
@@ -175,6 +179,20 @@ the 3.4 MB mock file); pagination in the browser costs 65 ms/page on lan, ~300 m
 load also reproduced in the audit's phone profile (`msToFirstTurn: 29682`, with the
 "Reading the conversation…" status shown meanwhile — that part is good, see §4).
 
+**One cold long message, measured separately** (a single 1 MB text block as the newest entry;
+the server cuts page texts at 12,000 chars, `CUT` in `crates/agents/src/convmodel.rs:39`):
+
+| measurement | lan | slow-3g | 2g |
+|---|---|---|---|
+| server first page | 20 ms, **12.5 KB** (988,035 chars cut) | — | — |
+| cold open → first (cut) render | 286 ms | 29.5 s | 45.3 s |
+| expand the full message ("Show all") | **167 ms** | **20.5 s** | **32.4 s** |
+
+The expansion is exactly **one 1,000,218-byte HTTP fetch** of the full entry (verified per
+target — no duplicate push), plus one **126–145 ms long task** while the UI markdown-renders
+1 MB into the DOM. So on a slow link a single 1 MB message costs ~20–32 s to open (pure
+network at 50/31 KB/s), and even on lan expanding it blocks the main thread ~130 ms.
+
 **Suggested fix.** Add `CompressionLayer` (gzip, maybe brotli) for `/static` and API JSON; load
 xterm only when the terminal pane is first shown and KaTeX only when a maths element appears;
 consider `immutable` caching for the font/katex files that never change between deploys.
@@ -229,7 +247,43 @@ backdrop to `pointerdown`.
 **Suggested fix.** Raise `.small-icon` to ≥24 px (AA) and consider 44 px minimums on
 `(pointer: coarse)` for primary actions.
 
-### 3.7 P2 — Smaller rough edges (each verified in code)
+### 3.7 P1 — "The session didn't answer": reproduced live, and the "failed" message is delivered anyway
+
+**What.** Sending a message from a running session's chat view can fail with the toast
+**"The session didn't answer"** after ~10 s (`ui/code.js:1682` — a client-side timer on
+requests over the session's terminal WebSocket). Reproduced live with a real pi session, the
+real server, and the real UI in Chromium (`tests/test_session_didnt_answer.js`, all checks
+pass):
+
+| step | result |
+|---|---|
+| agent frozen (SIGSTOP) + small message | **no error** — the write fits the PTY input buffer, `done` arrives, draft clears (control) |
+| agent frozen + 66 KB message | **toast "The session didn't answer" at 10,120 ms**, 67,500-char draft kept in the composer, console error stack at `ui/code.js:1682` |
+| agent resumed (SIGCONT) | next message answered at once, no toast, draft clears |
+| pi's own session file afterwards | user messages received: **sizes [29, 67526, 54]** — all three, **including the one reported as failed** |
+
+**Mechanism.** The server answers `done`/`refused` only after `Term::write` returns
+(`crates/server/src/term_ws.rs:133-140`); `Term::write` awaits a oneshot reply from the
+session's writer thread (`crates/code/src/term.rs:318-343`), which does a **blocking
+`write_all` to the agent's PTY** (`term.rs:128-141`). An agent that never reads its stdin
+(frozen, hung, or dead with the PTY still open) plus a write larger than the PTY input buffer
+blocks that thread forever → no answer → the browser's 10 s timer fires. Each session has
+**one sequential writer thread**, so one blocked write also queues *all* later input to that
+session behind it.
+
+**The hazard.** The message the UI reported as failed **is delivered when the agent resumes**
+(the blocked write completes late; the late `done` is dropped because the client already
+forgot the request id). The UI keeps the draft and says "didn't answer", so the natural
+response — pressing send again — **delivers the message twice**. The connection-closed path
+at least warns "Check for delivery before resending" (`rejectPending`, `ui/code.js:1686`);
+the timeout path says nothing about delivery being unknown.
+
+**Suggested fix.** Server-side: bound the PTY write (non-blocking write with a timeout) and
+answer `refused` with "the agent isn't reading its terminal" instead of hanging the request
+(and the session's whole input queue). Client-side: word the timeout as "delivery unknown —
+check the conversation before resending", not "didn't answer".
+
+### 3.8 P2 — Smaller rough edges (each verified in code)
 
 1. **"No such session" is a dead end.** An unknown `#code/<id>` renders only the text
    "No such session." (`ui/code.js:1219`) — no Retry, no link back to the list (measured:
@@ -362,9 +416,10 @@ each numbered item against this commit:
 2. **§3.2 phone panel flash** — first impression on every phone load; CSS/inline-script fix.
 3. **§3.3 slow-link cold load** — compression + deferred xterm/katex; the difference between
    45 s and a few seconds on 2g.
-4. **§3.4 user-image viewer**, **§3.5 modal focus trap**, **§3.6 22 px buttons** —
+4. **§3.4 user-image viewer**, **§3.5 modal focus trap**, **§3.6 22 px buttons**,
+   **§3.7 the "didn't answer" timeout** (server-side write bound + honest client wording) —
    functional/a11y gaps with known fixes.
-5. §3.7 polish items as time allows.
+5. §3.8 polish items as time allows.
 
 All measurements above are reproducible with the committed scripts; the mock module turns any
 conversation shape (size, images, roles) into a 200 ms setup.
