@@ -47,8 +47,12 @@ const CodeChat = (() => {
       start: X.start, collapsed: new Set(X.collapsed), groups: new Set([...X.groups].filter(([, g]) => g.el.open).map(([k]) => k)) });
     if (positions.size > 40) positions.delete(positions.keys().next().value);
   }
+  const saveCodeDraftSoon = debounce((k, v) => store(k, v), 250);
+  window.addEventListener("beforeunload", () => saveCodeDraftSoon.flush());
+
   function leave() {
     if (!X) return;
+    saveCodeDraftSoon.flush();
     remember();
     X.keep?.stop();
     X.keep = null;
@@ -183,13 +187,13 @@ const CodeChat = (() => {
         await session.hooks.request({ type: "message", text });
         if (X !== session) return;
         X.pending.push({ text, at: Date.now() / 1000, known: new Set([...X.steps.values()].filter((s) => s.role === "user").map((s) => s.id)) });
-        if (ta.value === typed) { ta.value = ""; store(key, null); grow(); }
+        if (ta.value === typed) { ta.value = ""; saveCodeDraftSoon.flush(); store(key, null); grow(); }
         files = files.filter((f) => !attached.includes(f));
         render(true); // to what you sent
       } catch (e) { fail(e); }
       finally { sending = false; refresh(); }
     };
-    ta.addEventListener("input", () => { store(key, ta.value || null); grow(); refresh(); });
+    ta.addEventListener("input", () => { saveCodeDraftSoon(key, ta.value || null); grow(); refresh(); });
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !TOUCH) { e.preventDefault(); submit(); } });
     send.addEventListener("click", submit);
     const card = h("div", { class: "composer-card" }, filesEl, ta, h("div", { class: "bar" },
@@ -302,6 +306,44 @@ const CodeChat = (() => {
     } finally { if (owner.reading === reading) owner.reading = null; }
   }
 
+  // Keep the reading position steady across prepending earlier history, even when the boundary
+  // node right below the button is a work group whose first key changes after merging with older
+  // tool entries. Anchors on the first surviving visible turn/step/child.
+  function withSteadyPrepend(owner, fn) {
+    const box = owner.scroll;
+    const boxTop = box.getBoundingClientRect().top;
+    const anchors = [];
+    const push = (el) => {
+      if (!el || el.classList?.contains("cc-history")) return;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > boxTop + 1) {
+        anchors.push({ el, key: el.dataset?.key || null, id: el.dataset?.id || null, top: r.top - boxTop });
+      }
+    };
+    for (const sel of [".cc-steps > .turn", ".cc-steps > details.cc-thinking-block", ".cc-steps .cc-step"]) {
+      for (const el of box.querySelectorAll(sel)) {
+        push(el);
+        if (anchors.length >= 12) break;
+      }
+      if (anchors.length >= 4) break;
+    }
+    if (owner.more?.nextElementSibling) push(owner.more.nextElementSibling);
+    fn();
+    if (!box.clientHeight) return;
+    for (const a of anchors) {
+      let node = a.el.isConnected ? a.el : null;
+      if (!node && a.key) node = box.querySelector(`[data-key="${CSS.escape(a.key)}"]`);
+      if (!node && a.id) node = box.querySelector(`[data-id="${CSS.escape(a.id)}"]`);
+      if (node?.isConnected) {
+        const cur = node.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        const delta = cur - a.top;
+        if (Math.abs(delta) >= 0.5) box.scrollTop += delta;
+        owner.keep.note();
+        return;
+      }
+    }
+  }
+
   // ------------------------------------------------------------ the conversation
   async function earlierPage() {
     const owner = X;
@@ -321,14 +363,7 @@ const CodeChat = (() => {
       owner.before = page.before;
       owner.start = older[0]?.id ?? owner.start;
       owner.paged = true;
-      const box = owner.scroll;
-      const first = button.nextElementSibling;
-      const top = first?.getBoundingClientRect().top;
-      render();
-      if (first?.isConnected && box.clientHeight) {
-        box.scrollTop += first.getBoundingClientRect().top - top;
-        owner.keep.note();
-      }
+      withSteadyPrepend(owner, () => render());
     } catch (e) {
       if (!controller.signal.aborted) fail(e);
     } finally {
@@ -371,7 +406,7 @@ const CodeChat = (() => {
       const button = X.more ||= h("button", { class: "small cc-history", onclick: () => {
         if (!button.previousStart) return earlierPage();
         X.start = button.previousStart;
-        render();
+        withSteadyPrepend(X, () => render());
       } }, "Show earlier history");
       button.previousStart = start ? all[earlier(start)].id : null;
       nodes.push(button);
@@ -465,8 +500,11 @@ const CodeChat = (() => {
         h("div", { class: "bubble" }, h("div", { class: "alarm-tag", title: alarm[0].trim() }, icon("alarm"), "Alarm you set"), text.slice(alarm[0].length), showAll(e)),
         h("div", { class: "actions" }, copyAction(text, "Copy"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null));
     }
+    const imgNodes = imgs.map((b) => b.data
+      ? h("img", { class: "md-img", src: `data:${b.mime};base64,${b.data}`, alt: "" })
+      : h("div", { class: "help" }, `🖼 ${b.mime}, ${fmtBytes(b.bytes)} `, imageButton(e)));
     return h("div", { class: "turn user", "data-id": e.id, "data-key": e.id }, h("div", { class: "bubble" }, text,
-      imgs.length ? h("div", { class: "help" }, imgs.map((b) => `🖼 ${b.mime}, ${fmtBytes(b.bytes)}`).join(" · ")) : null, showAll(e)),
+      imgNodes.length ? imgNodes : null, showAll(e)),
     h("div", { class: "actions" }, copyAction(text, "Copy"), e.at ? h("span", { class: "meta" }, timeOf(e.at)) : null));
   }
 

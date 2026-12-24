@@ -141,6 +141,8 @@ async fn main() -> anyhow::Result<()> {
         .merge(jardin_colab::routes(colab.clone()))
         .merge(jardin_google::routes(google.clone()))
         .merge(jardin_code::routes::routes(code.clone()))
+        // Compress static assets and JSON API responses (skips WebSocket upgrades & images).
+        .layer(tower_http::compression::CompressionLayer::new())
         // Uploads (files, batches, bundles) can be large; nothing is unlimited.
         .layer(axum::extract::DefaultBodyLimit::max(1 << 30))
         .layer(axum::middleware::from_fn_with_state(

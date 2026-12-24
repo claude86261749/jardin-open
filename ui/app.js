@@ -235,15 +235,19 @@ async function refresh() {
 }
 
 let wsDown = false;
+let wsRetryDelay = 1500;
 function connect() {
   const ws = new WebSocket(wsUrl("ws/ui"));
   ws.onopen = () => {
+    wsRetryDelay = 1500;
     if (wsDown) { wsDown = false; S.status = { ...S.status, serverDown: false }; refresh().catch(fail); }
   };
   ws.onmessage = (ev) => { try { onEvent(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
   ws.onclose = () => {
     if (!wsDown) { wsDown = true; S.status = { ...S.status, serverDown: true }; renderTopbar(); }
-    setTimeout(connect, 1500);
+    const delay = wsRetryDelay;
+    wsRetryDelay = Math.min(15000, Math.round(wsRetryDelay * 1.8));
+    setTimeout(connect, delay);
   };
 }
 
@@ -1276,11 +1280,35 @@ function fileCards(root) {
   }
 }
 
-// Formulas ($...$, $$...$$) arrive as TeX; KaTeX draws them. Without KaTeX, or for TeX it
-// can't read, the TeX stays as it is.
+let katexLoading = null;
+function loadKatex() {
+  if (window.katex) return Promise.resolve();
+  if (katexLoading) return katexLoading;
+  katexLoading = new Promise((resolve, reject) => {
+    if (!document.querySelector('link[href="static/katex/katex.min.css"]')) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "static/katex/katex.min.css";
+      document.head.append(link);
+    }
+    const script = document.createElement("script");
+    script.src = "static/katex/katex.min.js";
+    script.onload = () => resolve();
+    script.onerror = (e) => { katexLoading = null; reject(e); };
+    document.head.append(script);
+  });
+  return katexLoading;
+}
+
+// Formulas ($...$, $$...$$) arrive as TeX; KaTeX draws them on demand when a page has maths.
 function renderMath(root) {
-  if (!window.katex) return;
-  for (const el of $$(".math[data-tex]:not([data-drawn])", root)) {
+  const nodes = $$(".math[data-tex]:not([data-drawn])", root);
+  if (!nodes.length) return;
+  if (!window.katex) {
+    loadKatex().then(() => renderMath(document)).catch(() => {});
+    return;
+  }
+  for (const el of nodes) {
     try {
       katex.render(el.dataset.tex, el, { displayMode: el.classList.contains("display"), throwOnError: false, output: "htmlAndMathml" });
       el.title = el.dataset.tex;
@@ -2552,25 +2580,47 @@ function closeReader(viaHistory = true) {
 
 // Dialogs stack: one opened from another (a tool file's editor from Settings, a
 // confirmation) goes on top, and Escape or a click outside closes only the top one.
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
 function modal(title, body, buttons, wide = false) {
   const root = document.getElementById("modal-root");
+  const appEl = document.getElementById("app");
   const before = document.activeElement;
   let backdrop = null;
+  const syncInert = () => { if (appEl) appEl.inert = root.childElementCount > 0; };
   const close = () => {
     if (!backdrop?.isConnected) return;
     backdrop.remove();
-    document.removeEventListener("keydown", esc);
+    document.removeEventListener("keydown", onKey);
+    syncInert();
     close.onclose?.();
     before?.focus?.({ preventScroll: true });
   };
-  const esc = (e) => { if (e.key === "Escape" && root.lastElementChild === backdrop) { e.stopPropagation(); close(); } };
-  document.addEventListener("keydown", esc);
-  const box = h("div", { class: `modal${wide === true ? " wide" : wide ? ` ${wide}` : ""}`, role: "dialog", "aria-modal": "true", "aria-label": title },
+  const onKey = (e) => {
+    if (root.lastElementChild !== backdrop) return;
+    if (e.key === "Escape") { e.stopPropagation(); close(); return; }
+    if (e.key === "Tab") {
+      const list = [...box.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null && getComputedStyle(el).visibility !== "hidden");
+      if (!list.length) { e.preventDefault(); box.focus(); return; }
+      const first = list[0], last = list[list.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !box.contains(document.activeElement)) { e.preventDefault(); last.focus(); }
+      } else if (document.activeElement === last || !box.contains(document.activeElement)) {
+        e.preventDefault(); first.focus();
+      }
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  const box = h("div", { class: `modal${wide === true ? " wide" : wide ? ` ${wide}` : ""}`, role: "dialog", "aria-modal": "true", "aria-label": title, tabindex: "-1" },
     h("h2", {}, title), body, h("div", { class: "row" }, buttons(close)));
-  backdrop = h("div", { class: "modal-backdrop", onmousedown: (e) => { if (e.target === backdrop) close(); } }, box);
+  backdrop = h("div", { class: "modal-backdrop", onpointerdown: (e) => { if (e.target === backdrop) close(); } }, box);
   root.append(backdrop);
+  syncInert();
   close.box = box;
-  if (!TOUCH) setTimeout(() => (box.querySelector("input:not([type=checkbox]):not([type=radio]), textarea, select") || box.querySelector(".row .primary"))?.focus());
+  if (!TOUCH) setTimeout(() => {
+    if (!backdrop?.isConnected) return;
+    (box.querySelector("input:not([type=checkbox]):not([type=radio]), textarea, select") || box.querySelector(".row .primary") || box)?.focus();
+  });
   return close;
 }
 

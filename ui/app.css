@@ -801,7 +801,7 @@ body[data-mode="code"] #import-batch, body[data-mode="code"] #open-usage { displ
 
 /* Code mode: projects in the sidebar, each with its sessions under it. */
 .group-title.row-title { display: flex; align-items: center; padding-right: 6px; }
-button.icon.small-icon { padding: 3px; }
+button.icon.small-icon { padding: 4px; min-width: 24px; min-height: 24px; }
 button.icon.small-icon svg { width: 16px; height: 16px; }
 .project-item { display: flex; align-items: center; gap: 2px; width: 100%; padding: 2px 6px 2px 4px; border-radius: var(--r-button); min-height: 34px; }
 .project-item:hover { background: var(--hover); }
@@ -1005,8 +1005,8 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
   #app { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   #sidebar { padding-left: max(10px, env(safe-area-inset-left)); }
   #settings, #sidebar, .modal-backdrop { top: var(--visible-y, 0px); bottom: auto; height: var(--visible-h, 100dvh); }
-  #settings { padding-block: max(14px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-bottom)); }
-  #app.no-settings #settings { transform: none; pointer-events: none; }
+  #settings { padding-block: max(14px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-bottom)); transition: none; }
+  #app.no-settings #settings { transform: none; pointer-events: none; visibility: hidden; }
   #settings { right: 0; }
   #topbar { padding: 4px 6px; gap: 3px; min-height: 52px; }
   #topbar button.icon, .composer button.icon, .composer .send-btn, .sheet-close { width: 44px; height: 44px; flex: none; }

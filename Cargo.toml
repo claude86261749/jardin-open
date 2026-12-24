@@ -57,7 +57,7 @@ futures = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws", "macros"] }
 tower = "0.5"
-tower-http = { version = "0.7", features = ["fs", "set-header"] }
+tower-http = { version = "0.7", features = ["fs", "set-header", "compression-gzip", "compression-br"] }
 hyper = { version = "1.13", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
 http = "1"
