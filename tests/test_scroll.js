@@ -14,6 +14,7 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { chromium } = require("playwright");
+const mock = require("./mock_conversation.js");
 
 const BIN = process.argv[2];
 if (!BIN) { console.error("usage: node tests/test_scroll.js <jardin-serve>"); process.exit(2); }
@@ -326,17 +327,11 @@ async function api(key, method, p, body) {
 
     await check('code: real stopped Pi history loads newest first and prepends without jumping', async () => {
       await page.unroute('**/api/code/sessions/*/chat');
-      const dir = path.join(data, 'code/sessions', other.id, 'state/pi-sessions');
-      fs.mkdirSync(dir, {recursive: true});
       const conv = '12345678-1234-1234-1234-123456789abc';
-      const file = path.join(dir, `test_${conv}.jsonl`);
-      const fd = fs.openSync(file, 'w');
-      for (let i = 0; i < 10000; i++) fs.writeSync(fd, JSON.stringify({type: 'message', id: `m${i}`, parentId: i ? `m${i-1}` : null,
-        message: {role: 'user', content: `Question ${i}: ${'some history '.repeat(80)}`}}) + '\n');
-      fs.closeSync(fd);
-      const db = new (require('node:sqlite').DatabaseSync)(path.join(data, 'state.db'));
-      db.prepare('update code_sessions set conversation=? where id=?').run(conv, other.id);
-      db.close();
+      const entries = [];
+      for (let i = 0; i < 10000; i++) entries.push({type: 'message', id: `m${i}`, parentId: i ? `m${i-1}` : null,
+        message: {role: 'user', content: `Question ${i}: ${'some history '.repeat(80)}`}});
+      const file = mock.install(data, other.id, { conv, entries });
       // Tell the UI about the conversation ID, as opening/stopping the session would.
       await api(key, "PATCH", `/api/code/sessions/${other.id}`, { title: "Second" });
       const response = page.waitForResponse(r => r.url().endsWith(`/${other.id}/chat`));
