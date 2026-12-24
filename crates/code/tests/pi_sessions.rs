@@ -1776,3 +1776,77 @@ async fn projects_can_live_on_more_than_one_root() {
     assert!(!extra.join("second").exists());
     assert!(extra.is_dir());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persisted_background_and_timers_visible_while_stopped() {
+    let w = world();
+    let code = &w.code;
+    let acct = code
+        .import_account(
+            &pi_folder(&w.root).to_string_lossy(),
+            None,
+            "Mine",
+            Some("pi"),
+        )
+        .unwrap();
+    let aid = acct["id"].as_str().unwrap().to_string();
+    code.create_project("proj", "", &[]).unwrap();
+    let sid = code
+        .create("bg-persist", &[], false, false, Some("proj"), Some(&aid), "pi")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let live_dir = w
+        .root
+        .join("data/code/sessions")
+        .join(&sid)
+        .join("state/pi-live");
+    std::fs::create_dir_all(&live_dir).unwrap();
+    std::fs::write(
+        live_dir.join("background.json"),
+        json!({
+            "v": 1,
+            "nextJobId": 2,
+            "nextTimerId": 2,
+            "jobs": [{
+                "id": "bg-1",
+                "tool": "bash",
+                "label": "train",
+                "argsSummary": "python train.py",
+                "status": "interrupted",
+                "promoted": true,
+                "startedAt": 1000,
+                "finishedAt": 5000,
+                "error": "Interrupted by session/server restart",
+                "outputFile": "/run/pi-live/bg-output/jardin-bg-bg-1.txt",
+                "output": "epoch 2/10"
+            }],
+            "timers": [{
+                "id": "timer-1",
+                "label": "check",
+                "message": "Check the training run",
+                "delaySec": 300,
+                "createdAt": 1000,
+                "fireAt": 301000,
+                "firedAt": null,
+                "status": "active"
+            }],
+            "pendingMessages": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let s = code.summary(&sid).unwrap();
+    assert_eq!(s["running"], false);
+    assert_eq!(s["background_jobs"][0]["id"], "bg-1");
+    assert_eq!(s["background_jobs"][0]["status"], "interrupted");
+    assert_eq!(s["background_jobs"][0]["args"], "python train.py");
+    assert_eq!(
+        s["background_jobs"][0]["outputFile"],
+        "/run/pi-live/bg-output/jardin-bg-bg-1.txt"
+    );
+    assert_eq!(s["timers"][0]["id"], "timer-1");
+    assert_eq!(s["timers"][0]["status"], "active");
+    assert_eq!(s["timers"][0]["message"], "Check the training run");
+}

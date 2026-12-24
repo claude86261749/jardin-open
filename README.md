@@ -91,12 +91,17 @@ Their messages don't go through the terminal and are never taken for yours.)
   turns the alarm off.
 - **Pi background tools, 300s non-blocking limit, and one-shot agent timers** (`agents/pi_background.ts`).
   Pi can run any tool (shell/bash, Google Drive, Exa, Colab MCP, etc.) in the background via
-  `bg_run` (plus `bg_list`, `bg_status`, `bg_cancel`) and automatically receives a custom message
-  when a background job finishes (waking pi if idle). Any foreground tool running longer than 300
-  seconds is automatically moved to the background and notifies the agent immediately so nothing
-  blocks past 300 seconds. Pi can also schedule non-blocking, one-shot (non-repeating) self-timers
-  between 1 minute and 2 hours via `timer_set` (`timer_list`, `timer_cancel`), delivered as clearly
-  labelled extension messages (never user input).
+  `bg_run` (plus `bg_list`, `bg_status`, `bg_cancel`) with no job/timer count cap, and automatically
+  receives a custom message when a background job finishes (waking pi if idle; deferred cleanly
+  while context compaction is running). Any foreground tool running longer than 300 seconds is
+  automatically moved to the background and notifies the agent immediately so nothing blocks past
+  300 seconds. Pi can also schedule non-blocking, one-shot (non-repeating) self-timers between
+  1 minute and 2 hours via `timer_set` (`timer_list`, `timer_cancel`), delivered as clearly labelled
+  extension messages (never user input). State and truncated output files persist on disk in
+  `state/pi-live/background.json` and `state/pi-live/bg-output/` so active timers (rescheduled or
+  fired on resume), interrupted-job notices, deferred wakeups, and read-only UI observability survive
+  pi and server restarts. Every image returned by a background tool is strictly re-encoded to WebP
+  quality 80 (omitted with a notice if conversion fails), matching `pi_images.ts`.
 - **Long messages arrive whole.** The old server wrote without waiting and dropped what didn't
   fit; a long message reached the agent cut off.
 - **What a session runs with is declared**, under *Runs with*: agy approves its own actions

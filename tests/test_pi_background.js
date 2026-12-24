@@ -20,13 +20,55 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn } = require("child_process");
+const zlib = require("zlib");
+const { execFileSync, spawn } = require("child_process");
 
 const PI = process.argv[2] || process.env.JARDIN_PI || "pi";
 const BG_EXT = path.join(__dirname, "..", "agents", "pi_background.ts");
 const LIVE_EXT = path.join(__dirname, "..", "agents", "pi_live.ts");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-bg-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Small valid PNG generator (same approach as tests/test_pi_images.js).
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) {
+    c ^= b;
+    for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+function makePng(width, height) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc(height * (1 + width * 3));
+  for (let y = 0; y < height; y++) {
+    const row = y * (1 + width * 3);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      raw[row + 1 + x * 3] = (x * 255 / width) | 0;
+      raw[row + 2 + x * 3] = (y * 255 / height) | 0;
+      raw[row + 3 + x * 3] = 128;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
 
 async function until(what, f, ms = 20_000) {
   const end = Date.now() + ms;
@@ -382,6 +424,342 @@ function spawnPi(args, env, stdinMode = "pipe") {
 
   pi.proc.kill("SIGTERM");
   await sleep(300);
+
+  // ------------------------------------------------------------ Suite 3: no caps (>20 jobs and >20 timers)
+  await check("no count cap: 25 background jobs and 25 active timers accepted simultaneously", async () => {
+    const dir = path.join(tmp, "nocap");
+    fs.mkdirSync(dir, { recursive: true });
+    const agent = path.join(dir, "agent");
+    fs.mkdirSync(agent);
+    const log = path.join(dir, "turns.jsonl");
+    const faux = path.join(dir, "faux.ts");
+    const bgCalls = Array.from({ length: 25 }, (_, i) =>
+      `fauxToolCall("bg_run", { tool: "mock_drive_download", args: { file: "f${i}.bin", delayMs: 20000 }, label: "j${i}" })`
+    ).join(",\n        ");
+    const timerCalls = Array.from({ length: 25 }, (_, i) =>
+      `fauxToolCall("timer_set", { minutes: 10, message: "m${i}", label: "t${i}" })`
+    ).join(",\n        ");
+    writeFauxExtension(faux, log, `
+      seen(fauxAssistantMessage([
+        ${bgCalls},
+        ${timerCalls},
+      ], { stopReason: "toolUse" })),
+      seen(fauxAssistantMessage([
+        fauxToolCall("bg_list", {}),
+        fauxToolCall("timer_list", {}),
+      ], { stopReason: "toolUse" })),
+      seen(fauxAssistantMessage("all 25+25 active")),
+    `);
+    const p = spawnPi(
+      ["--mode", "json", "--no-session", "--no-skills", "--no-context-files", "--no-prompt-templates",
+        "-e", faux, "-e", BG_EXT, "--model", "faux/faux-1", "test no caps"],
+      { PI_CODING_AGENT_DIR: agent, JARDIN_PI_BG_STATE: path.join(dir, "background.json") },
+      "ignore",
+    );
+    const code = await new Promise((done) => p.proc.on("close", done));
+    assert.strictEqual(code, 0, `pi exit ${code}\n${p.getErr()}`);
+    const turns = readTurns(log);
+    const results = turns[1].messages.filter((m) => m.role === "toolResult");
+    assert.strictEqual(results.length, 50, `expected 50 tool results, got ${results.length}`);
+    assert.ok(results.every((r) => !r.isError), `some calls errored: ${results.filter((r) => r.isError).map((r) => r.text).join(" | ")}`);
+    const state = JSON.parse(fs.readFileSync(path.join(dir, "background.json"), "utf8"));
+    assert.strictEqual(state.jobs.length, 25);
+    assert.strictEqual(state.timers.length, 25);
+  });
+
+  // ------------------------------------------------------------ Suite 4: WebP quality 80 strictly enforced on bg_run images
+  await check("background job images are converted to WebP q80 and unconvertible images are omitted", async () => {
+    const dir = path.join(tmp, "webp");
+    fs.mkdirSync(dir, { recursive: true });
+    const agent = path.join(dir, "agent");
+    fs.mkdirSync(agent);
+    const log = path.join(dir, "turns.jsonl");
+    const realCwebp = execFileSync("sh", ["-c", "command -v cwebp"]).toString().trim();
+    const argsLog = path.join(dir, "cwebp-args.txt");
+    const cwebp = path.join(dir, "cwebp-wrapper");
+    fs.writeFileSync(cwebp, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsLog)}\nexec ${JSON.stringify(realCwebp)} "$@"\n`, { mode: 0o755 });
+    const pngBase64 = makePng(24, 16).toString("base64");
+    const faux = path.join(dir, "faux.ts");
+    fs.writeFileSync(faux, `
+import { appendFileSync } from "node:fs";
+import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+
+const inspect = (context: any) => {
+  const images: any[] = [];
+  const texts: string[] = [];
+  for (const m of context.messages) {
+    if (typeof m.content === "string") texts.push(m.content);
+    else if (Array.isArray(m.content)) {
+      for (const b of m.content) {
+        if (b?.type === "image") images.push({ mimeType: b.mimeType, data: b.data });
+        if (b?.type === "text") texts.push(b.text);
+      }
+    }
+  }
+  return { images, texts };
+};
+
+export default function (pi: any) {
+  pi.registerTool({
+    name: "mock_bg_image",
+    label: "Mock image tool",
+    description: "Returns a valid PNG, corrupt PNG, or unsupported BMP",
+    parameters: Type.Object({ mode: Type.String() }),
+    async execute(_id: string, p: { mode: string }) {
+      await new Promise((r) => setTimeout(r, 150));
+      if (p.mode === "valid") {
+        return { content: [{ type: "text", text: "here is valid" }, { type: "image", mimeType: "image/png", data: ${JSON.stringify(pngBase64)} }] };
+      }
+      if (p.mode === "corrupt") {
+        return { content: [{ type: "text", text: "here is corrupt" }, { type: "image", mimeType: "image/png", data: Buffer.from("not-a-png").toString("base64") }] };
+      }
+      return { content: [{ type: "text", text: "here is bmp" }, { type: "image", mimeType: "image/bmp", data: Buffer.from("BM").toString("base64") }] };
+    },
+  });
+  const faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }] });
+  faux.setResponses([
+    (ctx: any) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(inspect(ctx)) + "\\n"); return fauxAssistantMessage([
+      fauxToolCall("bg_run", { tool: "mock_bg_image", args: { mode: "valid" }, label: "valid-img" }),
+      fauxToolCall("bg_run", { tool: "mock_bg_image", args: { mode: "corrupt" }, label: "corrupt-img" }),
+      fauxToolCall("bg_run", { tool: "mock_bg_image", args: { mode: "bmp" }, label: "bmp-img" }),
+    ], { stopReason: "toolUse" }); },
+    (ctx: any) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(inspect(ctx)) + "\\n"); return fauxAssistantMessage("waiting"); },
+    (ctx: any) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(inspect(ctx)) + "\\n"); return fauxAssistantMessage("got 1"); },
+    (ctx: any) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(inspect(ctx)) + "\\n"); return fauxAssistantMessage("got 2"); },
+    (ctx: any) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(inspect(ctx)) + "\\n"); return fauxAssistantMessage("got 3"); },
+  ]);
+  pi.registerProvider(faux.provider);
+}
+`);
+    const p = spawnPi(
+      ["--mode", "rpc", "--no-session", "--no-skills", "--no-context-files", "--no-prompt-templates",
+        "-e", faux, "-e", BG_EXT, "--model", "faux/faux-1"],
+      { PI_CODING_AGENT_DIR: agent, JARDIN_PI_BG_STATE: path.join(dir, "background.json"), JARDIN_TEST_CWEBP: cwebp },
+    );
+    p.prompt("run images");
+    await until("all 3 bg image wakeups", () => readTurns(log).length >= 5, 15_000);
+    const finalTurn = readTurns(log)[4];
+    assert.strictEqual(finalTurn.images.length, 1, `only valid converted image should enter context, got ${finalTurn.images.map((i) => i.mimeType).join(",")}`);
+    assert.strictEqual(finalTurn.images[0].mimeType, "image/webp");
+    const webpBytes = Buffer.from(finalTurn.images[0].data, "base64");
+    assert.strictEqual(webpBytes.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.strictEqual(webpBytes.subarray(8, 12).toString("ascii"), "WEBP");
+    const cwebpArgs = fs.readFileSync(argsLog, "utf8").trim().split("\n");
+    const qi = cwebpArgs.indexOf("-q");
+    assert.ok(qi >= 0 && cwebpArgs[qi + 1] === "80", `expected -q 80, got ${cwebpArgs.join(" ")}`);
+    const allText = finalTurn.texts.join("\n");
+    assert.match(allText, /omitted: failed WebP quality 80 conversion \(image\/png\)/);
+    assert.match(allText, /omitted: failed WebP quality 80 conversion \(image\/bmp\)/);
+    p.proc.kill("SIGTERM");
+    await sleep(200);
+  });
+
+  // ------------------------------------------------------------ Suite 5: survives server restart (disk persistence)
+  await check("state persists across restart: overdue timer fires, future timer resumes, interrupted job notifies once", async () => {
+    const dir = path.join(tmp, "restart");
+    const agent = path.join(dir, "agent");
+    const stateFile = path.join(dir, "state", "pi-live", "background.json");
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.mkdirSync(agent, { recursive: true });
+    const now = Date.now();
+    // Simulate state left behind after a hard server kill (SIGKILL) while a job ran and two timers were armed.
+    fs.writeFileSync(stateFile, JSON.stringify({
+      v: 1,
+      nextJobId: 2,
+      nextTimerId: 3,
+      jobs: [{
+        id: "bg-1",
+        tool: "bash",
+        label: "train-model",
+        argsSummary: "python train.py",
+        status: "running",
+        promoted: true,
+        startedAt: now - 400_000,
+        backgroundedAt: now - 100_000,
+        finishedAt: null,
+        output: "epoch 3/10 loss=0.42",
+        finalText: null,
+        outputFile: "/run/pi-live/bg-output/jardin-bg-bg-1.txt",
+        error: null,
+      }],
+      timers: [
+        {
+          id: "timer-1",
+          label: "overdue-check",
+          message: "Overdue reminder after restart",
+          delaySec: 60,
+          createdAt: now - 120_000,
+          fireAt: now - 60_000,
+          firedAt: null,
+          status: "active",
+        },
+        {
+          id: "timer-2",
+          label: "future-check",
+          message: "Future reminder resumed",
+          delaySec: 60,
+          createdAt: now,
+          fireAt: now + 900,
+          firedAt: null,
+          status: "active",
+        },
+      ],
+      pendingMessages: [],
+    }));
+    const log = path.join(dir, "turns.jsonl");
+    const faux = path.join(dir, "faux.ts");
+    writeFauxExtension(faux, log, `
+      seen(fauxAssistantMessage("ack 1")),
+      seen(fauxAssistantMessage("ack 2")),
+      seen(fauxAssistantMessage("ack 3")),
+    `);
+    const p = spawnPi(
+      ["--mode", "rpc", "--no-session", "--no-skills", "--no-context-files", "--no-prompt-templates",
+        "-e", faux, "-e", LIVE_EXT, "-e", BG_EXT, "--model", "faux/faux-1"],
+      {
+        PI_CODING_AGENT_DIR: agent,
+        JARDIN_PI_LIVE: path.join(dir, "state", "pi-live", "live.json"),
+        JARDIN_PI_BG_STATE: stateFile,
+      },
+    );
+    const hasAll3 = () => {
+      const turns = readTurns(log);
+      const joined = turns.flatMap((t) => t.messages.map((m) => m.text)).join("\n---\n");
+      return /bg-1 \(bash — train-model\) was interrupted/.test(joined)
+        && /Overdue reminder after restart/.test(joined)
+        && /Future reminder resumed/.test(joined);
+    };
+    try {
+      await until("all 3 restart wakeups (interrupted job, overdue timer, future timer)", hasAll3, 15_000);
+    } catch (e) {
+      throw new Error(`${e.message}\nturns=${JSON.stringify(readTurns(log))}\nstderr=${p.getErr().slice(-1000)}\nstdout=${p.getOut().slice(-1000)}`);
+    }
+    const texts = readTurns(log).flatMap((t) => t.messages.map((m) => m.text)).join("\n---\n");
+    assert.match(texts, /bg-1 \(bash — train-model\) was interrupted by a session\/server restart/);
+    assert.match(texts, /epoch 3\/10 loss=0\.42/);
+    assert.match(texts, /while session was stopped; delivered on resume/);
+    assert.match(texts, /Overdue reminder after restart/);
+    assert.match(texts, /Future reminder resumed/);
+    p.proc.kill("SIGTERM");
+    await sleep(300);
+
+    // Second restart must NOT re-emit the interrupted job or fired timers.
+    const log2r = path.join(dir, "turns2.jsonl");
+    const faux2r = path.join(dir, "faux2.ts");
+    writeFauxExtension(faux2r, log2r, `seen(fauxAssistantMessage("unexpected"))`);
+    const p2 = spawnPi(
+      ["--mode", "rpc", "--no-session", "--no-skills", "--no-context-files", "--no-prompt-templates",
+        "-e", faux2r, "-e", BG_EXT, "--model", "faux/faux-1"],
+      { PI_CODING_AGENT_DIR: agent, JARDIN_PI_BG_STATE: stateFile },
+    );
+    await sleep(1200);
+    assert.strictEqual(readTurns(log2r).length, 0, "already-notified items must not re-fire on second restart");
+    p2.proc.kill("SIGTERM");
+    await sleep(200);
+  });
+
+  // ------------------------------------------------------------ Suite 6: compaction race deferral (deterministic)
+  await check("wakeups during compaction are deferred until compaction finishes", async () => {
+    const dir = path.join(tmp, "compact");
+    const agent = path.join(dir, "agent");
+    const stateFile = path.join(dir, "background.json");
+    fs.mkdirSync(agent, { recursive: true });
+    fs.writeFileSync(path.join(agent, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 10 } }));
+    const log = path.join(dir, "events.jsonl");
+    const faux = path.join(dir, "faux.ts");
+    fs.writeFileSync(faux, `
+import { appendFileSync } from "node:fs";
+import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+export default function (pi: any) {
+  let sentDuringCompact = false;
+  let compacting = false;
+  pi.on("session_before_compact", async (event: any) => {
+    compacting = true;
+    appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ev: "before_compact", at: Date.now() }) + "\\n");
+    // Hold compaction open for 1500ms while the 800ms background job finishes right in the middle.
+    await new Promise((r) => setTimeout(r, 1500));
+    return {
+      compaction: {
+        summary: "Test compaction summary",
+        firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+      },
+    };
+  });
+  pi.on("session_compact", async () => {
+    compacting = false;
+    appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ev: "compact_done", at: Date.now() }) + "\\n");
+  });
+  pi.on("session_compact_failed", async () => {
+    compacting = false;
+    appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ev: "compact_failed", at: Date.now() }) + "\\n");
+  });
+  pi.on("before_agent_start", async (e: any) => {
+    if (e.messageType === "custom" && e.message?.customType === "jardin-bg-job") {
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ev: "bg_turn_start", at: Date.now(), duringCompact: compacting, sentDuringCompact }) + "\\n");
+    }
+  });
+  pi.on("message_start", async (e: any) => {
+    if (e?.message?.role === "custom" && e.message.customType === "jardin-bg-job") {
+      if (compacting) sentDuringCompact = true;
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ev: "bg_delivered", at: Date.now(), duringCompact: compacting }) + "\\n");
+    }
+  });
+  const faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }] });
+  faux.setResponses([
+    fauxAssistantMessage("warmup done ".repeat(40)),
+    fauxAssistantMessage([fauxToolCall("bg_run", { tool: "bash", args: { command: "sleep 0.8 && echo DEFER_OK" }, label: "defer" })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("job launched"),
+    fauxAssistantMessage("received after compact"),
+  ]);
+  pi.registerProvider(faux.provider);
+}
+`);
+    const p = spawnPi(
+      ["--mode", "rpc", "--no-session", "--no-skills", "--no-context-files", "--no-prompt-templates",
+        "-e", BG_EXT, "-e", faux, "--model", "faux/faux-1"],
+      { PI_CODING_AGENT_DIR: agent, JARDIN_PI_BG_STATE: stateFile },
+    );
+    // Warm up so compaction has a prior message, then wait until idle.
+    p.prompt("warmup message ".repeat(40));
+    await until("warmup settled", () => p.getOut().includes('"type":"agent_settled"'), 10_000);
+    const settledBefore = () => (p.getOut().match(/"type":"agent_settled"/g) || []).length;
+    p.prompt("start defer job");
+    await until("job launched and turn settled", () => {
+      try {
+        return JSON.parse(fs.readFileSync(stateFile, "utf8")).jobs.length === 1 && settledBefore() >= 2;
+      } catch {
+        return false;
+      }
+    }, 10_000);
+    p.proc.stdin.write(JSON.stringify({ type: "compact" }) + "\n");
+    try {
+      await until("before_compact seen", () => readTurns(log).some((e) => e.ev === "before_compact"), 10_000);
+    } catch (e) {
+      throw new Error(`${e.message}\nstdout=${p.getOut().slice(-1500)}\nstderr=${p.getErr().slice(-1000)}`);
+    }
+    // Wait until bg job finishes while inside compaction window (must be queued, not delivered).
+    await until("bg job queued in pendingMessages during compaction", () => {
+      try {
+        const s = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+        return s.jobs[0]?.status === "completed" && s.pendingMessages.length >= 1;
+      } catch {
+        return false;
+      }
+    }, 5_000);
+    await until("bg wakeup delivered", () => readTurns(log).some((e) => e.ev === "bg_turn_start"), 10_000);
+    const evs = readTurns(log);
+    const delivered = evs.find((e) => e.ev === "bg_turn_start");
+    assert.strictEqual(delivered.duringCompact, false, `bg wakeup must not start during compaction: ${JSON.stringify(evs)}`);
+    assert.strictEqual(delivered.sentDuringCompact, false, `bg message must not be delivered during compaction: ${JSON.stringify(evs)}`);
+    const compactIdx = evs.findIndex((e) => e.ev === "compact_done" || e.ev === "compact_failed");
+    const turnIdx = evs.findIndex((e) => e.ev === "bg_turn_start");
+    assert.ok(compactIdx >= 0 && turnIdx > compactIdx, `expected compact end before bg_turn_start: ${JSON.stringify(evs)}`);
+    p.proc.kill("SIGTERM");
+    await sleep(200);
+  });
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failures ? `${failures} failed` : "all passed");
   process.exit(failures ? 1 : 0);

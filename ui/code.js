@@ -130,7 +130,8 @@ const Code = (() => {
   // What a session's top bar and panel show.
   function chromeOf(s) {
     return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available, s.drive, s.google, s.links, s.wake_paused,
-      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms, s.screen?.background_jobs, s.screen?.timers]);
+      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms,
+      s.screen?.background_jobs, s.screen?.timers, s.background_jobs, s.timers]);
   }
 
   // ------------------------------------------------------------ sidebar
@@ -335,24 +336,52 @@ const Code = (() => {
   }
 
   function agentTimersList(s) {
-    const timers = s.screen?.timers;
-    if (!s.running || !Array.isArray(timers) || !timers.length) return null;
+    const timers = (s.running && Array.isArray(s.screen?.timers) ? s.screen.timers : null) || s.timers;
+    if (!Array.isArray(timers) || !timers.length) return null;
     const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const list = [...timers].sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || (b.createdAt || 0) - (a.createdAt || 0));
+    const activeCount = list.filter((t) => !t.status || t.status === "active").length;
     return h("div", { style: "margin-top:10px" },
-      h("div", { class: "help", style: "margin-bottom:4px" }, "Agent timers (one-shot, set by pi)"),
-      h("ul", { class: "alarm-list" }, timers.map((t) => h("li", { class: "alarm on" },
-        h("div", { class: "alarm-text" }, icon("alarm"), h("span", {}, t.message || t.label || t.id)),
-        h("div", { class: "help" }, [t.id, t.label || null, t.fireAt ? `fires at ${at(t.fireAt)}` : null].filter(Boolean).join(" · "))))));
+      h("div", { class: "help", style: "margin-bottom:4px" }, `Agent timers (one-shot, set by pi${activeCount ? ` · ${activeCount} active` : ""})`),
+      h("ul", { class: "alarm-list" }, list.map((t) => {
+        const st = t.status || "active";
+        const when = st === "active"
+          ? (t.fireAt ? (s.running ? `fires at ${at(t.fireAt)}` : `due at ${at(t.fireAt)} (resumes on start)`) : "active")
+          : st === "fired" ? (t.firedAt ? `fired at ${at(t.firedAt)}` : "fired")
+          : st;
+        return h("li", { class: `alarm ${st === "active" ? "on" : "off"}` },
+          h("div", { class: "alarm-text" }, icon("alarm"), h("span", {}, t.message || t.label || t.id)),
+          h("div", { class: "help" }, [t.id, t.label || null, when].filter(Boolean).join(" · ")));
+      })));
   }
 
   function bgJobsList(s) {
-    const jobs = s.screen?.background_jobs;
-    if (!s.running || !Array.isArray(jobs) || !jobs.length) return null;
+    const jobs = (s.running && Array.isArray(s.screen?.background_jobs) ? s.screen.background_jobs : null) || s.background_jobs;
+    if (!Array.isArray(jobs) || !jobs.length) return null;
+    const list = [...jobs].sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || (b.startedAt || 0) - (a.startedAt || 0));
+    const runningCount = list.filter((j) => !j.status || j.status === "running").length;
     return h("div", { style: "margin-top:10px" },
-      h("div", { class: "help", style: "margin-bottom:4px" }, "Running background jobs"),
-      h("ul", { class: "alarm-list" }, jobs.map((j) => h("li", { class: "alarm on" },
-        h("div", { class: "alarm-text" }, h("span", { class: "spinner" }), h("span", {}, `${j.tool}${j.label ? ` — ${j.label}` : j.args ? `: ${j.args}` : ""}`)),
-        h("div", { class: "help" }, [j.id, j.promoted ? "auto-backgrounded" : "background"].join(" · "))))));
+      h("div", { class: "help", style: "margin-bottom:4px" }, `Background jobs${runningCount ? ` · ${runningCount} running` : ""}`),
+      h("ul", { class: "alarm-list" }, list.map((j) => {
+        const st = j.status || "running";
+        const dur = j.startedAt && j.finishedAt ? fmtDurationMs(j.finishedAt - j.startedAt) : null;
+        return h("li", { class: `alarm ${st === "running" ? "on" : "off"}` },
+          h("div", { class: "alarm-text" },
+            st === "running" ? h("span", { class: "spinner" }) : icon("tune"),
+            h("span", {}, `${j.tool}${j.label ? ` — ${j.label}` : j.args ? `: ${j.args}` : ""}`)),
+          h("div", { class: "help" }, [j.id, st, dur, j.promoted ? "auto-backgrounded" : null].filter(Boolean).join(" · ")),
+          j.error ? h("div", { class: "help alarm-note" }, j.error) : null,
+          j.outputFile ? h("div", { class: "help" }, `Output: ${j.outputFile}`) : null);
+      })));
+  }
+
+  function fmtDurationMs(ms) {
+    const secs = Math.max(0, ms / 1000);
+    if (secs < 60) return `${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s`;
+    const mins = Math.floor(secs / 60);
+    const rem = Math.round(secs % 60);
+    if (mins < 60) return rem ? `${mins}m ${rem}s` : `${mins}m`;
+    return `${Math.floor(mins / 60)}h ${mins % 60}m`;
   }
 
   function alarmRow(s, a) {

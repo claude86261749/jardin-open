@@ -763,6 +763,12 @@ impl Code {
             ),
         );
         d.insert("alarms".into(), self.alarms_json(sid));
+        if row.agent == "pi" {
+            if let Some((jobs, timers)) = self.pi_background_state(sid) {
+                d.insert("background_jobs".into(), jobs);
+                d.insert("timers".into(), timers);
+            }
+        }
         Ok(Value::Object(d))
     }
 
@@ -2146,6 +2152,78 @@ impl Code {
         guarded(&t.sid, "title", || self.pi_title(&t));
         t.tell(json!({"type": "state", "state": st}));
         Ok(())
+    }
+
+    /// Persisted background jobs and one-shot agent timers for a pi session
+    /// (`state/pi-live/background.json`), readable whether the session is running or stopped.
+    fn pi_background_state(&self, sid: &str) -> Option<(Value, Value)> {
+        let folder = self.folder(sid).ok()?;
+        let data = SafeDir::open(&folder)
+            .and_then(|d| d.subdir("state/pi-live", false))
+            .ok()
+            .and_then(|d| d.read("background.json", 32 << 20).ok().flatten())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())?;
+        let jobs = data
+            .get("jobs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let timers = data
+            .get("timers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let clip = |s: &str, max: usize| -> String {
+            if s.chars().count() > max {
+                let mut out: String = s.chars().take(max).collect();
+                out.push('…');
+                out
+            } else {
+                s.to_string()
+            }
+        };
+        let jobs_summary: Vec<Value> = jobs
+            .into_iter()
+            .map(|j| {
+                let out = j
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .map(|s| clip(s, 2000));
+                json!({
+                    "id": j.get("id").cloned().unwrap_or(Value::Null),
+                    "tool": j.get("tool").cloned().unwrap_or(Value::Null),
+                    "label": j.get("label").cloned().unwrap_or(Value::Null),
+                    "args": j.get("argsSummary").or_else(|| j.get("args")).cloned().unwrap_or(Value::Null),
+                    "status": j.get("status").cloned().unwrap_or(Value::Null),
+                    "promoted": j.get("promoted").cloned().unwrap_or(Value::Bool(false)),
+                    "startedAt": j.get("startedAt").cloned().unwrap_or(Value::Null),
+                    "finishedAt": j.get("finishedAt").cloned().unwrap_or(Value::Null),
+                    "error": j.get("error").cloned().unwrap_or(Value::Null),
+                    "outputFile": j.get("outputFile").cloned().unwrap_or(Value::Null),
+                    "output": out,
+                })
+            })
+            .collect();
+        let timers_summary: Vec<Value> = timers
+            .into_iter()
+            .map(|t| {
+                let msg = t
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(|s| clip(s, 200));
+                json!({
+                    "id": t.get("id").cloned().unwrap_or(Value::Null),
+                    "label": t.get("label").cloned().unwrap_or(Value::Null),
+                    "message": msg,
+                    "delaySec": t.get("delaySec").cloned().unwrap_or(Value::Null),
+                    "createdAt": t.get("createdAt").cloned().unwrap_or(Value::Null),
+                    "fireAt": t.get("fireAt").cloned().unwrap_or(Value::Null),
+                    "firedAt": t.get("firedAt").cloned().unwrap_or(Value::Null),
+                    "status": t.get("status").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        Some((Value::Array(jobs_summary), Value::Array(timers_summary)))
     }
 
     /// What pi is doing, from its extension's live file (pi doesn't ask on its screen).
