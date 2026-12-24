@@ -147,10 +147,12 @@ impl AlarmGrant {
         let when = chrono::DateTime::from_timestamp(self.set_at as i64, 0)
             .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
             .unwrap_or_default();
-        let how = if self.spec.recurring {
-            format!("repeats every {}", minutes(self.spec.every))
-        } else {
-            format!("once, {} after it was set", minutes(self.spec.every))
+        let how = match (self.spec.recurring, self.spec.max_fires) {
+            (_, Some(1)) | (false, None) => {
+                format!("once, {} after it was set", minutes(self.spec.every))
+            }
+            (true, None) => format!("repeats every {}", minutes(self.spec.every)),
+            (_, Some(n)) => format!("repeats every {}, {n} times", minutes(self.spec.every)),
         };
         format!(
             "[Automatic alarm from Jardin, set by the user on {when}; {how}; not typed just now]"

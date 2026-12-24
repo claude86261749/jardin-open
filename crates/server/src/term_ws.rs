@@ -150,10 +150,31 @@ impl TermWs {
                         .get("recurring")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let input = self.mint(&sid, InputClass::AlarmSet, text.into_bytes(), &client);
-                    match self.code.set_alarm(input, minutes * 60.0, recurring) {
-                        Ok(a) => send(json!({"type": "done", "id": id, "alarm": a})),
+                    let raw_repeats = msg.get("repeats").or_else(|| msg.get("max_fires"));
+                    let max_fires = match raw_repeats {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                            Some(n) if n >= 1 => Ok(Some(n)),
+                            _ => Err(jardin_core::ApiError::bad_request(
+                                "Repeat count must be a whole number (at least 1)",
+                            )),
+                        },
+                    };
+                    match max_fires {
                         Err(e) => send(json!({"type": "refused", "id": id, "error": e.detail})),
+                        Ok(max_fires) => {
+                            let input =
+                                self.mint(&sid, InputClass::AlarmSet, text.into_bytes(), &client);
+                            match self
+                                .code
+                                .set_alarm(input, minutes * 60.0, recurring, max_fires)
+                            {
+                                Ok(a) => send(json!({"type": "done", "id": id, "alarm": a})),
+                                Err(e) => {
+                                    send(json!({"type": "refused", "id": id, "error": e.detail}))
+                                }
+                            }
+                        }
                     }
                 }
                 Some("choose") => {

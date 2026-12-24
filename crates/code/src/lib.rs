@@ -120,6 +120,9 @@ pub struct CodeOptions {
     pub pi_sessions_ext: PathBuf,
     /// pi's extension for Exa Lite web search, in every pi session (agents/pi_exa.ts).
     pub pi_exa_ext: PathBuf,
+    /// pi's extension for background tools, 300s non-blocking limit, and one-shot agent timers
+    /// (agents/pi_background.ts).
+    pub pi_background_ext: PathBuf,
     /// Where project folders may live. The first is the default; more come from JARDIN_PROJECT_ROOTS
     /// (colon-separated, e.g. a second disk on nixbox). Missing extra roots are shown as unavailable.
     pub project_roots: Vec<PathBuf>,
@@ -165,6 +168,8 @@ impl CodeOptions {
                 .unwrap_or_else(|| PathBuf::from("agents/pi_sessions.ts")),
             pi_exa_ext: var("JARDIN_PI_EXA_EXT", "JARDIN_PI_EXA_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_exa.ts")),
+            pi_background_ext: var("JARDIN_PI_BACKGROUND_EXT", "JARDIN_PI_BACKGROUND_EXT")
+                .unwrap_or_else(|| PathBuf::from("agents/pi_background.ts")),
             agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
@@ -1554,6 +1559,12 @@ impl Code {
                 "PI_LIVE_EXT".into(),
                 self.opts.pi_live_ext.to_string_lossy().into(),
             ));
+            if self.opts.pi_background_ext.is_file() {
+                env.push((
+                    "PI_BACKGROUND_EXT".into(),
+                    self.opts.pi_background_ext.to_string_lossy().into(),
+                ));
+            }
             env.push((
                 "JARDIN_PI_PORTS".into(),
                 ports
@@ -2154,6 +2165,12 @@ impl Code {
         }
         if let Some(c) = live["sessionId"].as_str() {
             st["conversation"] = c.into();
+        }
+        if let Some(jobs) = live.get("backgroundJobs").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+            st["background_jobs"] = jobs.clone();
+        }
+        if let Some(timers) = live.get("timers").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+            st["timers"] = timers.clone();
         }
         st
     }

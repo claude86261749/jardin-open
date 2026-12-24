@@ -11,12 +11,15 @@ use sha2::{Digest, Sha256};
 use crate::{AlarmGrant, AlarmInput, HumanInput, InputClass};
 
 /// An alarm as its person set it: the message, how many seconds after it's set (and between
-/// firings, when it repeats).
+/// firings, when it repeats), and optionally how many times in total it may fire.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AlarmSpec {
     pub text: String,
     pub every: f64,
     pub recurring: bool,
+    /// Total number of firings when bounded (`None` means unlimited if `recurring`, or once if not).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fires: Option<u32>,
 }
 
 /// A line of the ledger.
@@ -134,6 +137,7 @@ impl Ledger {
         input: HumanInput,
         every: f64,
         recurring: bool,
+        max_fires: Option<u32>,
     ) -> Result<(LedgerEntry, AlarmGrant)> {
         if input.class() != InputClass::AlarmSet {
             anyhow::bail!("not an alarm being set");
@@ -141,10 +145,14 @@ impl Ledger {
         if !(every.is_finite() && every > 0.0) {
             anyhow::bail!("an alarm needs a time");
         }
+        if max_fires == Some(0) {
+            anyhow::bail!("an alarm's repeat count must be at least 1");
+        }
         let spec = AlarmSpec {
             text: input.text(),
             every,
             recurring,
+            max_fires,
         };
         self.seq += 1;
         let e = LedgerEntry {
@@ -362,6 +370,7 @@ mod tests {
                 m.mint("s", InputClass::AlarmSet, b"check the  build".to_vec(), "c"),
                 600.0,
                 true,
+                None,
             )
             .unwrap();
         assert_eq!((e.seq, e.class, e.len), (2, InputClass::AlarmSet, 0));
@@ -424,6 +433,7 @@ mod tests {
                 m.mint("s", InputClass::AlarmSet, b"x".to_vec(), "c"),
                 60.0,
                 false,
+                None,
             )
             .unwrap();
         assert!(
@@ -431,11 +441,34 @@ mod tests {
             "{}",
             g.preamble()
         );
+        let (_, g3) = l
+            .set_alarm(
+                m.mint("s", InputClass::AlarmSet, b"three".to_vec(), "c"),
+                300.0,
+                true,
+                Some(3),
+            )
+            .unwrap();
+        assert!(
+            g3.preamble().contains("; repeats every 5 minutes, 3 times;"),
+            "{}",
+            g3.preamble()
+        );
+        assert!(
+            l.set_alarm(
+                m.mint("s", InputClass::AlarmSet, b"zero".to_vec(), "c"),
+                60.0,
+                true,
+                Some(0),
+            )
+            .is_err()
+        );
         assert!(
             l.set_alarm(
                 m.mint("s", InputClass::Message, b"x".to_vec(), "c"),
                 60.0,
-                false
+                false,
+                None,
             )
             .is_err()
         );

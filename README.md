@@ -81,14 +81,22 @@ Their messages don't go through the terminal and are never taken for yours.)
   agent's inputs. Any that no input of yours accounts for (something else typed into the agent:
   a pi extension, a program in the sandbox) is listed as a warning, with a badge on the session.
 - **Alarms are yours, and say so.** In the session's panel you can set a message for the agent
-  to get after N minutes, once or every N minutes, while the session runs (even while it works;
-  not while agy shows a question, where an Enter would answer it). Setting one is your input,
-  recorded in `inputs.jsonl` with its exact text and schedule; the server keeps only when to
-  fire. Each time, it reads the alarm back from that line (its hash as written, the chain intact
-  past it) and pastes only that text, after `[Automatic alarm from Jardin, set by the user on
-  …; repeats every N minutes; not typed just now]`. Each firing is recorded as an alarm,
-  pointing at the line that set it, and the check above counts it as yours. A changed line turns
-  the alarm off.
+  to get after N minutes, once, a set number of times, or repeating until turned off, while the
+  session runs (even while it works; not while agy shows a question, where an Enter would answer
+  it). Setting one is your input, recorded in `inputs.jsonl` with its exact text and schedule; the
+  server keeps only when to fire. Each time, it reads the alarm back from that line (its hash as
+  written, the chain intact past it) and pastes only that text, after `[Automatic alarm from Jardin,
+  set by the user on …; repeats every N minutes …; not typed just now]`. Each firing is recorded as
+  an alarm, pointing at the line that set it, and the check above counts it as yours. A changed line
+  turns the alarm off.
+- **Pi background tools, 300s non-blocking limit, and one-shot agent timers** (`agents/pi_background.ts`).
+  Pi can run any tool (shell/bash, Google Drive, Exa, Colab MCP, etc.) in the background via
+  `bg_run` (plus `bg_list`, `bg_status`, `bg_cancel`) and automatically receives a custom message
+  when a background job finishes (waking pi if idle). Any foreground tool running longer than 300
+  seconds is automatically moved to the background and notifies the agent immediately so nothing
+  blocks past 300 seconds. Pi can also schedule non-blocking, one-shot (non-repeating) self-timers
+  between 1 minute and 2 hours via `timer_set` (`timer_list`, `timer_cancel`), delivered as clearly
+  labelled extension messages (never user input).
 - **Long messages arrive whole.** The old server wrote without waiting and dropped what didn't
   fit; a long message reached the agent cut off.
 - **What a session runs with is declared**, under *Runs with*: agy approves its own actions

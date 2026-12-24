@@ -27,6 +27,8 @@ use crate::{Code, bad, termstate};
 pub const MAX_EVERY: f64 = 7.0 * 24.0 * 3600.0;
 /// The longest message an alarm types.
 pub const MAX_TEXT: usize = 20_000;
+/// The most times a bounded alarm may repeat.
+pub const MAX_FIRES: u32 = 10_000;
 
 /// A row of `code_alarms`.
 #[derive(Debug, Clone)]
@@ -37,11 +39,13 @@ pub struct AlarmRow {
     pub text: String,
     pub every: f64,
     pub recurring: bool,
+    /// Total number of firings when bounded (`None` means unlimited if `recurring`, or once if not).
+    pub max_fires: Option<u32>,
     pub created: f64,
     pub next_at: Option<f64>,
     pub set_seq: u64,
     pub line_hash: String,
-    /// on, off (you turned it off), done (fired, once), missed (once, and its time was
+    /// on, off (you turned it off), done (fired its last time), missed (once, and its time was
     /// skipped), refused (its ledger line didn't check out).
     pub state: String,
     pub fired: i64,
@@ -60,6 +64,7 @@ impl AlarmRow {
             text: s("text").unwrap_or_default(),
             every: f("every").unwrap_or(0.0),
             recurring: i("recurring").unwrap_or(0) != 0,
+            max_fires: i("max_fires").and_then(|v| u32::try_from(v).ok()),
             created: f("created").unwrap_or(0.0),
             next_at: f("next_at"),
             set_seq: i("set_seq").unwrap_or(0) as u64,
@@ -74,6 +79,7 @@ impl AlarmRow {
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id, "text": self.text, "every": self.every, "recurring": self.recurring,
+            "max_fires": self.max_fires,
             "created": self.created, "next_at": if self.state == "on" { self.next_at } else { None },
             "state": self.state, "fired": self.fired, "last_at": self.last_at, "note": self.note,
         })
@@ -143,8 +149,15 @@ fn clock(t: f64) -> String {
 impl Code {
     /// An alarm you set from the session's panel: `input` is its message (your frame, of kind
     /// [`InputClass::AlarmSet`]), `every` seconds from now and, when `recurring`, every `every`
-    /// seconds after. The session has to be running: it's recorded in its input ledger.
-    pub fn set_alarm(&self, input: HumanInput, every: f64, recurring: bool) -> ApiResult<Value> {
+    /// seconds after (up to `max_fires` total firings when given, else unlimited). The session has
+    /// to be running: it's recorded in its input ledger.
+    pub fn set_alarm(
+        &self,
+        input: HumanInput,
+        every: f64,
+        recurring: bool,
+        max_fires: Option<u32>,
+    ) -> ApiResult<Value> {
         if input.class() != InputClass::AlarmSet {
             return Err(ApiError::bad_request("not an alarm"));
         }
@@ -165,18 +178,32 @@ impl Code {
                 if (min - 60.0).abs() < 1e-9 { "" } else { "s" }
             )));
         }
+        if let Some(n) = max_fires {
+            if n == 0 || n > MAX_FIRES {
+                return Err(ApiError::bad_request(format!(
+                    "An alarm can repeat from 1 to {MAX_FIRES} times"
+                )));
+            }
+        }
+        // Normalize (recurring, max_fires) so 1 fire is always non-recurring and >=2 fires is recurring.
+        let (recurring, max_fires) = match max_fires {
+            Some(1) => (false, None),
+            Some(n) => (true, Some(n)),
+            None => (recurring, None),
+        };
         let t = self
             .term(input.session())
             .filter(|t| t.running())
             .ok_or_else(|| ApiError::bad_request("An alarm can be set while the session runs"))?;
         let sid = t.sid.clone();
-        let grant = t.set_alarm(input, every, recurring).map_err(bad)?;
+        let grant = t.set_alarm(input, every, recurring, max_fires).map_err(bad)?;
         let a = AlarmRow {
             id: jardin_core::ids::token_hex(4),
             session: sid.clone(),
             text: grant.spec().text.clone(),
             every,
             recurring,
+            max_fires,
             created: grant.set_at(),
             next_at: Some(grant.set_at() + every),
             set_seq: grant.seq(),
@@ -187,11 +214,11 @@ impl Code {
             note: None,
         };
         self.db.exec(
-            "insert into code_alarms(id, session, text, every, recurring, created, next_at, set_seq, line_hash, state, fired)
-             values(?, ?, ?, ?, ?, ?, ?, ?, ?, 'on', 0)",
-            params![a.id, a.session, a.text, a.every, i64::from(a.recurring), a.created, a.next_at, a.set_seq as i64, a.line_hash],
+            "insert into code_alarms(id, session, text, every, recurring, max_fires, created, next_at, set_seq, line_hash, state, fired)
+             values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'on', 0)",
+            params![a.id, a.session, a.text, a.every, i64::from(a.recurring), a.max_fires.map(i64::from), a.created, a.next_at, a.set_seq as i64, a.line_hash],
         )?;
-        tracing::info!(session = %sid, alarm = %a.id, every, recurring, seq = a.set_seq, "alarm set");
+        tracing::info!(session = %sid, alarm = %a.id, every, recurring, ?max_fires, seq = a.set_seq, "alarm set");
         self.notify(&sid);
         Ok(a.to_json())
     }
@@ -285,13 +312,14 @@ impl Code {
                 a.fired += 1;
                 a.last_at = Some(now);
                 a.note = None;
-                if a.recurring {
-                    a.next_at = Some(next_after(a.next_at.unwrap_or(now), a.every, now));
-                } else {
+                let done = !a.recurring || a.max_fires.is_some_and(|m| a.fired >= i64::from(m));
+                if done {
                     a.state = "done".into();
                     a.next_at = None;
+                } else {
+                    a.next_at = Some(next_after(a.next_at.unwrap_or(now), a.every, now));
                 }
-                tracing::info!(session = %t.sid, alarm = %a.id, "alarm fired");
+                tracing::info!(session = %t.sid, alarm = %a.id, fired = a.fired, ?a.max_fires, "alarm fired");
                 // Yours, as you set it: messages from connected sessions may wake it again.
                 self.human_input(&t.sid);
             }

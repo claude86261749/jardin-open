@@ -130,7 +130,7 @@ const Code = (() => {
   // What a session's top bar and panel show.
   function chromeOf(s) {
     return JSON.stringify([s.title, s.running, s.agent, s.guard?.violation, s.guard?.telemetry_ok, s.unmatched_inputs, s.account, s.colab, s.colab_available, s.drive, s.google, s.links, s.wake_paused,
-      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms]);
+      s.repos, s.project, s.cwd, s.declared, s.conversation, s.detail, s.alarms, s.screen?.background_jobs, s.screen?.timers]);
   }
 
   // ------------------------------------------------------------ sidebar
@@ -280,44 +280,92 @@ const Code = (() => {
   // you're writing survives the panel being drawn again, only for this session.
   const alarmDrafts = new Map();
   function alarmsCard(s, field) {
-    if (!alarmDrafts.has(s.id)) alarmDrafts.set(s.id, { text: "", minutes: "30", repeat: true });
+    if (!alarmDrafts.has(s.id)) alarmDrafts.set(s.id, { text: "", minutes: "30", repeat: true, repeats: "" });
     const d = alarmDrafts.get(s.id);
     const list = (s.alarms || []).filter((a) => a.state === "on" || a.note || a.fired || Date.now() / 1000 - a.created < 3600);
     const text = h("textarea", { rows: 2, "data-key": "alarm-text", placeholder: `What ${agentOf(s)} gets`, "aria-label": "The alarm's message",
       value: d.text, oninput: (e) => { d.text = e.target.value; } });
     const minutes = h("input", { type: "number", min: "1", max: "10080", step: "1", "data-key": "alarm-minutes", "aria-label": "Minutes",
       value: d.minutes, oninput: (e) => { d.minutes = e.target.value; } });
-    const repeat = h("input", { type: "checkbox", "data-key": "alarm-repeat", checked: d.repeat || null, onchange: (e) => { d.repeat = e.target.checked; } });
+    const repeats = h("input", { type: "number", min: "1", max: "10000", step: "1", placeholder: "∞",
+      "data-key": "alarm-repeats", "aria-label": "Number of times to fire (blank for unlimited)",
+      title: "Total times to fire; leave blank to repeat until turned off",
+      disabled: !d.repeat || null, value: d.repeats, oninput: (e) => { d.repeats = e.target.value; } });
+    const repeat = h("input", { type: "checkbox", "data-key": "alarm-repeat", checked: d.repeat || null, onchange: (e) => {
+      d.repeat = e.target.checked;
+      repeats.disabled = !d.repeat;
+    } });
     const set = h("button", { class: "small primary", disabled: !s.running || null, onclick: async (ev) => {
       const btn = ev.currentTarget;
       const n = Number(d.minutes);
+      const rawRepeats = d.repeat ? d.repeats.trim() : "";
+      let count = null;
+      if (rawRepeats !== "") {
+        const parsed = Number(rawRepeats);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10000) {
+          fail(new Error("Repeat count must be a whole number between 1 and 10000 (or blank for unlimited)"));
+          return;
+        }
+        count = parsed;
+      }
       btn.disabled = true;
       try {
-        await request({ type: "alarm", text: d.text, minutes: n, recurring: d.repeat });
+        const payload = { type: "alarm", text: d.text, minutes: n, recurring: d.repeat };
+        if (count !== null) payload.repeats = count;
+        await request(payload);
         d.text = "";
-        toast(d.repeat ? `Alarm set: every ${fmtMinutes(n * 60)}` : `Alarm set: once, in ${fmtMinutes(n * 60)}`);
+        toast(!d.repeat || count === 1 ? `Alarm set: once, in ${fmtMinutes(n * 60)}`
+          : count !== null ? `Alarm set: every ${fmtMinutes(n * 60)}, ${count} times`
+          : `Alarm set: every ${fmtMinutes(n * 60)}`);
       } catch (e) { fail(e); } finally { btn.disabled = false; }
     } }, icon("alarm"), "Set alarm");
     return h("div", { class: "card alarms" },
       field("Alarms"),
-      h("p", { class: "help", style: "margin:0 0 8px" }, `A message of yours ${agentOf(s)} gets after the minutes you set, and again each time if it repeats, while the session runs (even while it works). It starts with “[Automatic alarm from Jardin, set by the user …; not typed just now]”, and the input log has it as an alarm you set.`),
+      h("p", { class: "help", style: "margin:0 0 8px" }, `A message of yours ${agentOf(s)} gets after the minutes you set, and again each time if it repeats (a set number of times, or until turned off), while the session runs (even while it works). It starts with “[Automatic alarm from Jardin, set by the user …; not typed just now]”, and the input log has it as an alarm you set.`),
       list.length ? h("ul", { class: "alarm-list" }, list.map((a) => alarmRow(s, a))) : null,
       text,
       h("div", { class: "alarm-when" },
         h("label", {}, "After", minutes, "min"),
         h("label", { class: "alarm-repeat" }, repeat, "Repeat"),
+        h("label", { class: "alarm-repeats" }, repeats, "×"),
         h("span", { class: "grow" }), set),
-      s.running ? null : h("p", { class: "help", style: "margin:6px 0 0" }, "Start the session to set one."));
+      s.running ? null : h("p", { class: "help", style: "margin:6px 0 0" }, "Start the session to set one."),
+      agentTimersList(s),
+      bgJobsList(s));
+  }
+
+  function agentTimersList(s) {
+    const timers = s.screen?.timers;
+    if (!s.running || !Array.isArray(timers) || !timers.length) return null;
+    const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return h("div", { style: "margin-top:10px" },
+      h("div", { class: "help", style: "margin-bottom:4px" }, "Agent timers (one-shot, set by pi)"),
+      h("ul", { class: "alarm-list" }, timers.map((t) => h("li", { class: "alarm on" },
+        h("div", { class: "alarm-text" }, icon("alarm"), h("span", {}, t.message || t.label || t.id)),
+        h("div", { class: "help" }, [t.id, t.label || null, t.fireAt ? `fires at ${at(t.fireAt)}` : null].filter(Boolean).join(" · "))))));
+  }
+
+  function bgJobsList(s) {
+    const jobs = s.screen?.background_jobs;
+    if (!s.running || !Array.isArray(jobs) || !jobs.length) return null;
+    return h("div", { style: "margin-top:10px" },
+      h("div", { class: "help", style: "margin-bottom:4px" }, "Running background jobs"),
+      h("ul", { class: "alarm-list" }, jobs.map((j) => h("li", { class: "alarm on" },
+        h("div", { class: "alarm-text" }, h("span", { class: "spinner" }), h("span", {}, `${j.tool}${j.label ? ` — ${j.label}` : j.args ? `: ${j.args}` : ""}`)),
+        h("div", { class: "help" }, [j.id, j.promoted ? "auto-backgrounded" : "background"].join(" · "))))));
   }
 
   function alarmRow(s, a) {
     const at = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const state = a.state === "on" ? (a.next_at ? `next at ${at(a.next_at)}` : "on")
       : { off: "turned off", done: "sent", missed: "missed", refused: "turned off" }[a.state] || a.state;
+    const sched = !a.recurring ? `once, ${fmtMinutes(a.every)} after it was set`
+      : a.max_fires ? `every ${fmtMinutes(a.every)}, ${a.max_fires}×`
+      : `every ${fmtMinutes(a.every)}`;
+    const sent = a.fired ? `sent ${a.max_fires ? `${a.fired}/${a.max_fires}` : a.fired}×${a.last_at ? `, last at ${at(a.last_at)}` : ""}` : null;
     return h("li", { class: `alarm ${a.state}` },
       h("div", { class: "alarm-text" }, icon("alarm"), h("span", {}, a.text)),
-      h("div", { class: "help" }, [a.recurring ? `every ${fmtMinutes(a.every)}` : `once, ${fmtMinutes(a.every)} after it was set`, state,
-        a.fired ? `sent ${a.fired}×${a.last_at ? `, last at ${at(a.last_at)}` : ""}` : null].filter(Boolean).join(" · ")),
+      h("div", { class: "help" }, [sched, state, sent].filter(Boolean).join(" · ")),
       a.note ? h("div", { class: "help alarm-note" }, a.note) : null,
       a.state === "on" ? h("button", { class: "small", onclick: async (ev) => {
         ev.currentTarget.disabled = true;

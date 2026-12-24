@@ -928,6 +928,8 @@ button.icon.small-icon svg { width: 16px; height: 16px; }
 .alarm-when { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12.5px; flex-wrap: wrap; }
 .alarm-when label { display: inline-flex; align-items: center; gap: 6px; }
 .alarm-when input[type=number] { width: 4.5em; }
+.alarm-when .alarm-repeats input[type=number] { width: 4em; }
+.alarm-when .alarm-repeats input[type=number]:disabled { opacity: 0.45; }
 .alarm-when .grow { flex: 1; }
 .alarm-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 0; }
 .alarm-list li { padding: 7px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }

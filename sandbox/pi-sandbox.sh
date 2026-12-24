@@ -76,6 +76,7 @@ args=(
   --bind "$st/pi-live" /run/pi-live
   --ro-bind "$PI_LIVE_EXT" /run/jardin/pi_live.ts
   --ro-bind @piImages@ /run/jardin/pi_images.ts
+  --ro-bind "${PI_BACKGROUND_EXT:-@piBackground@}" /run/jardin/pi_background.ts
 )
 # /tmp: the session's own host folder while it runs (the server puts dropped files there), else
 # a tmpfs as before (the sign-in terminal and tests that start the launcher directly).
@@ -177,4 +178,4 @@ done
 # through the gated connector, never a new listener on the host.
 if [ "${#forward[@]}" -eq 0 ]; then forward+=(-T none); fi
 exec pasta --config-net --quiet --no-map-gw -t none -u none -U none "${dns_opts[@]}" "${forward[@]}" -- \
-  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts -e /run/jardin/pi_images.ts "${ext[@]}" "$@"
+  bwrap "${args[@]}" -- "${JARDIN_PI_BIN:-pi}" -e /run/jardin/pi_live.ts -e /run/jardin/pi_images.ts -e /run/jardin/pi_background.ts "${ext[@]}" "$@"

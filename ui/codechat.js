@@ -641,6 +641,8 @@ const CodeChat = (() => {
     if (k.kind === "compaction") return k.entry.kind === "branch" ? "Summarised the branch left behind" : "Summarised the conversation so far";
     if (k.kind === "error") return k.aborted ? "Stopped" : `${agent()} reported an error`;
     if (k.kind === "notice" && sessionMessage(k.entry)) return `A message from “${sessionMessage(k.entry).from}”`;
+    if (k.kind === "notice" && bgJobMessage(k.entry)) return bgJobMessage(k.entry).summary;
+    if (k.kind === "notice" && agentTimerMessage(k.entry)) return `Agent timer: ${firstLine(agentTimerMessage(k.entry).body)}`;
     if (k.kind === "notice") return k.entry.what === "model" ? `Model: ${k.entry.text}` : k.entry.what === "thinking" ? `Thinking level: ${k.entry.text}`
       : (k.entry.title || `A notice from ${agent()}`);
     return "Working";
@@ -652,6 +654,27 @@ const CodeChat = (() => {
     const m = /^Message from the session "([^"]*)" \(session ([0-9a-f]{8})\)/.exec(e.text || "");
     const at = (e.text || "").indexOf("\n\n");
     return { from: m ? m[1] : "another session", sid: m ? m[2] : null, text: at >= 0 ? e.text.slice(at + 2) : e.text || "" };
+  }
+
+  // A finished background tool job (agents/pi_background.ts).
+  function bgJobMessage(e) {
+    if (e.what !== "custom" || e.title !== "jardin-bg-job") return null;
+    const raw = e.text || "";
+    const at = raw.indexOf("\n\n");
+    const head = (at >= 0 ? raw.slice(0, at) : firstLine(raw)).replace(/^\[|\]$/g, "");
+    const body = at >= 0 ? raw.slice(at + 2) : raw;
+    const failed = /\bfailed\b/i.test(head);
+    return { head, summary: head || "Background job finished", body, failed };
+  }
+
+  // A one-shot timer set by pi itself (agents/pi_background.ts).
+  function agentTimerMessage(e) {
+    if (e.what !== "custom" || e.title !== "jardin-agent-timer") return null;
+    const raw = e.text || "";
+    const at = raw.indexOf("\n\n");
+    const head = at >= 0 ? raw.slice(0, at) : "";
+    const body = at >= 0 ? raw.slice(at + 2) : raw;
+    return { head, body };
   }
 
   // One row of the work: a line, and what it did when opened (built when first opened).
@@ -676,6 +699,12 @@ const CodeChat = (() => {
     } else if (i.kind === "notice" && sessionMessage(e)) {
       const m = sessionMessage(e);
       n = row(e.id, false, "chat", "Message", `from “${m.from}”: ${firstLine(m.text)}`, () => h("pre", { class: "cc-pre" }, m.text));
+    } else if (i.kind === "notice" && bgJobMessage(e)) {
+      const m = bgJobMessage(e);
+      n = row(e.id, false, "tune", "Background job", m.head, () => h("pre", { class: "cc-pre" }, m.body), m.failed ? "bad" : "");
+    } else if (i.kind === "notice" && agentTimerMessage(e)) {
+      const m = agentTimerMessage(e);
+      n = row(e.id, false, "alarm", "Agent timer", firstLine(m.body), () => h("pre", { class: "cc-pre" }, e.text));
     } else if (i.kind === "notice") {
       const verb = { task: "Background task", model: "Model", thinking: "Thinking level", custom: "Extension" }[e.what] || "Notice";
       n = row(e.id, e.busy, "spark", verb, e.what === "model" || e.what === "thinking" ? e.text : (e.title || firstLine(e.text)),

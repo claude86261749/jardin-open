@@ -153,12 +153,14 @@ fn world() -> World {
     std::fs::write(root.join("pi_live.ts"), "// the extension").unwrap();
     std::fs::write(root.join("pi_sessions.ts"), "// connected sessions").unwrap();
     std::fs::write(root.join("pi_exa.ts"), "// exa search").unwrap();
+    std::fs::write(root.join("pi_background.ts"), "// background tools").unwrap();
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
         pi_google_ext: root.join("pi_google.ts"),
         pi_sessions_ext: root.join("pi_sessions.ts"),
         pi_exa_ext: root.join("pi_exa.ts"),
+        pi_background_ext: root.join("pi_background.ts"),
         project_roots: vec![data.join("projects")],
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
@@ -710,15 +712,18 @@ async fn alarms_type_what_you_set_at_your_times() {
         )
     };
 
-    // Refused: no message, too soon or too far, another kind of input, another session.
-    assert!(code.set_alarm(set("  "), 2.0, true).is_err());
-    assert!(code.set_alarm(set("x"), 0.5, true).is_err());
-    assert!(code.set_alarm(set("x"), 8.0 * 86400.0, true).is_err());
+    // Refused: no message, too soon or too far, bad repeat count, another kind of input, another session.
+    assert!(code.set_alarm(set("  "), 2.0, true, None).is_err());
+    assert!(code.set_alarm(set("x"), 0.5, true, None).is_err());
+    assert!(code.set_alarm(set("x"), 8.0 * 86400.0, true, None).is_err());
+    assert!(code.set_alarm(set("x"), 2.0, true, Some(0)).is_err());
+    assert!(code.set_alarm(set("x"), 2.0, true, Some(10_001)).is_err());
     assert!(
         code.set_alarm(
             minter().mint(&sid, InputClass::Message, b"x".to_vec(), "ui-test"),
             2.0,
-            true
+            true,
+            None,
         )
         .is_err()
     );
@@ -726,14 +731,15 @@ async fn alarms_type_what_you_set_at_your_times() {
         code.set_alarm(
             minter().mint("ffffffff", InputClass::AlarmSet, b"x".to_vec(), "ui-test"),
             2.0,
-            true
+            true,
+            None,
         )
         .is_err()
     );
 
     // A recurring alarm: pi gets the preamble and the message, again and again; each firing is
     // in the ledger, pointing at the line that set it, and none is taken for input nobody sent.
-    let a = code.set_alarm(set("check the build"), 2.0, true).unwrap();
+    let a = code.set_alarm(set("check the build"), 2.0, true, None).unwrap();
     let aid = a["id"].as_str().unwrap().to_string();
     assert_eq!(
         (a["state"].as_str(), a["recurring"].as_bool()),
@@ -780,7 +786,7 @@ async fn alarms_type_what_you_set_at_your_times() {
     assert!(code.alarm_off(&sid, "nosuchid").is_err());
 
     // Once: it fires one time, then it's done.
-    let once = code.set_alarm(set("once only"), 1.0, false).unwrap();
+    let once = code.set_alarm(set("once only"), 1.0, false, None).unwrap();
     until(10, "the one-time alarm", || {
         alarm_texts(&folder)
             .iter()
@@ -808,8 +814,43 @@ async fn alarms_type_what_you_set_at_your_times() {
         (Some("done"), Some(1))
     );
 
+    // Bounded repeat count: fires exactly 2 times, then stops as done.
+    let twice = code.set_alarm(set("twice only"), 1.0, true, Some(2)).unwrap();
+    assert_eq!(
+        (twice["recurring"].as_bool(), twice["max_fires"].as_u64()),
+        (Some(true), Some(2))
+    );
+    until(12, "two firings of bounded alarm", || {
+        let count = alarm_texts(&folder)
+            .iter()
+            .filter(|t| t.ends_with("; repeats every 1 seconds, 2 times; not typed just now] twice only"))
+            .count();
+        (count >= 2).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        alarm_texts(&folder)
+            .iter()
+            .filter(|t| t.ends_with("] twice only"))
+            .count(),
+        2,
+        "bounded alarm stops after its repeat count"
+    );
+    let alarms = code.summary(&sid).unwrap()["alarms"].clone();
+    let tw = alarms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == twice["id"])
+        .unwrap();
+    assert_eq!(
+        (tw["state"].as_str(), tw["fired"].as_i64(), tw["max_fires"].as_u64()),
+        (Some("done"), Some(2), Some(2))
+    );
+
     // Its line in the ledger changed: the alarm is turned off, and types nothing.
-    let tampered = code.set_alarm(set("original words"), 3.0, true).unwrap();
+    let tampered = code.set_alarm(set("original words"), 3.0, true, None).unwrap();
     let path = folder.join("inputs.jsonl");
     let text = std::fs::read_to_string(&path)
         .unwrap()
@@ -840,10 +881,10 @@ async fn alarms_type_what_you_set_at_your_times() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let later = code.set_alarm(set("while stopped"), 2.0, true).unwrap();
+    let later = code.set_alarm(set("while stopped"), 2.0, true, None).unwrap();
     code.stop(&sid, "Stopped by you").await;
     assert!(
-        code.set_alarm(set("x"), 2.0, true).is_err(),
+        code.set_alarm(set("x"), 2.0, true, None).is_err(),
         "set only while it runs"
     );
     tokio::time::sleep(Duration::from_secs(5)).await;

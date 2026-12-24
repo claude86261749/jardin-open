@@ -80,6 +80,8 @@ pub fn migrate(db: &Db) -> anyhow::Result<()> {
             // 7: a project's folder can be under one of the configured project roots
             // (JARDIN_PROJECT_ROOTS, e.g. a second disk); empty means the default root.
             Step::Code(|tx| ensure_column(tx, "code_projects", "root", "text not null default ''")),
+            // 8: an alarm may repeat a fixed number of times (null: unlimited when recurring, once when not).
+            Step::Code(|tx| ensure_column(tx, "code_alarms", "max_fires", "integer")),
         ],
     )?;
     // Sessions that were running when the server stopped are stopped now: nothing restarts on

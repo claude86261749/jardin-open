@@ -138,6 +138,7 @@
           piPath = pkgs.lib.makeBinPath (piTools pkgs); nixpkgs = "${pkgs.path}";
           piForward = "${./agents/pi_forward.ts}";
           piImages = "${./agents/pi_images.ts}";
+          piBackground = "${./agents/pi_background.ts}";
         } ./sandbox/pi-sandbox.sh;
       };
 
@@ -182,6 +183,7 @@
               export JARDIN_PI_GOOGLE_EXT="''${JARDIN_PI_GOOGLE_EXT:-$agents/pi_google.ts}"
               export JARDIN_PI_SESSIONS_EXT="''${JARDIN_PI_SESSIONS_EXT:-$agents/pi_sessions.ts}"
               export JARDIN_PI_EXA_EXT="''${JARDIN_PI_EXA_EXT:-$agents/pi_exa.ts}"
+              export JARDIN_PI_BACKGROUND_EXT="''${JARDIN_PI_BACKGROUND_EXT:-$agents/pi_background.ts}"
               exec ${server}/bin/jardin "$@"
             '';
           };

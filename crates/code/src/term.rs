@@ -350,6 +350,7 @@ impl Term {
         input: HumanInput,
         every: f64,
         recurring: bool,
+        max_fires: Option<u32>,
     ) -> anyhow::Result<AlarmGrant> {
         if input.session() != self.sid {
             anyhow::bail!("that input is for another session");
@@ -358,7 +359,7 @@ impl Term {
             .ledger
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set_alarm(input, every, recurring)?;
+            .set_alarm(input, every, recurring, max_fires)?;
         tracing::debug!(session = %self.sid, seq = entry.seq, "alarm set");
         Ok(grant)
     }

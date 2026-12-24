@@ -108,5 +108,14 @@ export default function (pi: any) {
     s.tools = s.tools.filter((t: any) => t.id !== e.toolCallId);
     write(true);
   });
-  pi.on("session_shutdown", async () => { s.state = "idle"; s.message = null; s.tools = []; write(true); });
+  pi.events?.on?.("jardin:background_state", (data: any) => {
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+    const timers = Array.isArray(data?.timers) ? data.timers : [];
+    if (jobs.length) s.backgroundJobs = jobs;
+    else delete s.backgroundJobs;
+    if (timers.length) s.timers = timers;
+    else delete s.timers;
+    write(true);
+  });
+  pi.on("session_shutdown", async () => { s.state = "idle"; s.message = null; s.tools = []; delete s.backgroundJobs; delete s.timers; write(true); });
 }
