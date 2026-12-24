@@ -15,7 +15,7 @@ fs.writeFileSync(model, `
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 export default function (pi: any) {
   const f = fauxProvider({ provider: "faux", models: [{ id: "test" }] });
-  f.setResponses([...[3000, 3001, 3002, 70000].map(port => fauxAssistantMessage([fauxToolCall("forward", { port })], { stopReason: "toolUse" })), fauxAssistantMessage("done")]);
+  f.setResponses([...[3000, 3003, 3001, 3002, 70000].map(port => fauxAssistantMessage([fauxToolCall("forward", { port })], { stopReason: "toolUse" })), fauxAssistantMessage("done")]);
   pi.registerProvider(f.provider);
 }`);
 const seen = [];
@@ -24,8 +24,10 @@ const broker = net.createServer((c) => {
     const req = JSON.parse(b);
     seen.push(req);
     if (req.port === 3002) return c.end();
-    c.end(JSON.stringify(req.port === 3000 ? { ok: true, url: "https://forward3.example.test/" }
-      : { ok: false, why: "All forward addresses are in use" }) + "\n");
+    const reply = req.port === 3000 ? { ok: true, url: "https://forward3.example.test/" }
+      : req.port === 3003 ? { ok: true, url: "https://example.test/fwd/forward2/" }
+      : { ok: false, why: "All forward addresses are in use" };
+    c.end(JSON.stringify(reply) + "\n");
   });
 });
 (async () => {
@@ -38,10 +40,11 @@ const broker = net.createServer((c) => {
   pi.stdout.on("data", chunk => { out += chunk; });
   assert.equal(await new Promise(resolve => pi.on("close", resolve)), 0);
   const events = out.trim().split("\n").map(l => JSON.parse(l)).filter(e => e.type === "tool_execution_end");
-  assert.deepEqual(seen, [3000, 3001, 3002].map(port => ({ port })));
-  assert.deepEqual(events.map(e => e.isError), [false, true, true, true]);
-  assert.match(events[0].result.content[0].text, /https:\/\/forward3.example.test\//);
-  assert.match(events[1].result.content[0].text, /in use/);
-  assert.match(events[2].result.content[0].text, /not confirmed/);
-  console.log("ok  Pi forward success, capacity, disconnect and validation");
+  assert.deepEqual(seen, [3000, 3003, 3001, 3002].map(port => ({ port })));
+  assert.deepEqual(events.map(e => e.isError), [false, false, true, true, true]);
+  assert.match(events[0].result.content[0].text, /https:\/\/forward3\.example\.test\//);
+  assert.match(events[1].result.content[0].text, /https:\/\/example\.test\/fwd\/forward2\//);
+  assert.match(events[2].result.content[0].text, /in use/);
+  assert.match(events[3].result.content[0].text, /not confirmed/);
+  console.log("ok  Pi forward success (subdomain + same-origin), capacity, disconnect and validation");
 })().finally(() => { broker.close(); fs.rmSync(tmp, { force: true, recursive: true }); });

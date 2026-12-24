@@ -19,7 +19,7 @@ function register(path: string, port: number, signal?: AbortSignal): Promise<str
       try {
         const r = JSON.parse(data);
         if (r.ok === false && typeof r.why === "string") return reject(new Error(`Forward failed: ${r.why}`));
-        if (r.ok === true && typeof r.url === "string" && /^https:\/\/forward[0-5]\.[a-z0-9.-]+\/$/i.test(r.url)) return resolve(r.url);
+        if (r.ok === true && typeof r.url === "string" && /^https:\/\/(forward[0-5]\.[a-z0-9.-]+|[a-z0-9.-]+\/fwd\/forward[0-5])\/$/i.test(r.url)) return resolve(r.url);
       } catch { /* not a broker reply */ }
       reject(new Error("Forward not confirmed: invalid broker response"));
     });
