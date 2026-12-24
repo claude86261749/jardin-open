@@ -16,14 +16,22 @@
 </script>
 <title>Jardin</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23c8a548' d='M12 2c.4 4.9 5.1 9.6 10 10-4.9.4-9.6 5.1-10 10-.4-4.9-5.1-9.6-10-10 4.9-.4 9.6-5.1 10-10z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="static/katex/katex.min.css">
-<link rel="stylesheet" href="static/xterm/xterm.css">
 <link rel="preload" href="static/fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="static/tokens.css">
 <link rel="stylesheet" href="static/app.css">
 </head>
 <body>
 <div id="app">
+<script>
+  // Hide the settings panel before first paint on narrow screens (or when hidden by preference),
+  // avoiding a flash over the screen on phone loads.
+  (function () {
+    var hidden = null; try { hidden = JSON.parse(localStorage.getItem("settingsHidden")); } catch (e) {}
+    if (window.innerWidth <= 780 || (hidden !== null ? hidden : window.innerWidth <= 1180)) {
+      document.getElementById("app").classList.add("no-settings");
+    }
+  })();
+</script>
   <aside id="sidebar" aria-label="Chats">
     <div class="side-head">
       <a class="brand" href="#new" title="Jardin">
@@ -66,11 +74,8 @@
 <div id="scene" aria-hidden="true"><i class="blue"></i><i class="green"></i></div>
 <div id="modal-root"></div>
 <div id="toasts" aria-live="polite"></div>
-<script src="static/katex/katex.min.js"></script>
 <script src="static/md.js"></script>
 <script src="static/app.js"></script>
-<script src="static/xterm/xterm.js"></script>
-<script src="static/xterm/addon-fit.js"></script>
 <script src="static/codechat.js"></script>
 <script src="static/code.js"></script>
 <script>

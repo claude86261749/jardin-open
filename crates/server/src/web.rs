@@ -72,7 +72,16 @@ pub async fn guard(State(w): State<Web>, req: Request, next: Next) -> Response {
     let hs = res.headers_mut();
     hs.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     hs.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    if path.starts_with("/static/") {
+    if path.starts_with("/static/katex/")
+        || path.starts_with("/static/xterm/")
+        || path.starts_with("/static/fonts/")
+    {
+        // Vendored libraries and fonts rarely change; avoid revalidation round-trips on slow links.
+        hs.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    } else if path.starts_with("/static/") {
         // The UI's files are small: have the browser check for a newer one every time, so an
         // update never leaves an old script running against a new server.
         hs.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
@@ -224,12 +233,23 @@ async fn ws_ui(State(w): State<Web>, up: WebSocketUpgrade) -> Response {
     })
 }
 
-async fn ws_term(State(w): State<Web>, Path(sid): Path<String>, up: WebSocketUpgrade) -> Response {
+#[derive(Deserialize)]
+struct TermWsQuery {
+    pty: Option<u8>,
+}
+
+async fn ws_term(
+    State(w): State<Web>,
+    Path(sid): Path<String>,
+    Query(q): Query<TermWsQuery>,
+    up: WebSocketUpgrade,
+) -> Response {
     if !w.term.exists(&sid) {
         return ApiError::not_found("No such session").into_response();
     }
     let term = w.term.clone();
-    up.on_upgrade(move |socket| term.serve(socket, sid))
+    let want_pty = q.pty != Some(0);
+    up.on_upgrade(move |socket| term.serve(socket, sid, want_pty))
 }
 
 #[derive(Deserialize)]

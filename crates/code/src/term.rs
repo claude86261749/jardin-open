@@ -14,9 +14,14 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// How long a chat/alarm write waits for the agent's PTY to accept it before giving up.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(6);
+/// Write chunk size so a cancelled/timed-out large message stops before sending Enter.
+const WRITE_CHUNK: usize = 4096;
 
 use jardin_agents::AnyConversation;
 use jardin_provenance::{AlarmGrant, AlarmInput, HumanInput, InputClass, Ledger};
@@ -37,6 +42,7 @@ enum Job {
 }
 
 type Reply = oneshot::Sender<std::io::Result<Vec<u8>>>;
+type WriteReq = (Job, Arc<AtomicBool>, Reply);
 
 /// How the agent is started.
 pub struct Spawn {
@@ -69,7 +75,7 @@ pub struct Term {
     output: broadcast::Sender<Arc<Vec<u8>>>,
     events: broadcast::Sender<Arc<Value>>,
     pub state: Mutex<Value>,
-    writer: std::sync::mpsc::Sender<(Job, Reply)>,
+    writer: std::sync::mpsc::Sender<WriteReq>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     pid: Option<u32>,
     exit: watch::Receiver<Option<Option<i32>>>,
@@ -122,22 +128,56 @@ impl Term {
                 let _ = exit_tx.send(Some(code));
             })?;
 
-        let (writer, jobs) = std::sync::mpsc::channel::<(Job, Reply)>();
+        let (writer, jobs) = std::sync::mpsc::channel::<WriteReq>();
         std::thread::Builder::new()
             .name(format!("write-{sid}"))
             .spawn(move || {
-                for (job, reply) in jobs {
+                let write_chunked = |out: &mut Box<dyn Write + Send>,
+                                     bytes: &[u8],
+                                     cancelled: &AtomicBool|
+                 -> std::io::Result<bool> {
+                    for chunk in bytes.chunks(WRITE_CHUNK) {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Ok(false);
+                        }
+                        out.write_all(chunk)?;
+                    }
+                    out.flush()?;
+                    Ok(!cancelled.load(Ordering::Acquire))
+                };
+                for (job, cancelled, reply) in jobs {
+                    if cancelled.load(Ordering::Acquire) {
+                        let _ = reply.send(Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "write timed out before starting",
+                        )));
+                        continue;
+                    }
                     let r = (|| -> std::io::Result<Vec<u8>> {
                         match job {
                             Job::Raw(b) => {
-                                out.write_all(&b)?;
-                                out.flush()?;
+                                if !write_chunked(&mut out, &b, &cancelled)? {
+                                    return Err(std::io::Error::new(
+                                        std::io::ErrorKind::TimedOut,
+                                        "write timed out",
+                                    ));
+                                }
                                 Ok(b)
                             }
                             Job::Message(b) => {
-                                out.write_all(&b)?;
-                                out.flush()?;
+                                if !write_chunked(&mut out, &b, &cancelled)? {
+                                    return Err(std::io::Error::new(
+                                        std::io::ErrorKind::TimedOut,
+                                        "write timed out before Enter",
+                                    ));
+                                }
                                 std::thread::sleep(Duration::from_millis(50));
+                                if cancelled.load(Ordering::Acquire) {
+                                    return Err(std::io::Error::new(
+                                        std::io::ErrorKind::TimedOut,
+                                        "write timed out before Enter",
+                                    ));
+                                }
                                 out.write_all(b"\r")?;
                                 out.flush()?;
                                 let mut all = b;
@@ -147,6 +187,12 @@ impl Term {
                             Job::Keys(keys) => {
                                 let mut all = Vec::new();
                                 for (i, k) in keys.iter().enumerate() {
+                                    if cancelled.load(Ordering::Acquire) {
+                                        return Err(std::io::Error::new(
+                                            std::io::ErrorKind::TimedOut,
+                                            "write timed out",
+                                        ));
+                                    }
                                     if i > 0 {
                                         std::thread::sleep(Duration::from_millis(30));
                                     }
@@ -327,13 +373,20 @@ impl Term {
             Written::Message(bytes) => Job::Message(bytes),
             Written::Keys(keys) => Job::Keys(keys),
         };
+        let cancelled = Arc::new(AtomicBool::new(false));
         let (tx, rx) = oneshot::channel();
         self.writer
-            .send((job, tx))
+            .send((job, cancelled.clone(), tx))
             .map_err(|_| anyhow::anyhow!("The session isn't running"))?;
-        let written = rx
-            .await
-            .map_err(|_| anyhow::anyhow!("The session isn't running"))??;
+        let written = match tokio::time::timeout(WRITE_TIMEOUT, rx).await {
+            Ok(res) => res.map_err(|_| anyhow::anyhow!("The session isn't running"))??,
+            Err(_) => {
+                cancelled.store(true, Ordering::Release);
+                anyhow::bail!(
+                    "The agent isn't reading its terminal right now — check the conversation before resending"
+                );
+            }
+        };
         let entry = self
             .ledger
             .lock()
@@ -374,13 +427,18 @@ impl Term {
         let Written::Message(bytes) = how else {
             anyhow::bail!("an alarm is written as a message");
         };
+        let cancelled = Arc::new(AtomicBool::new(false));
         let (tx, rx) = oneshot::channel();
         self.writer
-            .send((Job::Message(bytes), tx))
+            .send((Job::Message(bytes), cancelled.clone(), tx))
             .map_err(|_| anyhow::anyhow!("The session isn't running"))?;
-        let written = rx
-            .await
-            .map_err(|_| anyhow::anyhow!("The session isn't running"))??;
+        let written = match tokio::time::timeout(WRITE_TIMEOUT, rx).await {
+            Ok(res) => res.map_err(|_| anyhow::anyhow!("The session isn't running"))??,
+            Err(_) => {
+                cancelled.store(true, Ordering::Release);
+                anyhow::bail!("The agent isn't reading its terminal right now");
+            }
+        };
         let entry = self
             .ledger
             .lock()

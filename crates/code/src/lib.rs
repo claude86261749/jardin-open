@@ -278,6 +278,16 @@ impl Code {
             me: me.clone(),
         });
         code.migrate_old_signin()?;
+        // Pre-hash the agy binary off the request path so the first GET /api/code doesn't stall.
+        if code.opts.agy_bin.as_ref().is_some_and(|p| p.is_file()) {
+            let warm = code.clone();
+            let _ = std::thread::Builder::new()
+                .name("agy-hash".into())
+                .spawn(move || {
+                    let v = warm.agy();
+                    warm.ui.send(json!({"type": "code_agy", "agy": v}));
+                });
+        }
         Ok(code)
     }
 
@@ -363,8 +373,7 @@ impl Code {
 
     /// The agy this server would run, and whether the guard was checked against it.
     pub fn agy(&self) -> Value {
-        let mut c = lock(&self.agy_check);
-        if let Some(v) = c.as_ref() {
+        if let Some(v) = lock(&self.agy_check).as_ref() {
             return v.clone();
         }
         let path = self.opts.agy_bin.clone().filter(|p| p.is_file());
@@ -392,8 +401,26 @@ impl Code {
             "version": version, "verified": version.is_some(), "sha256": sha,
             "sandbox": which::which(&self.opts.agy_launcher).ok().map(|p| p.to_string_lossy().into_owned()),
         });
-        *c = Some(v.clone());
+        *lock(&self.agy_check) = Some(v.clone());
         v
+    }
+
+    /// Non-blocking agy status for `overview()`: returns the verified result once the startup
+    /// hash finishes, or a lightweight placeholder while it is still computing so `GET /api/code`
+    /// never stalls cold page loads for seconds.
+    fn agy_for_overview(&self) -> Value {
+        if let Some(v) = lock(&self.agy_check).as_ref() {
+            return v.clone();
+        }
+        let path = self.opts.agy_bin.clone().filter(|p| p.is_file());
+        if path.is_none() {
+            return self.agy();
+        }
+        json!({
+            "path": path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            "version": null, "verified": false, "checking": true, "sha256": null,
+            "sandbox": which::which(&self.opts.agy_launcher).ok().map(|p| p.to_string_lossy().into_owned()),
+        })
     }
 
     pub fn pi(&self) -> Value {
@@ -550,7 +577,7 @@ impl Code {
             "exa_configured": self.exa_configured(),
             "default_account": self.accounts.default_account(Kind::Agy),
             "default_account_pi": self.accounts.default_account(Kind::Pi),
-            "agy": self.agy(), "pi": self.pi(),
+            "agy": self.agy_for_overview(), "pi": self.pi(),
             "colab_available": self.accounts.colab_file(None).is_file(),
             "running": self.running_sessions(), "max_running": self.max_running(),
         })
@@ -2519,6 +2546,10 @@ impl Code {
 
     /// A terminal client that just came: what it needs first, and the streams to follow.
     pub fn attach_client(&self, sid: &str) -> Option<ClientFeed> {
+        self.attach_client_opts(sid, true)
+    }
+
+    pub fn attach_client_opts(&self, sid: &str, with_scrollback: bool) -> Option<ClientFeed> {
         let t = self.term(sid)?;
         t.clients.fetch_add(1, Ordering::Relaxed);
         let output = t.subscribe_output();
@@ -2533,11 +2564,19 @@ impl Code {
         Some(ClientFeed {
             state: lock(&t.state).clone(),
             guard: (sid == "account").then(|| self.guard_state(sid)),
-            scrollback: t.scrollback(),
+            scrollback: if with_scrollback {
+                t.scrollback()
+            } else {
+                Vec::new()
+            },
             output,
             events,
             steps,
         })
+    }
+
+    pub fn scrollback(&self, sid: &str) -> Vec<u8> {
+        self.term(sid).map(|t| t.scrollback()).unwrap_or_default()
     }
 
     pub fn detach_client(&self, sid: &str) {

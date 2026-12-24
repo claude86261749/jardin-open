@@ -26,6 +26,7 @@ const Code = (() => {
   const C = {
     overview: null, sessions: new Map(), colab: null, google: null, github: null,
     term: null, fit: null, ws: null, sid: null, resizeObs: null, exit: null, termState: null, reqs: new Map(), reqSeq: 0,
+    ptyOn: false, ptyBuf: [], pingTimer: null, pongTimer: null, wsGen: 0,
     pane: store("code:pane") || "chat",
   };
   const VIEWS = new Set(["code", "colab", "project", "signin"]);
@@ -123,6 +124,9 @@ const Code = (() => {
     } else if (e.type === "github") {
       C.github = e.github;
       if ($(".modal.prefs") && store("prefsTab") === "code") showPrefsTab("code");
+    } else if (e.type === "code_agy") {
+      if (C.overview) C.overview.agy = e.agy;
+      if ($("#code-prefs")) showPrefsTab("code");
       if (S.view.kind === "project") rerender();
     }
   }
@@ -249,7 +253,8 @@ const Code = (() => {
     else if (v.kind === "code" && v.id) {
       const s = C.sessions.get(v.id);
       if (!s) return nodes.push(title("Session"));
-      const t = h("h1", { class: "title", title: "Rename", tabindex: "0", onclick: () => rename(s, t) }, s.title);
+      const t = h("h1", { class: "title", title: "Rename", tabindex: "0", onclick: () => rename(s, t),
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rename(s, t); } } }, s.title);
       nodes.push(t);
       // The rest is in the right column (sessionPanel), so the conversation keeps the height.
       // What needs you shows here as well: a stop by the guard, input this app didn't send.
@@ -1217,7 +1222,14 @@ const Code = (() => {
   // ------------------------------------------------------------ a session
   function viewSession(sid) {
     const s = C.sessions.get(sid);
-    if (!s) { fill($("#view"), h("div", { class: "page" }, h("p", { class: "help" }, "No such session."))); return; }
+    if (!s) {
+      fill($("#view"), h("div", { class: "page" },
+        h("p", { class: "help" }, "No such session."),
+        h("div", { class: "row", style: "gap:8px;flex-wrap:wrap" },
+          h("button", { class: "small", onclick: () => load().then(() => rerender()).catch(fail) }, "Retry"),
+          h("button", { class: "small", onclick: () => { location.hash = "#code"; } }, "Back to sessions"))));
+      return;
+    }
     const view = h("div", { class: "page code-page term-page" }, h("div", { class: "inner wide" },
       CodeChat.pane(sid, { send, request, showTerminal: () => setPane("terminal"), resume: () => startSession(C.sessions.get(sid) || s) }),
       h("div", { class: "term-box" }),
@@ -1238,7 +1250,8 @@ const Code = (() => {
     else showStopped(s);
   }
 
-  // Chat or terminal: the terminal stays connected underneath either way.
+  // Chat or terminal: the session WebSocket stays connected either way, while xterm.js and raw
+  // PTY output are attached only when the terminal pane is active.
   function setPane(k) {
     C.pane = k;
     store("code:pane", k);
@@ -1248,8 +1261,16 @@ const Code = (() => {
     page.dataset.pane = k;
     if (phone.matches) renderTopbar();
     else for (const b of $$(".pane-seg button")) { const on = b.dataset.pane === k; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
-    if (k === "terminal") requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); if (!TOUCH) C.term?.focus(); });
-    else requestAnimationFrame(() => { CodeChat.restore(); if (!TOUCH) $(".cc-composer textarea")?.focus({ preventScroll: true }); });
+    if (k === "terminal") {
+      if (C.sid && C.sid !== "account") {
+        ensureTermUi(C.sid, false);
+        setPtyStreaming(true);
+      }
+      requestAnimationFrame(() => { try { C.fit?.fit(); } catch { /* hidden */ } sendSize(); if (!TOUCH) C.term?.focus(); });
+    } else {
+      if (C.sid && C.sid !== "account") setPtyStreaming(false);
+      requestAnimationFrame(() => { CodeChat.restore(); if (!TOUCH) $(".cc-composer textarea")?.focus({ preventScroll: true }); });
+    }
   }
 
   function showStopped(s) {
@@ -1583,44 +1604,147 @@ const Code = (() => {
     return { cols: Math.max(40, Math.floor(w / 7.8)), rows: Math.max(10, Math.floor(hh / 17)) };
   }
 
+  let xtermLoading = null;
+  function loadXterm() {
+    if (window.Terminal && window.FitAddon) return Promise.resolve();
+    if (xtermLoading) return xtermLoading;
+    const loadScript = (src) => new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => resolve();
+      s.onerror = (e) => reject(e);
+      document.head.append(s);
+    });
+    if (!document.querySelector('link[href="static/xterm/xterm.css"]')) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "static/xterm/xterm.css";
+      document.head.append(link);
+    }
+    xtermLoading = loadScript("static/xterm/xterm.js")
+      .then(() => loadScript("static/xterm/addon-fit.js"))
+      .catch((e) => { xtermLoading = null; throw e; });
+    return xtermLoading;
+  }
+
+  function setPtyStreaming(on) {
+    if (C.ptyOn === on) return;
+    C.ptyOn = on;
+    if (!on) C.ptyBuf = [];
+    if (C.ws?.readyState === 1) C.ws.send(JSON.stringify({ type: "pty", on }));
+  }
+
+  function clearHeartbeat() {
+    clearInterval(C.pingTimer); C.pingTimer = null;
+    clearTimeout(C.pongTimer); C.pongTimer = null;
+  }
+
+  function noteWsActivity() {
+    if (C.pongTimer) { clearTimeout(C.pongTimer); C.pongTimer = null; }
+  }
+
+  function probeWs(timeoutMs = 4000) {
+    const ws = C.ws;
+    if (!ws || ws.readyState !== 1) return;
+    if (C.pongTimer) return; // probe already in flight
+    try { ws.send(JSON.stringify({ type: "ping", id: `p${++C.reqSeq}` })); } catch { return; }
+    C.pongTimer = setTimeout(() => {
+      C.pongTimer = null;
+      if (C.ws === ws) {
+        try { ws.close(); } catch { /* gone */ }
+        // On a half-open/blackholed TCP socket, ws.close() can wait for a peer Close frame
+        // that never arrives; drop and reconnect immediately.
+        ws.onclose?.();
+      }
+    }, timeoutMs);
+  }
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && C.ws?.readyState === 1) probeWs(3500); });
+  window.addEventListener("online", () => { if (C.ws?.readyState === 1) probeWs(3500); });
+
+  function ensureTermUi(sid, waitForStart = false) {
+    const box = $(".term-box");
+    if (!box) return;
+    if (C.term && C.sid === sid) return;
+    const gen = C.wsGen;
+    const init = () => {
+      if (C.sid !== sid || C.wsGen !== gen || C.term) return;
+      const curBox = $(".term-box");
+      if (!curBox || !window.Terminal || !window.FitAddon) return;
+      fill(curBox);
+      // minimumContrastRatio: whatever colours a program asks for (its own 24-bit ones too), xterm
+      // adjusts the text to at least 4.5:1 on its background (WCAG AA).
+      const term = new Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"), fontSize: 13,
+        cursorBlink: true, scrollback: 5000, allowProposedApi: false, theme: termTheme(), macOptionIsMeta: true, minimumContrastRatio: 4.5 });
+      const fit = new FitAddon.FitAddon();
+      term.loadAddon(fit);
+      term.open(curBox);
+      C.term = term; C.fit = fit;
+      try { fit.fit(); } catch { /* hidden */ }
+      const face = `13px ${term.options.fontFamily}`;
+      if (document.fonts && !document.fonts.check(face)) {
+        document.fonts.load(face).then(() => {
+          if (C.term !== term) return;
+          term.options.fontFamily = `${term.options.fontFamily}, monospace`;
+          try { fit.fit(); } catch { /* hidden */ }
+          sendSize();
+        }).catch(() => {});
+      }
+      if (waitForStart) {
+        term.write("\x1b[2mStart agy for the sign-in to see it here.\x1b[0m\r\n");
+        return;
+      }
+      for (const chunk of C.ptyBuf.splice(0)) term.write(chunk);
+      if (C.exit) term.write(`\r\n\x1b[2m[${C.exit.reason || "ended"}]\x1b[0m\r\n`);
+      term.onData((d) => send(d));
+      term.onBinary((d) => send(d));
+      C.resizeObs?.disconnect();
+      C.resizeObs = new ResizeObserver(() => { try { fit.fit(); } catch { return; } sendSize(); });
+      C.resizeObs.observe(curBox);
+      sendSize();
+      if (!TOUCH) setTimeout(() => {
+        if (C.term === term && (sid === "account" || C.pane === "terminal")) term.focus();
+      }, 50);
+    };
+    if (window.Terminal && window.FitAddon) { init(); return; }
+    fill(box, h("div", { class: "term-stopped" }, h("p", { class: "help" }, "Loading terminal…")));
+    loadXterm().then(init).catch((e) => fail(e));
+  }
+
   function mountTerminal(sid, waitForStart = false) {
     const box = $(".term-box");
-    if (!box || !window.Terminal) return;
+    if (!box) return;
     closeTerminal(true);
-    fill(box);
-    // minimumContrastRatio: whatever colours a program asks for (its own 24-bit ones too), xterm
-    // adjusts the text to at least 4.5:1 on its background (WCAG AA).
-    const term = new Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"), fontSize: 13,
-      cursorBlink: true, scrollback: 5000, allowProposedApi: false, theme: termTheme(), macOptionIsMeta: true, minimumContrastRatio: 4.5 });
-    const fit = new FitAddon.FitAddon();
-    term.loadAddon(fit);
-    term.open(box);
-    C.term = term; C.fit = fit; C.sid = sid; C.exit = null;
-    try { fit.fit(); } catch { /* hidden */ }
-    // The cells are measured with the font there is now: if IBM Plex Mono hasn't loaded yet,
-    // measure again once it has (a changed fontFamily makes xterm measure again).
-    const face = `13px ${term.options.fontFamily}`;
-    if (document.fonts && !document.fonts.check(face)) {
-      document.fonts.load(face).then(() => {
-        if (C.term !== term) return;
-        term.options.fontFamily = `${term.options.fontFamily}, monospace`;
-        try { fit.fit(); } catch { /* hidden */ }
-        sendSize();
-      }).catch(() => {});
-    }
-    if (waitForStart) {
-      term.write("\x1b[2mStart agy for the sign-in to see it here.\x1b[0m\r\n");
-      return;
-    }
-    const ws = new WebSocket(wsUrl(`ws/term/${sid}`));
+    const gen = ++C.wsGen;
+    C.sid = sid; C.exit = null; C.ptyBuf = [];
+    const wantPty = sid === "account" || C.pane === "terminal";
+    C.ptyOn = wantPty;
+    if (wantPty || waitForStart) ensureTermUi(sid, waitForStart);
+    if (waitForStart) return;
+    const ws = new WebSocket(wsUrl(`ws/term/${sid}${wantPty ? "" : "?pty=0"}`));
     ws.binaryType = "arraybuffer";
     C.ws = ws;
-    ws.onopen = () => { if (C.ws === ws) sendSize(); };
+    ws.onopen = () => {
+      if (C.ws !== ws) return;
+      if (C.ptyOn) sendSize();
+      C.pingTimer = setInterval(() => { if (C.ws === ws) probeWs(4000); }, 15000);
+    };
     ws.onmessage = (ev) => {
       if (C.ws !== ws) return;
       C.reconnectDelay = 1000;
-      if (typeof ev.data !== "string") { term.write(new Uint8Array(ev.data)); return; }
+      noteWsActivity();
+      if (typeof ev.data !== "string") {
+        const bytes = new Uint8Array(ev.data);
+        if (C.term) C.term.write(bytes);
+        else if (C.ptyOn) {
+          C.ptyBuf.push(bytes);
+          if (C.ptyBuf.length > 256) C.ptyBuf.shift();
+        }
+        return;
+      }
       let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "pong") return;
+      if (m.type === "pty_reset") { C.ptyBuf = []; C.term?.reset(); return; }
       if (m.type === "state") { C.termState = m.state; if (sid !== "account") CodeChat.onState(m.state, true, C.sessions.get(sid)); }
       if (m.type === "steps" && sid !== "account") CodeChat.onSteps(m);
       if (m.type === "guard" && sid === "account" && $("#signin-telemetry")) {
@@ -1630,13 +1754,14 @@ const Code = (() => {
       if ((m.type === "done" || m.type === "refused") && C.reqs.has(m.id)) {
         const r = C.reqs.get(m.id);
         C.reqs.delete(m.id);
+        clearTimeout(r.timer); clearTimeout(r.probe);
         if (m.type === "done") r.resolve(); else r.reject(new Error(m.error || "Refused"));
       }
       if (m.type === "exit") {
         C.exit = m;
-        term.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
+        C.term?.write(`\r\n\x1b[2m[${m.reason || "ended"}]\x1b[0m\r\n`);
         if (sid !== "account") api("GET", `api/code/sessions/${sid}`).then((s) => {
-          if (C.term !== term || s.running) return;
+          if (C.wsGen !== gen || s.running) return;
           C.sessions.set(sid, s); renderTopbar(); renderSettings(); renderSidebar(); showStopped(s);
         }).catch(() => {});
       }
@@ -1644,6 +1769,7 @@ const Code = (() => {
     ws.onclose = () => {
       if (C.ws !== ws) return;
       C.ws = null;
+      clearHeartbeat();
       rejectPending();
       if (sid === "account" || C.exit || !C.sessions.get(sid)?.running) return;
       // A phone can lose just the terminal connection while asleep. Reattach,
@@ -1652,16 +1778,9 @@ const Code = (() => {
       C.reconnectDelay = Math.min(15000, delay * 2);
       if (delay === 1000) toast("Session connection lost. Reconnecting…");
       C.reconnect = setTimeout(() => {
-        if (C.term === term && !C.ws && C.sessions.get(sid)?.running) mountTerminal(sid);
+        if (C.wsGen === gen && !C.ws && C.sessions.get(sid)?.running) mountTerminal(sid);
       }, delay);
     };
-    term.onData((d) => send(d));
-    term.onBinary((d) => send(d));
-    C.resizeObs = new ResizeObserver(() => { try { fit.fit(); } catch { return; } sendSize(); });
-    C.resizeObs.observe(box);
-    if (!TOUCH) setTimeout(() => {
-      if (C.term === term && (sid === "account" || C.pane === "terminal")) term.focus();
-    }, 50);
   }
 
   const sendSize = debounce(() => {
@@ -1677,22 +1796,38 @@ const Code = (() => {
     return new Promise((resolve, reject) => {
       if (C.ws?.readyState !== 1) { reject(new Error("Not connected to the session")); return; }
       const id = String(++C.reqSeq);
-      C.reqs.set(id, { resolve, reject });
+      // Probe socket liveness if the answer hasn't returned within 3 s so a half-open mobile
+      // socket closes and reconnects promptly instead of sitting silent for 10 s.
+      const probe = setTimeout(() => { if (C.reqs.has(id)) probeWs(3500); }, 3000);
+      const timer = setTimeout(() => {
+        const r = C.reqs.get(id);
+        if (!r) return;
+        C.reqs.delete(id);
+        clearTimeout(r.probe);
+        reject(new Error("The session didn't answer in time. Check the conversation before resending — it may still have been delivered."));
+      }, 10000);
+      C.reqs.set(id, { resolve, reject, timer, probe });
       C.ws.send(JSON.stringify({ ...msg, id }));
-      setTimeout(() => { if (C.reqs.delete(id)) reject(new Error("The session didn't answer")); }, 10000);
     });
   }
 
   function rejectPending() {
-    for (const r of C.reqs.values()) r.reject(new Error("Session connection closed. Check for delivery before resending."));
+    for (const r of C.reqs.values()) {
+      clearTimeout(r.timer); clearTimeout(r.probe);
+      r.reject(new Error("Session connection closed. Check for delivery before resending."));
+    }
     C.reqs.clear();
   }
 
   function closeTerminal(keepBox = false) {
+    C.wsGen++;
     clearTimeout(C.reconnect);
+    clearHeartbeat();
     if (!keepBox) C.reconnectDelay = 1000;
     rejectPending();
     C.termState = null;
+    C.ptyOn = false;
+    C.ptyBuf = [];
     C.resizeObs?.disconnect(); C.resizeObs = null;
     if (C.ws) { const w = C.ws; C.ws = null; try { w.close(); } catch { /* gone */ } }
     if (C.term) { try { C.term.dispose(); } catch { /* gone */ } C.term = null; }
@@ -1916,8 +2051,8 @@ const Code = (() => {
       })();
       fill(panel,
         h("p", { class: "help", style: "margin-top:0" }, "Code sessions run agy (the Antigravity CLI) in a sandbox, behind a guard that keeps telemetry off, or pi (any provider pi supports) in the same sandbox, with the network and no guard."),
-        h("div", { class: `notice ${a.verified ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : "agy: not usable. "),
-          a.verified ? "" : (agyProblem() || ""), h("div", { class: "help mono" }, a.path || "not found")),
+        h("div", { class: `notice ${a.verified || a.checking ? "" : "bad"}` }, h("b", {}, a.verified ? `agy ${a.version}: the build the guard was checked against. ` : a.checking ? "agy: checking build… " : "agy: not usable. "),
+          a.verified || a.checking ? "" : (agyProblem() || ""), h("div", { class: "help mono" }, a.path || "not found")),
         h("div", { class: `notice ${agentProblem("pi") ? "bad" : ""}` }, h("b", {}, agentProblem("pi") ? "pi: not usable. " : "pi: ready. "),
           agentProblem("pi") || "", h("div", { class: "help mono" }, C.overview.pi?.path || "not found")),
         systemInstructionCard,
