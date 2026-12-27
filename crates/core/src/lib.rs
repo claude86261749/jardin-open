@@ -9,6 +9,7 @@
 //! - [`config::ConfigSource`]: the runner settings, owned by the chat crate, read by others.
 //! - [`paths::Paths`]: where data lives.
 
+pub mod cgroup;
 pub mod config;
 pub mod error;
 pub mod events;

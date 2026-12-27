@@ -1975,6 +1975,7 @@ impl Code {
             t.signal(rustix::process::Signal::TERM);
             if !t.wait_exit(Duration::from_secs(5)).await {
                 t.signal(rustix::process::Signal::KILL);
+                t.kill_cgroup();
                 t.wait_exit(Duration::from_secs(5)).await;
             }
         }
@@ -2021,13 +2022,23 @@ impl Code {
                 w.abort();
             }
         }
-        let reason = lock(&t.reason).clone().unwrap_or_else(|| match code {
-            Some(0) => format!("{} ended", t.agent),
-            c => format!(
-                "{} ended (exit code {})",
-                t.agent,
-                c.map(|c| c.to_string()).unwrap_or_else(|| "none".into())
-            ),
+        let oom_killed = t.finish_cgroup();
+        if oom_killed {
+            tracing::warn!(session = %t.sid, agent = %t.agent, "session sandbox was OOM-killed");
+        }
+        let reason = lock(&t.reason).clone().unwrap_or_else(|| {
+            if oom_killed {
+                format!("{} killed (out of memory)", t.agent)
+            } else {
+                match code {
+                    Some(0) => format!("{} ended", t.agent),
+                    c => format!(
+                        "{} ended (exit code {})",
+                        t.agent,
+                        c.map(|c| c.to_string()).unwrap_or_else(|| "none".into())
+                    ),
+                }
+            }
         });
         t.tell(json!({"type": "exit", "code": code, "reason": reason}));
         if t.sid != "account" {

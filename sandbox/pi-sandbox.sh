@@ -24,6 +24,11 @@
 # repositories (git's credential helper `jardin`, through JARDIN_GITCONFIG) and `pr`. No GitHub
 # token file is mounted; a GitHub-enabled session may obtain the OAuth token. Pi also gets its Exa Lite search extension (PI_EXA_EXT,
 # read only); the server passes the Exa API key it keeps (Settings › Code) as EXA_API_KEY when set.
+# Sandbox processes are always killed first when memory runs out, never the server or browser.
+printf '%s\n' "${JARDIN_OOM_SCORE_ADJ:-1000}" > /proc/self/oom_score_adj 2>/dev/null || true
+if [ -n "${JARDIN_SANDBOX_CGROUP:-}" ] && [ -w "$JARDIN_SANDBOX_CGROUP/cgroup.procs" ]; then
+  printf '%s\n' "$$" > "$JARDIN_SANDBOX_CGROUP/cgroup.procs" 2>/dev/null || true
+fi
 : "${PI_SESSION:?the session folder}" "${PI_AGENT_DIR:?the pi folder of the account}" "${PI_LIVE_EXT:?pi_live.ts}"
 ws="$PI_SESSION/workspace"; st="$PI_SESSION/state"; home=/home/pi
 cwd="${AGY_CWD:-$ws}"

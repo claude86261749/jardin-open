@@ -477,10 +477,12 @@ fn run_with_deadline(mut cmd: std::process::Command, limit: Duration) -> bool {
 struct Keeper(#[allow(dead_code)] std::sync::mpsc::Sender<()>);
 
 /// Starts the command from a thread of its own, pinned to `cpus` and niced, so the sandbox
-/// inherits both from its first instruction (no window where it runs unlimited).
+/// inherits both from its first instruction (no window where it runs unlimited). Also places
+/// the child in its isolated OOM-group cgroup (when delegated) and sets `oom_score_adj=1000`.
 async fn spawn_pinned(
     mut cmd: tokio::process::Command,
     cpus: Option<Vec<usize>>,
+    cgroup_path: Option<PathBuf>,
 ) -> std::io::Result<(tokio::process::Child, Keeper)> {
     let handle = tokio::runtime::Handle::current();
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -498,6 +500,17 @@ async fn spawn_pinned(
             }
             let _ = rustix::process::nice(5);
             let spawned = cmd.spawn();
+            if let Ok(ref child) = spawned {
+                if let Some(pid) = child.id() {
+                    jardin_core::cgroup::set_oom_score_adj(
+                        pid,
+                        jardin_core::cgroup::SANDBOX_OOM_SCORE_ADJ,
+                    );
+                    if let Some(ref cg) = cgroup_path {
+                        let _ = std::fs::write(cg.join("cgroup.procs"), format!("{pid}\n"));
+                    }
+                }
+            }
             drop(cmd);
             let _ = tx.send(spawned);
             let _ = stop_rx.recv();
@@ -578,6 +591,7 @@ pub async fn run(
     let cpu_limit = l.cpu_seconds;
     let max_procs = l.max_processes as usize + 3; // bwrap, its init and the shell
     let args = env.command(&bwrap, ws, command, l, etc);
+    let cgroup = jardin_core::cgroup::SandboxCgroup::create("tool", "sh", Some(mem_limit));
     let mut cmd = tokio::process::Command::new(&args[0]);
     cmd.args(&args[1..]).env_clear().envs(host_env());
     cmd.stdin(Stdio::piped())
@@ -585,9 +599,13 @@ pub async fn run(
         .stderr(Stdio::piped());
     cmd.process_group(0).kill_on_drop(true);
     let t0 = Instant::now();
-    let (mut child, keeper) = spawn_pinned(cmd, env.pick_cpus(l.cpu_cores))
-        .await
-        .map_err(|e| ToolError::runtime(format!("couldn't start bwrap: {e}")))?;
+    let (mut child, keeper) = spawn_pinned(
+        cmd,
+        env.pick_cpus(l.cpu_cores),
+        cgroup.as_ref().map(|c| c.path().to_path_buf()),
+    )
+    .await
+    .map_err(|e| ToolError::runtime(format!("couldn't start bwrap: {e}")))?;
     let root = child.id().map(|p| p as i32);
     let _kill = KillOnDrop(root);
     let limit = (l.output_kb as usize) * 1024;
@@ -625,10 +643,15 @@ pub async fn run(
         };
         if killed.is_some() {
             procs::kill_tree(pid);
+            if let Some(ref cg) = cgroup {
+                cg.kill_all();
+            }
             break child.wait().await.ok();
         }
     };
     drop(keeper);
+    let cgroup_oom = cgroup.as_ref().is_some_and(|c| c.oom_killed());
+    drop(cgroup);
     let collect = |h: tokio::task::JoinHandle<Output>| async move {
         tokio::time::timeout(Duration::from_secs(5), h)
             .await
@@ -644,6 +667,9 @@ pub async fn run(
             .map(i64::from)
             .or_else(|| s.signal().map(|g| -i64::from(g)))
     });
+    if killed.is_none() && cgroup_oom {
+        killed = Some(format!("memory limit ({} MB)", l.memory_mb as i64));
+    }
     if killed.is_none() {
         if let Some(code) = code {
             let sig = if code < 0 {

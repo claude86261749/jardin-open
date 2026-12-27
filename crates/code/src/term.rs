@@ -78,6 +78,7 @@ pub struct Term {
     writer: std::sync::mpsc::Sender<WriteReq>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     pid: Option<u32>,
+    cgroup: Mutex<Option<jardin_core::cgroup::SandboxCgroup>>,
     exit: watch::Receiver<Option<Option<i32>>>,
     ledger: Mutex<Ledger>,
     pub stopping: AtomicBool,
@@ -107,16 +108,30 @@ impl Term {
             pixel_width: 0,
             pixel_height: 0,
         })?;
+        let cgroup = jardin_core::cgroup::SandboxCgroup::create("session", sid, None);
         let mut cmd = CommandBuilder::new(&how.program);
         cmd.args(&how.args);
         cmd.env_clear();
         for (k, v) in &how.env {
             cmd.env(k, v);
         }
+        cmd.env(
+            "JARDIN_OOM_SCORE_ADJ",
+            jardin_core::cgroup::SANDBOX_OOM_SCORE_ADJ.to_string(),
+        );
+        if let Some(ref cg) = cgroup {
+            cmd.env("JARDIN_SANDBOX_CGROUP", cg.path().as_os_str());
+        }
         cmd.cwd(&how.cwd);
         let mut child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
         let pid = child.process_id();
+        if let Some(p) = pid {
+            jardin_core::cgroup::set_oom_score_adj(p, jardin_core::cgroup::SANDBOX_OOM_SCORE_ADJ);
+            if let Some(ref cg) = cgroup {
+                let _ = cg.add_pid(p);
+            }
+        }
         let mut reader = pair.master.try_clone_reader()?;
         let mut out = pair.master.take_writer()?;
 
@@ -257,6 +272,7 @@ impl Term {
             writer,
             master: Mutex::new(pair.master),
             pid,
+            cgroup: Mutex::new(cgroup),
             exit,
             ledger: Mutex::new(ledger),
             stopping: AtomicBool::new(false),
@@ -295,6 +311,24 @@ impl Term {
         {
             let _ = rustix::process::kill_process_group(pid, sig);
         }
+    }
+
+    /// Force-kills every process in this session's delegated cgroup, if it has one.
+    pub fn kill_cgroup(&self) {
+        if let Some(cg) = self.cgroup.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            cg.kill_all();
+        }
+    }
+
+    /// Returns whether this session's cgroup recorded an OOM kill, then cleans up and removes the
+    /// cgroup directory so no processes or empty cgroups linger after the session ends.
+    pub fn finish_cgroup(&self) -> bool {
+        let Some(cg) = self.cgroup.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return false;
+        };
+        let oom = cg.oom_killed();
+        cg.cleanup();
+        oom
     }
 
     /// The screen's lines, top to bottom.
