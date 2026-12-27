@@ -11,6 +11,11 @@
 #
 # agy is exactly the binary whose sha256 the server checked against the guard's verified builds
 # (JARDIN_AGY_BIN).
+# Sandbox processes are always killed first when memory runs out, never the server or browser.
+printf '%s\n' "${JARDIN_OOM_SCORE_ADJ:-1000}" > /proc/self/oom_score_adj 2>/dev/null || true
+if [ -n "${JARDIN_SANDBOX_CGROUP:-}" ] && [ -w "$JARDIN_SANDBOX_CGROUP/cgroup.procs" ]; then
+  printf '%s\n' "$$" > "$JARDIN_SANDBOX_CGROUP/cgroup.procs" 2>/dev/null || true
+fi
 : "${AGY_SESSION:?the session folder}" "${AGY_SESSION_ID:?}" "${AGY_GUARD_SOCK:?}" "${AGY_GUARD_CA:?}" "${JARDIN_AGY_BIN:?the verified agy}"
 ws="$AGY_SESSION/workspace"; st="$AGY_SESSION/state"; home=/home/agy
 cwd="${AGY_CWD:-$ws}"
