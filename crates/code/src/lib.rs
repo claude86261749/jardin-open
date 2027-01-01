@@ -123,6 +123,8 @@ pub struct CodeOptions {
     /// pi's extension for background tools, 300s non-blocking limit, and one-shot agent timers
     /// (agents/pi_background.ts).
     pub pi_background_ext: PathBuf,
+    /// agy's stdio MCP server & PreInvocation hook helper (agents/agy_jardin_mcp.py).
+    pub agy_mcp: PathBuf,
     /// Where project folders may live. The first is the default; more come from JARDIN_PROJECT_ROOTS
     /// (colon-separated, e.g. a second disk on nixbox). Missing extra roots are shown as unavailable.
     pub project_roots: Vec<PathBuf>,
@@ -170,6 +172,8 @@ impl CodeOptions {
                 .unwrap_or_else(|| PathBuf::from("agents/pi_exa.ts")),
             pi_background_ext: var("JARDIN_PI_BACKGROUND_EXT", "JARDIN_PI_BACKGROUND_EXT")
                 .unwrap_or_else(|| PathBuf::from("agents/pi_background.ts")),
+            agy_mcp: var("JARDIN_AGY_MCP", "JARDIN_AGY_MCP")
+                .unwrap_or_else(|| PathBuf::from("agents/agy_jardin_mcp.py")),
             agy_bin: var("JARDIN_AGY", "AS_PLUGIN_AGY").or_else(|| which::which("agy").ok()),
             pi_bin: var("JARDIN_PI", "AS_PLUGIN_PI").or_else(|| which::which("pi").ok()),
             agy_launcher: std::env::var("JARDIN_AGY_SANDBOX")
@@ -360,16 +364,14 @@ impl Code {
         self.google().is_some_and(|g| g.available(service))
     }
 
-    /// The Google services a session has on.
-    fn google_services(row: &SessionRow) -> Vec<jardin_google::Service> {
+    /// The Google services a session has on (short-lived access tokens over its socket).
+    fn google_services(&self, row: &SessionRow) -> Vec<jardin_google::Service> {
         let mut out = Vec::new();
-        if row.agent == "pi" {
-            if row.drive {
-                out.push(jardin_google::Service::Drive);
-            }
-            if row.colab {
-                out.push(jardin_google::Service::Colab);
-            }
+        if row.drive {
+            out.push(jardin_google::Service::Drive);
+        }
+        if row.colab && (row.agent == "pi" || self.google_available(jardin_google::Service::Colab)) {
+            out.push(jardin_google::Service::Colab);
         }
         out
     }
@@ -737,12 +739,14 @@ impl Code {
         );
         d.insert(
             "colab_available".into(),
-            self.accounts
-                .colab_file(row.account.as_deref())
-                .is_file()
-                .into(),
+            (self.google_available(jardin_google::Service::Colab)
+                || self
+                    .accounts
+                    .colab_file(row.account.as_deref())
+                    .is_file())
+            .into(),
         );
-        // pi's Google services: whether each has a sign-in now (Settings › Accounts › Google).
+        // Google services: whether each has a sign-in now (Settings › Accounts › Google).
         d.insert(
             "google".into(),
             json!({
@@ -763,17 +767,13 @@ impl Code {
             .google()
             .and_then(|g| g.drive_access())
             .map(|a| a.as_str());
-        // Connected sessions (pi's): who, what waits between them, and whether messages still
+        // Connected sessions (agy or pi): who, what waits between them, and whether messages still
         // wake this one.
-        let links = if row.agent == "pi" {
-            self.peers_of(sid)
-        } else {
-            Vec::new()
-        };
+        let links = self.peers_of(sid);
         d.insert("links".into(), json!(links));
         d.insert("wake_paused".into(), self.wake_paused(sid).into());
         let exa_on = row.agent == "pi" && row.exa && self.exa_configured();
-        let sessions_on = row.agent == "pi" && row.sessions;
+        let sessions_on = row.sessions;
         let github_on = row.github;
         d.insert(
             "declared".into(),
@@ -1107,9 +1107,7 @@ impl Code {
                 self.accounts.kind(Some(&aid)).as_str()
             )));
         }
-        let drive = drive && kind == Kind::Pi; // Jardin's Drive tools are pi's
         let exa = exa && kind == Kind::Pi;
-        let sessions = sessions && kind == Kind::Pi;
         if kind != Kind::Pi && !skills.is_empty() {
             return Err(ApiError::bad_request("Skills are for pi sessions"));
         }
@@ -1118,18 +1116,18 @@ impl Code {
         } else {
             Vec::new()
         };
-        if kind == Kind::Pi {
-            for (on, service) in [
-                (drive, jardin_google::Service::Drive),
-                (colab, jardin_google::Service::Colab),
-            ] {
-                if on && !self.google_available(service) {
-                    return Err(ApiError::bad_request(format!(
-                        "{} has no Google sign-in yet (Settings › Accounts › Google)",
-                        service.name()
-                    )));
-                }
-            }
+        if drive && !self.google_available(jardin_google::Service::Drive) {
+            return Err(ApiError::bad_request(
+                "Google Drive has no Google sign-in yet (Settings › Accounts › Google)",
+            ));
+        }
+        if colab
+            && !self.google_available(jardin_google::Service::Colab)
+            && (kind == Kind::Pi || !self.accounts.colab_file(Some(&aid)).is_file())
+        {
+            return Err(ApiError::bad_request(
+                "Colab has no Google sign-in yet (Settings › Accounts › Google)",
+            ));
         }
         let project = project
             .filter(|p| !p.is_empty())
@@ -1329,27 +1327,22 @@ impl Code {
         skills: Option<&[Value]>,
     ) -> ApiResult<Value> {
         let row = self.row(sid)?;
-        if row.agent == "pi" {
-            for (on, service) in [
-                (drive, jardin_google::Service::Drive),
-                (colab, jardin_google::Service::Colab),
-            ] {
-                if on == Some(true) && !self.google_available(service) {
-                    return Err(ApiError::bad_request(format!(
-                        "{} has no Google sign-in yet (Settings › Accounts › Google)",
-                        service.name()
-                    )));
-                }
-            }
-        } else {
-            if drive == Some(true) {
-                return Err(ApiError::bad_request("Google Drive's tools are pi's"));
-            }
+        if drive == Some(true) && !self.google_available(jardin_google::Service::Drive) {
+            return Err(ApiError::bad_request(
+                "Google Drive has no Google sign-in yet (Settings › Accounts › Google)",
+            ));
+        }
+        if colab == Some(true)
+            && !self.google_available(jardin_google::Service::Colab)
+            && (row.agent == "pi" || !self.accounts.colab_file(row.account.as_deref()).is_file())
+        {
+            return Err(ApiError::bad_request(
+                "Colab has no Google sign-in yet (Settings › Accounts › Google)",
+            ));
+        }
+        if row.agent != "pi" {
             if exa == Some(true) {
                 return Err(ApiError::bad_request("Exa search is pi's"));
-            }
-            if sessions == Some(true) {
-                return Err(ApiError::bad_request("Connected sessions are pi's"));
             }
             if skills.is_some_and(|s| !s.is_empty()) {
                 return Err(ApiError::bad_request("Skills are for pi sessions"));
@@ -1461,7 +1454,7 @@ impl Code {
         if self.term(sid).is_some() {
             return Ok(json!({"ok": true, "already": true}));
         }
-        let (agent, mut row) = if sid == "account" {
+        let (agent, row) = if sid == "account" {
             (
                 self.accounts
                     .kind(self.signin_aid().as_deref())
@@ -1643,6 +1636,7 @@ impl Code {
             let sess = SafeDir::open(&folder).map_err(bad)?;
             let state = sess.subdir("state", true).map_err(bad)?;
             let mut colab = false;
+            let mut drive = false;
             if let Some(row) = &row {
                 if state
                     .kind("local/share/keyrings/login.keyring")
@@ -1665,6 +1659,9 @@ impl Code {
                     }
                 }
                 colab = row.colab;
+                drive = row.drive;
+                let colab_via_google =
+                    colab && self.google_available(jardin_google::Service::Colab);
                 // agy never stops to ask for a permission: the session's sandbox and guard are
                 // the boundary, not agy's prompts (declared in the session's summary).
                 args.push(consts::SKIP_PERMISSIONS.into());
@@ -1676,8 +1673,11 @@ impl Code {
                 env.extend(self.write_mounts(row)?);
                 setup::trust(&state, &self.cwd(row))?;
                 let ws = sess.subdir("workspace", true).map_err(bad)?;
-                setup::mcp_config(&state, &ws, colab)?;
-                if colab && self.accounts.colab_file(row.account.as_deref()).is_file() {
+                setup::agy_mcp_and_hooks(&state, &ws, colab, colab_via_google, drive, row.sessions)?;
+                if colab
+                    && !colab_via_google
+                    && self.accounts.colab_file(row.account.as_deref()).is_file()
+                {
                     env.push((
                         "AGY_COLAB_CREDS".into(),
                         self.accounts
@@ -1694,6 +1694,7 @@ impl Code {
                 &folder,
                 &self.ca_dir,
                 colab,
+                drive,
                 sid == "account",
                 a["sha256"].as_str(),
             )
@@ -1769,48 +1770,50 @@ impl Code {
         use jardin_google::Service;
         let mut app = axum::Router::new();
         let mut env = Vec::new();
-        if agent == "pi" {
-            if row.sessions {
-                app = app.merge(peers::routes(self.me.clone(), &row.id));
-            }
-            app = app.merge(live::routes(self.me.clone(), &row.id));
-            let services = Self::google_services(row);
-            if !services.is_empty() {
-                let google = self.google().ok_or_else(|| {
-                    ApiError::bad_request("Google Drive and Colab aren't available in this server")
-                })?;
-                for s in &services {
-                    if !google.available(*s) {
-                        return Err(ApiError::bad_request(format!(
-                            "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
-                            s.name()
-                        )));
-                    }
+        if row.sessions {
+            app = app.merge(peers::routes(self.me.clone(), &row.id));
+        }
+        let services = self.google_services(row);
+        if !services.is_empty() {
+            let google = self.google().ok_or_else(|| {
+                ApiError::bad_request("Google Drive and Colab aren't available in this server")
+            })?;
+            for s in &services {
+                if !google.available(*s) {
+                    return Err(ApiError::bad_request(format!(
+                        "{} is on for this session, but has no Google sign-in: add one in Settings › Accounts › Google, or switch it off for the session",
+                        s.name()
+                    )));
                 }
+            }
+            app = app.merge(jardin_google::token_routes(
+                google.clone(),
+                jardin_google::Grant {
+                    session: row.id.clone(),
+                    services: services.clone(),
+                },
+                &folder.join("google.jsonl"),
+            ));
+            let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
+            env.push(("JARDIN_GOOGLE".into(), names.join(",")));
+            if services.contains(&Service::Drive) {
+                let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
+                env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
+            }
+        }
+        if agent == "pi" {
+            app = app.merge(live::routes(self.me.clone(), &row.id));
+            if !services.is_empty() {
                 if !self.opts.pi_google_ext.is_file() {
                     return Err(ApiError::bad_request(format!(
                         "pi's Google extension isn't at {} (run the server with nix run .#serve)",
                         self.opts.pi_google_ext.display()
                     )));
                 }
-                app = app.merge(jardin_google::token_routes(
-                    google.clone(),
-                    jardin_google::Grant {
-                        session: row.id.clone(),
-                        services: services.clone(),
-                    },
-                    &folder.join("google.jsonl"),
-                ));
-                let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
-                env.push(("JARDIN_GOOGLE".into(), names.join(",")));
                 env.push((
                     "PI_GOOGLE_EXT".into(),
                     self.opts.pi_google_ext.to_string_lossy().into_owned(),
                 ));
-                if services.contains(&Service::Drive) {
-                    let access = google.drive_access().map(|a| a.as_str()).unwrap_or("");
-                    env.push(("JARDIN_GOOGLE_DRIVE_ACCESS".into(), access.into()));
-                }
             }
             if row.sessions {
                 if !self.opts.pi_sessions_ext.is_file() {
@@ -1839,6 +1842,17 @@ impl Code {
                     env.push(("EXA_API_KEY".into(), key));
                 }
             }
+        } else if row.sessions || !services.is_empty() {
+            if !self.opts.agy_mcp.is_file() {
+                return Err(ApiError::bad_request(format!(
+                    "agy's Jardin MCP helper isn't at {} (run the server with nix run .#serve)",
+                    self.opts.agy_mcp.display()
+                )));
+            }
+            env.push((
+                "JARDIN_AGY_MCP".into(),
+                self.opts.agy_mcp.to_string_lossy().into_owned(),
+            ));
         }
         if row.github {
             if let Some(github) = self.github() {
@@ -2158,6 +2172,9 @@ impl Code {
                 guarded(&t.sid, "inputs", || self.reconcile(&t));
             }
             self.alarms_tick(&t).await;
+            if t.agent == "agy" {
+                self.deliver_agy_peers(&t).await;
+            }
             let guard_now = json!([g["telemetry_ok"], g["violation"]]);
             if st != last_state || guard_now != last_guard {
                 last_state = st.clone();

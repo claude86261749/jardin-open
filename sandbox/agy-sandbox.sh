@@ -69,6 +69,15 @@ else
 fi
 if [ -n "${JARDIN_SOCK:-}" ] && [ -S "$JARDIN_SOCK" ]; then
   args+=(--ro-bind "$JARDIN_SOCK" /run/jardin/jardin.sock --setenv JARDIN_SOCK /run/jardin/jardin.sock)
+  if [ -n "${JARDIN_AGY_MCP:-}" ] && [ -f "$JARDIN_AGY_MCP" ]; then
+    args+=(--ro-bind "$JARDIN_AGY_MCP" /run/jardin/agy_jardin_mcp.py)
+  fi
+  if [ -n "${JARDIN_GOOGLE:-}" ]; then
+    args+=(
+      --setenv JARDIN_GOOGLE "$JARDIN_GOOGLE"
+      --setenv JARDIN_GOOGLE_DRIVE_ACCESS "${JARDIN_GOOGLE_DRIVE_ACCESS:-}"
+    )
+  fi
 fi
 if [ "$gitcfg" = /run/jardin/gitconfig ]; then
   args+=(--ro-bind "$JARDIN_GITCONFIG" /run/jardin/gitconfig)

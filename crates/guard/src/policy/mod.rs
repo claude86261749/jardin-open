@@ -69,6 +69,7 @@ pub enum Kind {
     Settings,
     Tool,
     Colab,
+    Drive,
     /// This computer or the local network (the proxy refuses them).
     Local,
     Other,
@@ -83,6 +84,7 @@ impl Kind {
             Kind::Settings => "settings",
             Kind::Tool => "tool",
             Kind::Colab => "colab",
+            Kind::Drive => "drive",
             Kind::Local => "local",
             Kind::Other => "other",
         }
@@ -207,6 +209,8 @@ pub struct Summary {
     pub violation: Option<String>,
     pub counts: Counts,
     pub colab: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drive: bool,
     pub signin: bool,
 }
 
@@ -215,6 +219,7 @@ pub struct Summary {
 pub struct GuardState {
     policy: &'static Policy,
     colab: bool,
+    drive: bool,
     signin: bool,
     telemetry_ok: bool,
     telemetry_on: bool,
@@ -253,6 +258,7 @@ impl GuardState {
         Self {
             policy,
             colab,
+            drive: false,
             signin,
             telemetry_ok: false,
             telemetry_on: false,
@@ -262,11 +268,20 @@ impl GuardState {
         }
     }
 
+    /// Enables or disables Google Drive API access for this guard.
+    pub fn with_drive(mut self, drive: bool) -> Self {
+        self.drive = drive;
+        self
+    }
+
     pub fn policy(&self) -> &'static Policy {
         self.policy
     }
     pub fn colab(&self) -> bool {
         self.colab
+    }
+    pub fn drive(&self) -> bool {
+        self.drive
     }
     pub fn signin(&self) -> bool {
         self.signin
@@ -354,6 +369,9 @@ impl GuardState {
             if let Some(what) = p.get_only(&host, path_only) {
                 return Decision::forward(format!("{what} (GET)"), Kind::Setup);
             }
+        }
+        if self.drive && p.is_drive(&host, path_only) {
+            return Decision::forward("Google Drive", Kind::Drive);
         }
         if p.is_google(&host) {
             return Decision::block("a Google address not on the guard's list", Kind::Other);
@@ -506,6 +524,7 @@ impl GuardState {
             violation: self.violation.clone(),
             counts: self.counts.clone(),
             colab: self.colab,
+            drive: self.drive,
             signin: self.signin,
         }
     }

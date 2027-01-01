@@ -418,6 +418,39 @@ fn colabs_mcp_off_refused_on_forwarded() {
 }
 
 #[test]
+fn drive_api_off_refused_on_forwarded_and_traversal_blocked() {
+    let host = "www.googleapis.com";
+    assert_eq!(
+        GuardState::default()
+            .decide("GET", host, "/drive/v3/files?pageSize=10", None)
+            .verdict,
+        Verdict::Block
+    );
+    let mut on = GuardState::new(false, false).with_drive(true);
+    for p in [
+        "/drive/v3/files?pageSize=10",
+        "/drive/v3/files/abc_123-XYZ",
+        "/drive/v3/files/abc_123-XYZ/export?mimeType=text%2Fplain",
+        "/drive/v3/about?fields=user",
+        "/upload/drive/v3/files?uploadType=resumable",
+        "/upload/drive/v3/files/abc_123-XYZ?uploadType=resumable",
+    ] {
+        let d = on.decide("GET", host, p, None);
+        assert_eq!(d.verdict, Verdict::Forward, "{p}: {d:?}");
+        assert_eq!(d.kind.as_str(), "drive");
+    }
+    for bad in [
+        "/drive/v3/files/../permissions",
+        "/gmail/v1/users/me/messages",
+        "/storage/v1/b/bucket/o",
+        "/drive/v2/files",
+    ] {
+        let d = on.decide("GET", host, bad, None);
+        assert_eq!(d.verdict, Verdict::Block, "{bad}: {d:?}");
+    }
+}
+
+#[test]
 fn the_agents_own_tools_forwarded() {
     assert_eq!(
         GuardState::default()

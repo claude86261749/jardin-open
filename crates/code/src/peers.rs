@@ -1,13 +1,13 @@
-//! Connected sessions: pi sessions you connect can message each other.
+//! Connected sessions: code sessions (agy or pi) you connect can message each other.
 //!
 //! - **Only you connect them**, in the app (`POST /api/code/sessions/{sid}/links`), while they
 //!   run or not; a connection works both ways and takes effect at once. An agent only ever sees the
 //!   sessions you connected to its own, and Disconnect ends it (and deletes its messages).
-//! - **A message reaches the other agent as a message from that session** (pi's extension,
-//!   agents/pi_sessions.ts, gets it over its Jardin socket and adds it to the conversation as a
-//!   message labelled with the session it came from, not as yours): it starts a turn if the agent
-//!   is idle, and arrives at its next step if it's working. A stopped session gets its messages
-//!   when it starts.
+//! - **A message reaches the other agent as a message from that session**:
+//!   - pi's extension (`agents/pi_sessions.ts`) gets it over its Jardin socket and adds it to the
+//!     conversation labelled with the session it came from, not as yours;
+//!   - agy receives it mid-turn via its `PreInvocation` hook (`agents/agy_jardin_mcp.py hook`) as a
+//!     `systemMessage`, or while idle in its terminal recorded as `InputClass::Peer`.
 //! - **Two agents can't keep each other running without you**: a session is woken by at most
 //!   [`WAKE_LIMIT`] deliveries since your last input to it; after that its messages still arrive,
 //!   for its next turn, and its panel says so.
@@ -137,7 +137,7 @@ impl Code {
                         .unwrap_or(0)
                 };
                 Some(json!({
-                    "id": id, "title": row.title, "project": row.project,
+                    "id": id, "title": row.title, "agent": row.agent, "project": row.project,
                     "running": self.is_running(&id),
                     "waiting_in": waiting(&id, sid), "waiting_out": waiting(sid, &id),
                     "connected": r.get("created").cloned().unwrap_or(Value::Null),
@@ -146,7 +146,8 @@ impl Code {
             .collect()
     }
 
-    /// Connects two pi sessions (yours to do, in the app): both may message each other from now.
+    /// Connects two sessions (agy-agy, pi-pi, or agy-pi; yours to do, in the app): both may
+    /// message each other from now.
     pub fn connect(&self, sid: &str, other: &str) -> ApiResult<Value> {
         let a = self.row(sid)?;
         let b = self.row(other)?;
@@ -154,9 +155,6 @@ impl Code {
             return Err(ApiError::bad_request(
                 "A session can't be connected to itself",
             ));
-        }
-        if a.agent != "pi" || b.agent != "pi" {
-            return Err(ApiError::bad_request("Only pi sessions can be connected"));
         }
         if !a.sessions || !b.sessions {
             return Err(ApiError::bad_request(
@@ -342,7 +340,7 @@ impl Code {
     fn undelivered(&self, sid: &str) -> Vec<Value> {
         self.db
             .q(
-                "select m.id, m.from_sid, m.text, m.created, s.title from code_messages m
+                "select m.id, m.from_sid, m.text, m.created, s.title, s.agent from code_messages m
                  join code_sessions s on s.id = m.from_sid
                  join code_links l on (l.a = m.from_sid and l.b = m.to_sid) or (l.b = m.from_sid and l.a = m.to_sid)
                  where m.to_sid=? and m.delivered_at is null order by m.id limit ?",
@@ -351,10 +349,69 @@ impl Code {
             .unwrap_or_default()
             .into_iter()
             .map(|r| {
+                let agent = r
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .filter(|a| *a == "pi")
+                    .unwrap_or("agy");
                 json!({"id": r.get("id"), "from": r.get("from_sid"), "title": r.get("title"),
-                       "text": r.get("text"), "at": r.get("created")})
+                       "agent": agent, "text": r.get("text"), "at": r.get("created")})
             })
             .collect()
+    }
+
+    /// Delivers waiting peer messages to an idle agy session via its terminal (recorded as
+    /// `InputClass::Peer` in its ledger). While agy is working, its `PreInvocation` hook delivers
+    /// messages instead so typing in the terminal isn't interrupted.
+    pub(crate) async fn deliver_agy_peers(&self, t: &Arc<crate::term::Term>) {
+        if t.agent != "agy" || t.sid == "account" || !t.running() {
+            return;
+        }
+        let Ok(row) = self.row(&t.sid) else { return };
+        if !row.sessions {
+            return;
+        }
+        let pending = self.undelivered(&t.sid);
+        if pending.is_empty() {
+            return;
+        }
+        // Only write when agy is idle at its prompt (never over a choice/trust/sign-in dialog or
+        // while working, when PreInvocation injects messages as systemMessage steps).
+        let st = jardin_agents::termstate::read(&t.lines());
+        if st.state != jardin_agents::termstate::State::Idle {
+            return;
+        }
+        let m = &pending[0];
+        let Some(id) = m.get("id").and_then(Value::as_i64) else {
+            return;
+        };
+        let from = m.get("from").and_then(Value::as_str).unwrap_or("?");
+        let title = m.get("title").and_then(Value::as_str).unwrap_or("Another session");
+        let agent = m.get("agent").and_then(Value::as_str).unwrap_or("agent");
+        let body = m.get("text").and_then(Value::as_str).unwrap_or("");
+        let full = format!(
+            "[Message from session \"{title}\" (session {from}), another {agent} agent the user connected this session to — not from the user. Reply with session_send if a reply helps.]\n\n{body}"
+        );
+        let bytes = match crate::message_bytes(t, &full) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::debug!(session = %t.sid, error = %e.detail, "peer delivery deferred");
+                return;
+            }
+        };
+        if !self.take_wake(&t.sid) {
+            self.notify(&t.sid);
+            return;
+        }
+        let input = jardin_provenance::PeerInput::from_delivery(&t.sid, from, id, &full);
+        match t.write_peer(input, crate::term::Written::Message(bytes)).await {
+            Ok(()) => {
+                let _ = self.ack(&t.sid, &[id]);
+            }
+            Err(e) => {
+                tracing::warn!(session = %t.sid, msg = id, error = %e, "couldn't deliver peer message to agy");
+            }
+        }
     }
 
     /// The extension added these messages to the conversation: they're delivered.

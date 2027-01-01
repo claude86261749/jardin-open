@@ -184,6 +184,7 @@
               export JARDIN_PI_SESSIONS_EXT="''${JARDIN_PI_SESSIONS_EXT:-$agents/pi_sessions.ts}"
               export JARDIN_PI_EXA_EXT="''${JARDIN_PI_EXA_EXT:-$agents/pi_exa.ts}"
               export JARDIN_PI_BACKGROUND_EXT="''${JARDIN_PI_BACKGROUND_EXT:-$agents/pi_background.ts}"
+              export JARDIN_AGY_MCP="''${JARDIN_AGY_MCP:-$agents/agy_jardin_mcp.py}"
               exec ${server}/bin/jardin "$@"
             '';
           };

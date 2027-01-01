@@ -94,6 +94,7 @@ pub struct Policy {
     sign_in_paths: Vec<(String, String)>,
     sign_in_hosts: RegexSet,
     get_only: Vec<GetOnly>,
+    drive: Vec<DrivePath>,
 }
 
 /// An agy binary a policy was checked against.
@@ -117,6 +118,12 @@ pub(crate) struct Telemetry {
 #[derive(Debug)]
 struct GetOnly {
     what: String,
+    host: Regex,
+    path: Regex,
+}
+
+#[derive(Debug)]
+struct DrivePath {
     host: Regex,
     path: Regex,
 }
@@ -192,6 +199,13 @@ impl Policy {
             .iter()
             .find(|g| g.host.is_match(host) && g.path.is_match(path_only))
             .map(|g| g.what.as_str())
+    }
+
+    /// Whether this host and path belong to Google Drive's API (allowed only when Drive is on).
+    pub(crate) fn is_drive(&self, host: &str, path_only: &str) -> bool {
+        self.drive
+            .iter()
+            .any(|d| d.host.is_match(host) && d.path.is_match(path_only))
     }
 
     pub(crate) fn is_google(&self, host: &str) -> bool {
@@ -315,6 +329,16 @@ impl Policy {
                 })
             })
             .collect::<anyhow::Result<_>>()?;
+        let drive = f
+            .drive
+            .iter()
+            .map(|d| {
+                Ok(DrivePath {
+                    host: anchored("drive.host", &d.host)?,
+                    path: anchored("drive.path", &d.path)?,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
         Ok(Policy {
             agy: f.agy.version,
             checked: f.agy.checked,
@@ -335,6 +359,7 @@ impl Policy {
                 .collect(),
             sign_in_hosts: anchored_set("sign_in.hosts", &f.sign_in.hosts)?,
             get_only,
+            drive,
             telemetry: f.telemetry,
         })
     }
@@ -394,6 +419,8 @@ struct File {
     sign_in: SignIn,
     #[serde(default)]
     get_only: Vec<GetOnlyFile>,
+    #[serde(default)]
+    drive: Vec<DrivePathFile>,
 }
 
 #[derive(Deserialize)]
@@ -440,6 +467,13 @@ struct SignInPath {
 #[serde(deny_unknown_fields)]
 struct GetOnlyFile {
     what: String,
+    host: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrivePathFile {
     host: String,
     path: String,
 }
