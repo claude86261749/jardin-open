@@ -12,8 +12,9 @@ use jardin_core::{ApiError, ApiResult};
 use serde_json::{Map, Value, json};
 
 use crate::consts::{
-    COLAB_ALLOW, COLAB_MCP, GITHUB_INSTRUCTIONS, GLOBAL_INSTRUCTIONS, INSTRUCTIONS, LEGACY_TOP,
-    PROJECT_NOTES, PROJECT_TOP,
+    AGY_MCP_SCRIPT, COLAB_ALLOW, COLAB_MCP, COLAB_TOKEN_MCP, DRIVE_ALLOW, DRIVE_MCP,
+    GITHUB_INSTRUCTIONS, GLOBAL_INSTRUCTIONS, INSTRUCTIONS, LEGACY_TOP, PROJECT_NOTES, PROJECT_TOP,
+    SESSIONS_ALLOW, SESSIONS_HOOK_NAME, SESSIONS_MCP,
 };
 use crate::db::SessionRow;
 use crate::fsx::SafeDir;
@@ -217,6 +218,7 @@ fn path_str(p: &Path) -> String {
 
 const AGY_SETTINGS: &str = "gemini/antigravity-cli/settings.json";
 const AGY_MCP: &str = "gemini/config/mcp_config.json";
+const AGY_HOOKS: &str = "gemini/config/hooks.json";
 
 fn read_json(dir: &SafeDir, rel: &str) -> Map<String, Value> {
     dir.read(rel, 4 << 20)
@@ -266,53 +268,95 @@ pub fn trust(state: &SafeDir, cwd: &Path) -> ApiResult<()> {
 /// Google's Colab MCP while the session has Colab access (in agy's own MCP config), and its
 /// allow rule; both taken out again without it. Other servers and rules are left alone.
 pub fn mcp_config(state: &SafeDir, workspace: &SafeDir, colab: bool) -> ApiResult<()> {
-    mcp_entry(state, AGY_MCP, colab)?;
-    // Where an earlier version put it, which agy doesn't read: taken out again.
+    agy_mcp_and_hooks(state, workspace, colab, false, false, false)
+}
+
+/// Manages agy's MCP servers (`colab`, `drive`, `sessions`), their permission allow rules, and
+/// the `PreInvocation` hook that injects messages from connected sessions mid-turn.
+/// Leaves unrelated servers, rules, and hooks intact.
+pub fn agy_mcp_and_hooks(
+    state: &SafeDir,
+    workspace: &SafeDir,
+    colab: bool,
+    colab_via_google: bool,
+    drive: bool,
+    sessions: bool,
+) -> ApiResult<()> {
+    let colab_spec = if colab {
+        Some(if colab_via_google {
+            COLAB_TOKEN_MCP
+        } else {
+            COLAB_MCP
+        })
+    } else {
+        None
+    };
+    let entries = [
+        ("colab", colab_spec),
+        ("drive", drive.then_some(DRIVE_MCP)),
+        ("sessions", sessions.then_some(SESSIONS_MCP)),
+    ];
+    mcp_entries(state, AGY_MCP, &entries)?;
+    // Where an earlier version put Colab's MCP, which agy doesn't read: taken out again.
     if workspace
         .kind(".agents/mcp_config.json")
         .map_err(bad)?
         .is_some()
     {
-        mcp_entry(workspace, ".agents/mcp_config.json", false)?;
+        mcp_entries(workspace, ".agents/mcp_config.json", &[("colab", None)])?;
     }
-    mcp_allow(state, colab)
+    mcp_allow_all(state, colab, drive, sessions)?;
+    hooks_entry(state, sessions)
 }
 
-fn mcp_entry(dir: &SafeDir, rel: &str, on: bool) -> ApiResult<()> {
-    let cfg = match dir.read(rel, 4 << 20) {
+fn mcp_entries(dir: &SafeDir, rel: &str, entries: &[(&str, Option<&str>)]) -> ApiResult<()> {
+    let mut cfg = match dir.read(rel, 4 << 20) {
         Ok(None) => Map::new(),
         Ok(Some(b)) if b.iter().all(u8::is_ascii_whitespace) => Map::new(),
         Ok(Some(b)) => match serde_json::from_slice::<Value>(&b) {
             Ok(Value::Object(o)) if o.get("mcpServers").is_none_or(Value::is_object) => o,
             _ => {
-                tracing::warn!(file = rel, "isn't an mcp_config; Colab's MCP left as it is");
+                tracing::warn!(file = rel, "isn't an mcp_config; Jardin MCP entries left as they are");
                 return Ok(());
             }
         },
         Err(e) => {
-            tracing::warn!(file = rel, error = %e, "isn't readable; Colab's MCP left as it is");
+            tracing::warn!(file = rel, error = %e, "isn't readable; Jardin MCP entries left as they are");
             return Ok(());
         }
     };
-    let mut cfg = cfg;
-    let colab: Value = serde_json::from_str(COLAB_MCP).expect("COLAB_MCP is JSON");
-    let servers = cfg
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .expect("checked above");
-    if on {
-        if servers.get("colab") == Some(&colab) {
-            return Ok(());
+    let mut changed = false;
+    {
+        let servers = cfg
+            .entry("mcpServers")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("checked above");
+        for (name, spec) in entries {
+            match spec {
+                Some(raw) => {
+                    let val: Value = serde_json::from_str(raw).expect("MCP spec is JSON");
+                    if servers.get(*name) != Some(&val) {
+                        servers.insert((*name).into(), val);
+                        changed = true;
+                    }
+                }
+                None => {
+                    if servers.remove(*name).is_some() {
+                        changed = true;
+                    }
+                }
+            }
         }
-        servers.insert("colab".into(), colab);
-    } else if servers.remove("colab").is_none() {
+    }
+    if !changed {
         return Ok(());
     }
     write_json(dir, rel, &cfg, true)
 }
 
-fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
+fn mcp_allow_all(state: &SafeDir, colab: bool, drive: bool, sessions: bool) -> ApiResult<()> {
+    let managed = [COLAB_ALLOW, DRIVE_ALLOW, SESSIONS_ALLOW];
     let mut s = read_json(state, AGY_SETTINGS);
     let mut perms = s
         .get("permissions")
@@ -325,10 +369,16 @@ fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| r != COLAB_ALLOW)
+        .filter(|r| !r.as_str().is_some_and(|s| managed.contains(&s)))
         .collect();
     if colab {
         allow.push(COLAB_ALLOW.into());
+    }
+    if drive {
+        allow.push(DRIVE_ALLOW.into());
+    }
+    if sessions {
+        allow.push(SESSIONS_ALLOW.into());
     }
     if allow.is_empty() {
         perms.remove("allow");
@@ -341,6 +391,47 @@ fn mcp_allow(state: &SafeDir, colab: bool) -> ApiResult<()> {
         s.insert("permissions".into(), Value::Object(perms));
     }
     write_json(state, AGY_SETTINGS, &s, false)
+}
+
+fn hooks_entry(state: &SafeDir, sessions: bool) -> ApiResult<()> {
+    let mut cfg = match state.read(AGY_HOOKS, 4 << 20) {
+        Ok(None) => Map::new(),
+        Ok(Some(b)) if b.iter().all(u8::is_ascii_whitespace) => Map::new(),
+        Ok(Some(b)) => match serde_json::from_slice::<Value>(&b) {
+            Ok(Value::Object(o)) => o,
+            _ => {
+                tracing::warn!(file = AGY_HOOKS, "isn't a hooks.json object; left as it is");
+                return Ok(());
+            }
+        },
+        Err(e) => {
+            tracing::warn!(file = AGY_HOOKS, error = %e, "isn't readable; left as it is");
+            return Ok(());
+        }
+    };
+    let want = json!({
+        "PreInvocation": [
+            {
+                "type": "command",
+                "command": format!("python3 {AGY_MCP_SCRIPT} hook"),
+                "timeout": 10
+            }
+        ]
+    });
+    let changed = if sessions {
+        if cfg.get(SESSIONS_HOOK_NAME) == Some(&want) {
+            false
+        } else {
+            cfg.insert(SESSIONS_HOOK_NAME.into(), want);
+            true
+        }
+    } else {
+        cfg.remove(SESSIONS_HOOK_NAME).is_some()
+    };
+    if !changed {
+        return Ok(());
+    }
+    write_json(state, AGY_HOOKS, &cfg, true)
 }
 
 // ------------------------------------------------------------ images in the chat view
@@ -530,14 +621,23 @@ pub fn declared(
     github: bool,
 ) -> Value {
     let agy = row.agent == "agy";
-    let pi = !agy;
-    // pi's Google access: access tokens from the server's token socket, never a sign-in.
+    // Google access: access tokens from the server's token socket, never a sign-in.
     let mut google = Vec::new();
-    if pi && row.drive {
+    if row.drive {
         google.push(json!({"service": "drive", "access": drive_access}));
     }
-    if pi && row.colab {
+    if row.colab {
         google.push(json!({"service": "colab"}));
+    }
+    let mut mcp: Vec<&str> = Vec::new();
+    if row.colab {
+        mcp.push("colab");
+    }
+    if agy && row.drive {
+        mcp.push("drive");
+    }
+    if agy && sessions {
+        mcp.push("sessions");
     }
     json!({
         "agent": row.agent,
@@ -549,11 +649,10 @@ pub fn declared(
         "nix_daemon": nix_daemon,
         "network": if agy { "guard" } else { "internet" },
         "local_ports": if agy { Vec::new() } else { local_ports.to_vec() },
-        "mcp": if row.colab { vec!["colab"] } else { Vec::<&str>::new() },
+        "mcp": mcp,
         "google": google,
-        // pi: a socket to this server while it runs (messages, Google's tokens), and the
-        // sessions it may message.
-        "socket": pi && sessions,
+        // A socket to this server while it runs (messages, Google's tokens, GitHub).
+        "socket": sessions || !google.is_empty() || github,
         "exa": exa,
         "sessions": sessions,
         "github": github,

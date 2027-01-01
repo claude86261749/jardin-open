@@ -82,7 +82,7 @@ impl Servers {
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let ca_cert = ca.self_signed(&ca_key).unwrap();
         let issuer = Issuer::new(ca, ca_key);
-        let names = [CC, "tool.test", "ws.test", "aicode.googleapis.com"]
+        let names = [CC, "tool.test", "ws.test", "aicode.googleapis.com", "www.googleapis.com"]
             .map(String::from)
             .to_vec();
         let key = KeyPair::generate().unwrap();
@@ -255,6 +255,7 @@ impl Session {
             (CC.into(), servers.tls),
             ("tool.test".into(), servers.tls),
             ("ws.test".into(), servers.tls),
+            ("www.googleapis.com".into(), servers.tls),
             ("plain.test".into(), servers.plain),
         ];
         cfg.testing_upstream_root = Some(servers.ca.clone());
@@ -1161,6 +1162,44 @@ async fn conflicting_framing_is_never_forwarded() {
         assert_eq!(seen[0].body, smuggled.as_bytes());
         assert!(!s.requests().iter().any(|(p, ..)| p.contains("streamGenerateContent")));
         s.guard.stop().await;
+    })
+    .await
+}
+
+#[tokio::test]
+async fn drive_requests_through_real_guard_proxy() {
+    within(async {
+        let servers = Servers::start().await;
+        // Drive off: Drive v3 requests are refused with 503.
+        let off = Session::start_with(&servers, false, |c| c.drive = false).await;
+        let mut c = off.https("www.googleapis.com:443").await;
+        let ans = c
+            .req("GET", "/drive/v3/files?pageSize=10", "www.googleapis.com", &[])
+            .await;
+        assert_eq!(ans.status, StatusCode::SERVICE_UNAVAILABLE.as_u16());
+        assert!(servers.seen().is_empty(), "blocked request must not reach upstream");
+        off.guard.stop().await;
+
+        // Drive on: Drive v3 allowed, traversal and non-Drive Google paths blocked.
+        let on = Session::start_with(&servers, false, |c| c.drive = true).await;
+        let mut c = on.https("www.googleapis.com:443").await;
+        for (method, path) in [
+            ("GET", "/drive/v3/files?pageSize=10"),
+            ("GET", "/drive/v3/about?fields=user"),
+            ("POST", "/upload/drive/v3/files?uploadType=resumable"),
+        ] {
+            let ans = c.req(method, path, "www.googleapis.com", &[]).await;
+            assert_eq!(ans.status, StatusCode::OK.as_u16(), "{method} {path}: {}", ans.text());
+        }
+        for bad in [
+            "/drive/v3/files/../permissions",
+            "/gmail/v1/users/me/messages",
+        ] {
+            let ans = c.req("GET", bad, "www.googleapis.com", &[]).await;
+            assert_eq!(ans.status, StatusCode::SERVICE_UNAVAILABLE.as_u16(), "{bad}: {}", ans.text());
+        }
+        assert_eq!(servers.seen().len(), 3);
+        on.guard.stop().await;
     })
     .await
 }

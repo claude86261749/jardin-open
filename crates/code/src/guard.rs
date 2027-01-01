@@ -17,6 +17,7 @@ impl GuardSession {
         folder: &Path,
         ca_dir: &Path,
         colab: bool,
+        drive: bool,
         signin: bool,
         agy_sha256: Option<&str>,
     ) -> anyhow::Result<Self> {
@@ -28,6 +29,7 @@ impl GuardSession {
             ca_dir.to_path_buf(),
         );
         cfg.colab = colab;
+        cfg.drive = drive;
         cfg.signin = signin;
         cfg.policy = agy_sha256.and_then(jardin_guard::policy::for_sha256);
         let handle = jardin_guard::Guard::start(cfg).await?;

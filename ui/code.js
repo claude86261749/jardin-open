@@ -459,10 +459,7 @@ const Code = (() => {
         chips(h("button", { class: "chip", title: pi ? `pi uses ${accountName(acct)}'s configuration (sign-ins, models, settings), shared with its other sessions. Click to change it (the session stops first).`
           : `agy signs in as ${accountName(acct)}${acct?.email && acct.label ? ` (${acct.email})` : ""}. Click to change the account (the session stops first).`,
           onclick: () => changeAccount(s) }, icon("person"), accountName(acct)),
-          !pi && (s.colab_available || s.colab) ? h("button", { class: `chip${s.colab ? " on" : ""}`, onclick: () => toggleGoogle(s, "colab"),
-            title: s.colab ? "Colab access is on: the session has the Colab-only credential. Click to switch it off (next start)."
-              : "Colab access is off. Click to switch it on (next start)." }, s.colab ? "Colab: on" : "Colab: off") : null,
-          pi ? googleChips(s) : null)),
+          googleChips(s))),
       h("div", { class: "card" },
         field("Conversation"),
         h("label", { class: "check" },
@@ -480,11 +477,11 @@ const Code = (() => {
         field("Jardin features"),
         chips(
           pi ? featureChip(s, "exa", "Exa search", C.overview?.exa_configured ? null : "no Exa API key (Settings › Code)") : null,
-          pi ? featureChip(s, "sessions", "Connected sessions", null) : null,
+          featureChip(s, "sessions", "Connected sessions", null),
           featureChip(s, "github", "GitHub", C.github?.connected ? null : "GitHub isn't connected (Settings › Code)"))),
       pi ? skillsCard(s, field) : null,
       alarmsCard(s, field),
-      pi && s.sessions ? linksCard(s, field) : null,
+      s.sessions ? linksCard(s, field) : null,
       h("div", { class: "card" },
         field("Runs with"),
         h("ul", { class: "runs-list" }, declaredLines(s).map((l) => h("li", {}, icon(l.ic), h("span", {}, l.text)))),
@@ -751,8 +748,8 @@ const Code = (() => {
 
   function googlePanel() {
     const g = C.google;
-    const head = [h("h3", {}, "Code: Google Drive and Colab for pi"),
-      h("p", { class: "help" }, "Connect a Google sign-in here, and pi sessions you switch them on for get Google Drive (Jardin's tools) and Colab (Google's MCP server). ",
+    const head = [h("h3", {}, "Code: Google Drive and Colab"),
+      h("p", { class: "help" }, "Connect a Google sign-in here, and code sessions (pi and agy) you switch them on for get Google Drive (Jardin's tools) and Colab (Google's MCP server). ",
         "Jardin keeps the sign-in on this computer and never shows it again. A session gets only short-lived access tokens (an hour each), from a socket of its own while it runs, for what you switched on for it.")];
     if (!g) return h("div", { id: "code-google" }, head, h("p", { class: "help" }, "This server doesn't offer it."));
     const creds = g.credentials || [];
@@ -1192,15 +1189,14 @@ const Code = (() => {
       h("label", { class: "check" }, gColab, h("span", {}, "Colab"),
         h("span", { class: "help", style: "margin-left:6px" }, gs.colab?.credential ? "Google's MCP server" : "no sign-in for it")),
       h("p", { class: "help", style: "margin:4px 0 0" }, "With short-lived access tokens from Jardin; the Google sign-ins stay with Jardin (Settings › Accounts › Google)."));
-    // Jardin's other features for a pi session: Exa, connected sessions; and the skills it
-    // starts with (Jardin's library, the same chats use).
+    // Jardin's other features: Exa (pi), connected sessions (pi and agy); and skills (pi).
     const gExa = h("input", { type: "checkbox", disabled: !C.overview.exa_configured });
     const gSess = h("input", { type: "checkbox", checked: true });
     const piFeaturesRow = h("div", { class: "google-services" },
       h("label", { class: "check" }, gExa, h("span", {}, "Exa web search"),
-        h("span", { class: "help", style: "margin-left:6px" }, C.overview.exa_configured ? "Shares the Exa key with this session" : "no Exa API key yet (Settings › Code)")),
-      h("label", { class: "check" }, gSess, h("span", {}, "Connected sessions"),
-        h("span", { class: "help", style: "margin-left:6px" }, "message the sessions you connect it to")));
+        h("span", { class: "help", style: "margin-left:6px" }, C.overview.exa_configured ? "Shares the Exa key with this session" : "no Exa API key yet (Settings › Code)")));
+    const sessRow = h("label", { class: "check", style: "margin-top:8px" }, gSess, h("span", {}, "Connected sessions"),
+      h("span", { class: "help", style: "margin-left:6px" }, "message the sessions you connect it to (agy or pi)"));
     const skillPicked = new Set();
     const skillsBlock = h("div", {},
       h("label", { class: "field" }, "Skills"),
@@ -1214,10 +1210,11 @@ const Code = (() => {
       h("span", { class: "help", style: "margin-left:6px" }, C.github?.connected ? "Allows access to the connected account's GitHub token. Enable only for trusted sessions." : "not connected yet (Settings › Code)"));
     const colabState = () => {
       const a = accts.find((x) => x.id === acct.value);
-      colabRow.style.display = agentSel.value === "pi" ? "none" : "";
-      googleRow.style.display = agentSel.value === "pi" ? "" : "none";
-      piFeaturesRow.style.display = agentSel.value === "pi" ? "" : "none";
-      skillsBlock.style.display = agentSel.value === "pi" ? "" : "none";
+      const isPi = agentSel.value === "pi";
+      colabRow.style.display = !isPi && !gs.colab?.credential && a?.colab_available ? "" : "none";
+      googleRow.style.display = "";
+      piFeaturesRow.style.display = isPi ? "" : "none";
+      skillsBlock.style.display = isPi ? "" : "none";
       colab.disabled = !(a?.colab_available) || null;
       colabNote.textContent = a?.colab_available ? "the Colab-only credential, nothing else" : "no Colab credential (agy-example-flake's colab-login)";
       telemetryNote.style.display = a?.telemetry === "on" ? "" : "none";
@@ -1240,6 +1237,7 @@ const Code = (() => {
       colabRow,
       googleRow,
       piFeaturesRow,
+      sessRow,
       ghRow,
       skillsBlock,
     ], (close) => [
@@ -1256,9 +1254,9 @@ const Code = (() => {
           ev.target.textContent = "Starting…";
           const s = await api("POST", "api/code/sessions", {
             title: title.value, start: true, ...termSize(),
-            colab: pi ? gColab.checked && !gColab.disabled : colab.checked && !colab.disabled,
-            drive: pi && gDrive.checked && !gDrive.disabled,
-            exa: pi && gExa.checked, sessions: pi && gSess.checked, github: gGithub.checked,
+            colab: gs.colab?.credential ? gColab.checked && !gColab.disabled : (!pi && colab.checked && !colab.disabled),
+            drive: gDrive.checked && !gDrive.disabled,
+            exa: pi && gExa.checked, sessions: gSess.checked, github: gGithub.checked,
             skills: pi ? [...skillPicked] : [],
             project: proj.value, account: acct.value, agent: agentSel.value, repos: pick.value() });
           C.sessions.set(s.id, s);
@@ -1403,7 +1401,7 @@ const Code = (() => {
     input.addEventListener("blur", () => finish(true));
   }
 
-  // ------------------------------------------------------------ connected sessions (pi)
+  // ------------------------------------------------------------ connected sessions (pi and agy)
   // Only you connect sessions; both agents can then message each other, while they run (a stopped
   // one gets its messages when it starts). A message reaches the other agent by itself.
   function linksCard(s, field) {
@@ -1411,25 +1409,25 @@ const Code = (() => {
     return h("div", { class: "card links-card" },
       field("Connected sessions"),
       links.length ? h("ul", { class: "links-list" }, links.map((l) => h("li", {},
-        h("a", { href: `#code/${l.id}`, class: "link-name", title: `Session ${l.id}${l.project ? ` in ${l.project}` : ""}` },
+        h("a", { href: `#code/${l.id}`, class: "link-name", title: `${l.agent || "agent"} session ${l.id}${l.project ? ` in ${l.project}` : ""}` },
           h("span", { class: `code-dot ${l.running ? "idle" : "stopped"}` }), l.title),
-        h("span", { class: "help" }, [l.waiting_out ? `${l.waiting_out} waiting for it` : null, l.waiting_in ? `${l.waiting_in} waiting from it` : null,
+        h("span", { class: "help" }, [l.agent || null, l.waiting_out ? `${l.waiting_out} waiting for it` : null, l.waiting_in ? `${l.waiting_in} waiting from it` : null,
           l.running ? null : "stopped"].filter(Boolean).join(" · ")),
         h("span", { class: "link-actions" },
           h("button", { class: "small", onclick: () => showMessages(s, l) }, "Messages"),
           h("button", { class: "small", onclick: () => disconnectSessions(s, l) }, "Disconnect")))))
-        : h("p", { class: "help", style: "margin:0 0 8px" }, "Connect another pi session, and the two agents can message each other: a message reaches the other agent by itself, even while both run."),
+        : h("p", { class: "help", style: "margin:0 0 8px" }, "Connect another code session (agy or pi), and the two agents can message each other: a message reaches the other agent by itself, even while both run."),
       s.wake_paused ? h("div", { class: "notice warn", style: "margin:6px 0" }, "Messages from connected sessions no longer wake it: too many came since you last wrote to it. They still arrive, for its next turn; write to it, and they wake it again.") : null,
       h("div", { class: "set-chips" }, h("button", { class: "chip", onclick: () => connectSession(s) }, icon("plus"), "Connect…")));
   }
 
   async function connectSession(s) {
     const linked = new Set((s.links || []).map((l) => l.id));
-    const others = [...C.sessions.values()].filter((x) => agentOf(x) === "pi" && x.sessions && x.id !== s.id && !linked.has(x.id))
+    const others = [...C.sessions.values()].filter((x) => x.sessions && x.id !== s.id && !linked.has(x.id))
       .sort((a, b) => Number(b.running) - Number(a.running) || b.updated - a.updated);
-    if (!others.length) return toast("There's no other pi session to connect: start one first", { ms: 5000 });
+    if (!others.length) return toast("There's no other session with Connected sessions enabled: create one first", { ms: 5000 });
     const sel = h("select", { "aria-label": "Session" }, others.map((x) => h("option", { value: x.id },
-      `${x.title}${x.project ? ` · ${x.project}` : ""}${x.running ? " · running" : ""}`)));
+      `${x.title} (${agentOf(x)})${x.project ? ` · ${x.project}` : ""}${x.running ? " · running" : ""}`)));
     modal(`Connect “${s.title}” to`, [
       sel,
       h("p", { class: "help" }, "The two agents can message each other from now on, while they run (a stopped one gets its messages when it starts). ",
@@ -1522,22 +1520,26 @@ const Code = (() => {
     } }, "Save")]);
   }
 
-  // Colab (agy: its credential file; pi: Google's MCP) or Drive (pi), on or off from the next start.
+  // Colab (Google's MCP via Jardin tokens, or agy's legacy credential file) or Drive, on or off from the next start.
   async function toggleGoogle(s, key) {
     try {
       const fresh = await api("PATCH", `api/code/sessions/${s.id}`, { [key]: !s[key] });
       C.sessions.set(s.id, fresh);
       renderTopbar();
       renderSettings();
-      const name = key === "drive" ? "Google Drive" : agentOf(s) === "pi" ? "Colab" : "Colab access";
+      const name = key === "drive" ? "Google Drive" : "Colab";
       toast(fresh.running ? "Takes effect when the session starts again (Stop, then Resume)" : `${name} ${fresh[key] ? "on" : "off"}`);
     } catch (e) { fail(e); }
   }
 
-  // A pi session's Google chips: Drive and Colab, each shown when it has a sign-in or is on.
+  // A session's Google chips: Drive and Colab, each shown when it has a sign-in or is on.
   function googleChips(s) {
+    const pi = agentOf(s) === "pi";
     // Whether a service has a sign-in now: Settings' live state, else what the session last said.
-    const has = (k) => (C.google ? !!C.google.services?.[k]?.credential : !!s.google?.[k]);
+    const has = (k) => {
+      if (k === "colab" && !pi && s.colab_available) return true;
+      return C.google ? !!C.google.services?.[k]?.credential : !!s.google?.[k];
+    };
     return [["drive", "Drive", "Jardin's Google Drive tools"], ["colab", "Colab", "Google's Colab MCP server"]]
       .filter(([k]) => s[k] || has(k))
       .map(([k, name, what]) => {
@@ -1591,10 +1593,10 @@ const Code = (() => {
       ...(d.google || []).map((x) => x.service === "drive"
         ? { ic: "folder", text: `Google Drive: Jardin's tools, with access tokens from Jardin (${DRIVE_ACCESS[x.access] || "no sign-in for it now"})` }
         : { ic: "colab", text: "Colab: Google's MCP server, with access tokens from Jardin" }),
-      agent === "pi" && !(d.google || []).length ? { ic: "shield", text: "No Google access" } : null,
+      !(d.google || []).length ? { ic: "shield", text: "No Google access" } : null,
       agent === "pi" ? { ic: "tab", text: d.exa ? "Exa web search: Jardin's exa_search tool" : "Exa web search: off" } : null,
-      agent === "pi" ? { ic: "chat", text: d.sessions ? [(d.connected || []).length ? "Can message the sessions you connected it to: " : "Can message the sessions you connect it to (none yet)",
-        (d.connected || []).length ? (d.connected || []).map((c) => `“${c.title}”`).join(", ") : null] : "Connected sessions: off" } : null,
+      { ic: "chat", text: d.sessions ? [(d.connected || []).length ? "Can message the sessions you connected it to: " : "Can message the sessions you connect it to (none yet)",
+        (d.connected || []).length ? (d.connected || []).map((c) => `“${c.title}”`).join(", ") : null] : "Connected sessions: off" },
       { ic: "pr", text: d.github ? "GitHub: push and pull requests over its socket" : "GitHub: off" },
       agent === "pi" ? { ic: "school", text: (d.skills || []).length ? ["Skills: ", (d.skills || []).map((k) => k.name || k.id).join(", ")] : "No Jardin skills" } : null,
       d.instructions_file ? { ic: "article", text: ["Reads the project's notes from ", h("span", { class: "mono" }, d.instructions_file)] } : null,
@@ -1603,7 +1605,7 @@ const Code = (() => {
 
   // The input log: everything the app sent to the agent (newest first), and on top, anything the
   // agent received that the app didn't send.
-  const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply", alarm_set: "Alarm set", alarm: "Alarm" };
+  const INPUT_KIND = { keys: "Typed", paste: "Pasted", message: "Message", choice: "Choice", reply: "Reply", alarm_set: "Alarm set", alarm: "Alarm", peer: "From session" };
   async function inputLog(s) {
     let d;
     try { d = await api("GET", `api/code/sessions/${s.id}/inputs?limit=200`); } catch (e) { return fail(e); }

@@ -102,5 +102,19 @@ pub const SCROLLBACK: usize = 2 * 1024 * 1024;
 pub const SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";
 /// agy's permission rule for every tool of the "colab" MCP server.
 pub const COLAB_ALLOW: &str = "mcp(colab/*)";
-/// Google's Colab MCP, for agy sessions with Colab access.
+/// Google's Colab MCP (legacy credential file), for agy sessions without a Jardin Google sign-in.
 pub const COLAB_MCP: &str = r#"{"serverUrl": "https://colaboratory.googleapis.com/mcp", "authProviderType": "google_credentials", "timeoutSeconds": 600}"#;
+/// Where Jardin mounts `agents/agy_jardin_mcp.py` inside agy's sandbox.
+pub const AGY_MCP_SCRIPT: &str = "/run/jardin/agy_jardin_mcp.py";
+/// Google's Colab MCP via Jardin's short-lived token bridge (stdio MCP server).
+pub const COLAB_TOKEN_MCP: &str = r#"{"command": "python3", "args": ["/run/jardin/agy_jardin_mcp.py", "colab"]}"#;
+/// agy's permission rule for every tool of the "drive" MCP server.
+pub const DRIVE_ALLOW: &str = "mcp(drive/*)";
+/// Jardin's Google Drive MCP server (stdio MCP, short-lived tokens from `$JARDIN_SOCK`).
+pub const DRIVE_MCP: &str = r#"{"command": "python3", "args": ["/run/jardin/agy_jardin_mcp.py", "drive"]}"#;
+/// agy's permission rule for every tool of the "sessions" MCP server.
+pub const SESSIONS_ALLOW: &str = "mcp(sessions/*)";
+/// Jardin's connected sessions MCP server (stdio MCP, over `$JARDIN_SOCK`).
+pub const SESSIONS_MCP: &str = r#"{"command": "python3", "args": ["/run/jardin/agy_jardin_mcp.py", "sessions"]}"#;
+/// Hook name in agy's `hooks.json` for injecting connected-session messages mid-turn.
+pub const SESSIONS_HOOK_NAME: &str = "jardin-sessions";

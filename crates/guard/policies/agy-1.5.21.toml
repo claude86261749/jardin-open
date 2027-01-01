@@ -111,3 +111,8 @@ path = '^/v1alpha:fetchConfig$'
 what = "agy's plugin lists"
 host = '^www\.gstatic\.com$'
 path = '^/antigravity/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$'
+
+# Google Drive API, only for sessions with Drive access (short-lived token from Jardin).
+[[drive]]
+host = '^www\.googleapis\.com$'
+path = '^/(?:upload/)?drive/v3/(?:files|about)(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$'

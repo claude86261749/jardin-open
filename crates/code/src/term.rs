@@ -24,7 +24,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(6);
 const WRITE_CHUNK: usize = 4096;
 
 use jardin_agents::AnyConversation;
-use jardin_provenance::{AlarmGrant, AlarmInput, HumanInput, InputClass, Ledger};
+use jardin_provenance::{AlarmGrant, AlarmInput, HumanInput, InputClass, Ledger, PeerInput};
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
@@ -480,6 +480,38 @@ impl Term {
             .unwrap_or_else(|e| e.into_inner())
             .record_alarm(&input, &written)?;
         tracing::debug!(session = %self.sid, seq = entry.seq, of = input.of(), len = entry.len, "alarm written");
+        Ok(())
+    }
+
+    /// Writes a connected peer session's message into the agent's terminal, whole, and records it.
+    pub(crate) async fn write_peer(&self, input: PeerInput, how: Written) -> anyhow::Result<()> {
+        if input.session() != self.sid {
+            anyhow::bail!("that peer message is for another session");
+        }
+        if !self.running() {
+            anyhow::bail!("The session isn't running");
+        }
+        let Written::Message(bytes) = how else {
+            anyhow::bail!("a peer message is written as a message");
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = oneshot::channel();
+        self.writer
+            .send((Job::Message(bytes), cancelled.clone(), tx))
+            .map_err(|_| anyhow::anyhow!("The session isn't running"))?;
+        let written = match tokio::time::timeout(WRITE_TIMEOUT, rx).await {
+            Ok(res) => res.map_err(|_| anyhow::anyhow!("The session isn't running"))??,
+            Err(_) => {
+                cancelled.store(true, Ordering::Release);
+                anyhow::bail!("The agent isn't reading its terminal right now");
+            }
+        };
+        let entry = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_peer(&input, &written)?;
+        tracing::debug!(session = %self.sid, seq = entry.seq, from = input.from(), msg = input.message_id(), len = entry.len, "peer message written");
         Ok(())
     }
 

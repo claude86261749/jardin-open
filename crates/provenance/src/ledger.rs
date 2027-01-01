@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{AlarmGrant, AlarmInput, HumanInput, InputClass};
+use crate::{AlarmGrant, AlarmInput, HumanInput, InputClass, PeerInput};
 
 /// An alarm as its person set it: the message, how many seconds after it's set (and between
 /// firings, when it repeats), and optionally how many times in total it may fire.
@@ -193,6 +193,25 @@ impl Ledger {
             text: Some(crate::reconcile::normalise(input.text())),
             alarm: None,
             alarm_of: Some(input.of()),
+            prev: String::new(),
+        };
+        self.append(e)
+    }
+
+    /// Records a message delivered from a connected peer session to the terminal.
+    pub fn record_peer(&mut self, input: &PeerInput, written: &[u8]) -> Result<LedgerEntry> {
+        self.seq += 1;
+        let e = LedgerEntry {
+            seq: self.seq,
+            at: input.at(),
+            class: InputClass::Peer,
+            len: written.len(),
+            sha256: hash(written),
+            client: format!("peer:{}:{}", input.from(), input.message_id()),
+            preview: input.text().chars().take(PREVIEW).collect(),
+            text: Some(crate::reconcile::normalise(input.text())),
+            alarm: None,
+            alarm_of: None,
             prev: String::new(),
         };
         self.append(e)

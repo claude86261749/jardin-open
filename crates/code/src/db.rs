@@ -111,14 +111,13 @@ pub struct SessionRow {
     pub created: Option<f64>,
     pub updated: Option<f64>,
     pub repos: Vec<SessionRepo>,
-    /// agy: Colab access (its credential file). pi: Colab's MCP, with access tokens from the
-    /// server.
+    /// agy or pi: Colab's MCP (with short-lived access tokens from Jardin, or legacy credential file for agy).
     pub colab: bool,
-    /// pi: Jardin's Google Drive tools, with access tokens from the server.
+    /// agy or pi: Jardin's Google Drive tools, with access tokens from the server.
     pub drive: bool,
     /// pi: Jardin's Exa Lite web search tool (when its key is set).
     pub exa: bool,
-    /// pi: messages with the sessions you connected it to (pi_sessions.ts).
+    /// agy or pi: messages with the sessions you connected it to (pi_sessions.ts / agy_jardin_mcp.py).
     pub sessions: bool,
     /// Either agent: GitHub over the session's socket (push credential and `pr`).
     pub github: bool,

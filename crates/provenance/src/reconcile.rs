@@ -40,10 +40,13 @@ pub fn reconcile(ledger: &[LedgerEntry], received: &[Received], since: f64) -> V
     for r in received.iter().filter(|r| r.at + SLACK >= since) {
         let text = normalise(&r.text);
         let window = |e: &LedgerEntry| e.at > prev_at - SLACK && e.at <= r.at + SLACK;
-        // A message (or an alarm's firing) with this text, not matched before.
+        // A message (or an alarm's firing, or a peer message) with this text, not matched before.
         let by_message = ledger.iter().enumerate().find(|(i, e)| {
             !used[*i]
-                && matches!(e.class, InputClass::Message | InputClass::Alarm)
+                && matches!(
+                    e.class,
+                    InputClass::Message | InputClass::Alarm | InputClass::Peer
+                )
                 && e.text.as_deref() == Some(text.as_str())
                 && e.at <= r.at + SLACK
         });

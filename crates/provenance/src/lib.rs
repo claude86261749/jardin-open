@@ -64,6 +64,9 @@ pub enum InputClass {
     /// An alarm firing: the preamble and the alarm's message, pasted into the agent's prompt,
     /// then Enter. Only an [`AlarmInput`] is of this kind.
     Alarm,
+    /// A message from another session the user connected this one to, delivered to the agent's
+    /// terminal (agy) with a header labelling the sender. Only a [`PeerInput`] is of this kind.
+    Peer,
 }
 
 /// One input a person made in the UI, for one session. The only thing an agent's terminal
@@ -187,6 +190,45 @@ impl AlarmInput {
     /// The ledger line of the alarm being set.
     pub fn of(&self) -> u64 {
         self.of
+    }
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn at(&self) -> f64 {
+        self.at
+    }
+}
+
+/// One message delivered from a connected peer session to an agent's terminal.
+#[derive(Debug)]
+pub struct PeerInput {
+    session: String,
+    from: String,
+    message_id: i64,
+    text: String,
+    at: f64,
+}
+
+impl PeerInput {
+    /// Creates a peer delivery record for `session` from connected session `from`.
+    pub fn from_delivery(session: &str, from: &str, message_id: i64, text: &str) -> Self {
+        Self {
+            session: session.to_string(),
+            from: from.to_string(),
+            message_id,
+            text: text.to_string(),
+            at: jardin_core::time::now(),
+        }
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+    pub fn from(&self) -> &str {
+        &self.from
+    }
+    pub fn message_id(&self) -> i64 {
+        self.message_id
     }
     pub fn text(&self) -> &str {
         &self.text

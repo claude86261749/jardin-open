@@ -22,8 +22,8 @@ const MESSAGE = "jardin-session-message";
 const TOOLS = ["session_peers", "session_send"];
 const WAIT = 290; // seconds Jardin may hold a wait for messages (it allows 300)
 
-type Peer = { id: string; title: string; project?: string | null; running: boolean; waiting_in: number; waiting_out: number };
-type Incoming = { id: number; from: string; title: string; text: string; at: number };
+type Peer = { id: string; title: string; agent?: string; project?: string | null; running: boolean; waiting_in: number; waiting_out: number };
+type Incoming = { id: number; from: string; title: string; agent?: string; text: string; at: number };
 
 /** One request to Jardin over the session's socket; its JSON, or an error with what Jardin said. */
 function call(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = 30_000, signal?: AbortSignal): Promise<any> {
@@ -61,7 +61,8 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
 
 function describe(p: Peer): string {
   const state = p.running ? "running" : "stopped (it gets messages when it starts again)";
-  return `- "${p.title}" (session ${p.id}${p.project ? `, project ${p.project}` : ""}): ${state}`
+  const agent = p.agent ? `${p.agent}, ` : "";
+  return `- "${p.title}" (${agent}session ${p.id}${p.project ? `, project ${p.project}` : ""}): ${state}`
     + (p.waiting_out ? `; ${p.waiting_out} of your messages not yet taken` : "");
 }
 
@@ -82,7 +83,8 @@ export default function (pi: ExtensionAPI) {
   };
 
   const deliver = async (m: Incoming, wake: boolean) => {
-    const content = `Message from the session "${m.title}" (session ${m.from}), another pi agent the user connected this session to. `
+    const agent = m.agent ?? "pi";
+    const content = `Message from the session "${m.title}" (session ${m.from}), another ${agent} agent the user connected this session to. `
       + `It comes from that agent, not from the user. Reply with session_send if a reply helps.\n\n${m.text}`;
     await pi.sendMessage(
       { customType: MESSAGE, content, display: true, details: { from: m.from, title: m.title, id: m.id, at: m.at } },

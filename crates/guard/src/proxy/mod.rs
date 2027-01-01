@@ -65,6 +65,8 @@ pub struct GuardConfig {
     pub ca_dir: PathBuf,
     /// The session may reach Colab.
     pub colab: bool,
+    /// The session may reach Google Drive's API.
+    pub drive: bool,
     /// The sign-in terminal, where telemetry on is switched off rather than a stop.
     pub signin: bool,
     /// The rules, by agy build ([`policy::for_sha256`]); `None` is the newest policy file.
@@ -89,6 +91,7 @@ impl GuardConfig {
             socket: socket.into(),
             ca_dir: ca_dir.into(),
             colab: false,
+            drive: false,
             signin: false,
             policy: None,
             testing_allow_local: Vec::new(),
@@ -125,7 +128,7 @@ impl Guard {
         };
         let upstream = upstream::Upstream::new(provider, cfg.testing_upstream_root.as_ref())?;
         let journal = Journal::open(&cfg.dir).with_context(|| format!("{}", cfg.dir.display()))?;
-        let state = GuardState::with_policy(policy, cfg.colab, cfg.signin);
+        let state = GuardState::with_policy(policy, cfg.colab, cfg.signin).with_drive(cfg.drive);
         let (summary_tx, summary_rx) = watch::channel(state.summary());
         journal.save(state.summary());
         journal.log(&Event::Start);

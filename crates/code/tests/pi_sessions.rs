@@ -154,6 +154,7 @@ fn world() -> World {
     std::fs::write(root.join("pi_sessions.ts"), "// connected sessions").unwrap();
     std::fs::write(root.join("pi_exa.ts"), "// exa search").unwrap();
     std::fs::write(root.join("pi_background.ts"), "// background tools").unwrap();
+    std::fs::write(root.join("agy_jardin_mcp.py"), "# agy mcp").unwrap();
     let opts = CodeOptions {
         data: data.clone(),
         pi_live_ext: root.join("pi_live.ts"),
@@ -161,6 +162,7 @@ fn world() -> World {
         pi_sessions_ext: root.join("pi_sessions.ts"),
         pi_exa_ext: root.join("pi_exa.ts"),
         pi_background_ext: root.join("pi_background.ts"),
+        agy_mcp: root.join("agy_jardin_mcp.py"),
         project_roots: vec![data.join("projects")],
         agy_bin: None,
         pi_bin: Some(root.join("pi")),
