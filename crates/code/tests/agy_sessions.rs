@@ -729,6 +729,247 @@ async fn agy_gets_google_tokens_and_cross_agent_messages() {
     code.stop(&a1, "Stopped by you").await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agy_delivery_guards_wake_limit_mcp_and_toggle_off() {
+    let w = world_with_max(true, 2);
+    let code = &w.code;
+    let google = jardin_google::Google::with_endpoints(
+        jardin_store::Db::memory().unwrap(),
+        UiHub::new(),
+        jardin_google::Endpoints {
+            token: mock_google_token_endpoint().await,
+            drive_about: "http://127.0.0.1:9/none".into(),
+        },
+    )
+    .unwrap();
+    google
+        .add(jardin_google::SigninInput {
+            token: Some(
+                r#"{"access_token":"ya29.pasted","refresh_token":"1//0gAgyRefresh2"}"#.into(),
+            ),
+            label: Some("Google".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    code.link_google(google);
+    code.import_account(&signin_folder(&w.root).to_string_lossy(), None, "Agy", None)
+        .unwrap();
+    code.create_project("proj", "", &[]).unwrap();
+
+    // Point code at the REAL agents/agy_jardin_mcp.py script.
+    let real_mcp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../agents/agy_jardin_mcp.py")
+        .canonicalize()
+        .unwrap();
+    std::fs::copy(&real_mcp, w.root.join("agy_jardin_mcp.py")).unwrap();
+
+    let a1 = code
+        .create("Lead", &[], true, true, Some("proj"), None, "agy")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let a2 = code
+        .create("Worker", &[], false, false, Some("proj"), None, "agy")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    code.connect(&a1, &a2).unwrap();
+
+    code.start(&a1, 120, 36).await.unwrap();
+    code.start(&a2, 120, 36).await.unwrap();
+    let f1 = w.root.join("data/code/sessions").join(&a1);
+    let f2 = w.root.join("data/code/sessions").join(&a2);
+    let sock1 = f1.join("jardin.sock");
+    let sock2 = f2.join("jardin.sock");
+    until(10, "a1 idle", || (state(code, &a1) == "idle").then_some(())).await;
+    until(10, "a2 idle", || (state(code, &a2) == "idle").then_some(())).await;
+
+    // 1. Real agy_jardin_mcp.py subprocess against real jardin.sock (sessions + hook modes).
+    let mcp_out = tokio::task::spawn_blocking({
+        let sock1 = sock1.clone();
+        let mcp = real_mcp.clone();
+        let a2 = a2.clone();
+        move || {
+            let inp = format!(
+                "{}\n{}\n",
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_peers", "arguments": {}}}),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "session_send", "arguments": {"to": a2, "text": "hello from real mcp"}}}),
+            );
+            let mut child = std::process::Command::new("python3")
+                .arg(&mcp)
+                .arg("sessions")
+                .env("JARDIN_SOCK", &sock1)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(inp.as_bytes())
+                .unwrap();
+            drop(child.stdin.take());
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        }
+    })
+    .await
+    .unwrap();
+    let lines: Vec<Value> = mcp_out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        lines[0]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Worker"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Sent to \"Worker\""),
+        "{lines:?}"
+    );
+
+    // 2. agy-to-agy live delivery arrives in idle a2 with InputClass::Peer and 0 unmatched inputs.
+    let got = until(10, "agy-to-agy message", || {
+        let joined = typed(&f2).join("\n");
+        joined.contains("hello from real mcp").then_some(joined)
+    })
+    .await;
+    assert!(got.contains("Lead") && got.contains("another agy agent"), "{got}");
+    until(10, "a2 acked", || {
+        (code.summary(&a2).unwrap()["links"][0]["waiting_in"] == 0).then_some(())
+    })
+    .await;
+    assert_eq!(code.summary(&a2).unwrap()["unmatched_inputs"], 0);
+
+    // 3. While a2 is asking a question (choice), a peer message is NOT pasted into its terminal.
+    let mint = |sid: &str, text: &str| {
+        minter().mint(sid, InputClass::Message, text.as_bytes().to_vec(), "ui-test")
+    };
+    code.send_message(mint(&a2, "ask")).await.unwrap();
+    until(10, "a2 choice", || (state(code, &a2) == "choice").then_some(())).await;
+    let before_choice = typed(&f2).len();
+    let (st, _) = over_socket(
+        &sock1,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": a2, "text": "hold during choice"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    assert_eq!(typed(&f2).len(), before_choice, "must not write while choice dialog is open");
+    assert_eq!(code.summary(&a2).unwrap()["links"][0]["waiting_in"], 1);
+
+    // Answer choice (return to idle), then verify the real `hook` mode can claim/inject it too.
+    let q = code.summary(&a2).unwrap()["screen"]["question"]
+        .as_str()
+        .map(str::to_string);
+    code.choose(
+        minter().mint(&a2, InputClass::Choice, b"1. Allow once".to_vec(), "ui-test"),
+        0,
+        q.as_deref(),
+    )
+    .await
+    .unwrap();
+    until(10, "deferred msg delivered after choice", || {
+        typed(&f2).join("\n").contains("hold during choice").then_some(())
+    })
+    .await;
+
+    // 4. While a2 is working, peer message is NOT written to PTY; real `hook` mode injects it.
+    code.send_message(mint(&a2, "work")).await.unwrap();
+    until(10, "a2 working", || (state(code, &a2) == "working").then_some(())).await;
+    let before_work = typed(&f2).len();
+    let (st, _) = over_socket(
+        &sock1,
+        "POST",
+        "/v1/send",
+        Some(json!({"to": a2, "text": "mid-turn hook msg"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(typed(&f2).len(), before_work, "must not paste into PTY while working");
+    let hook_out = tokio::task::spawn_blocking({
+        let sock2 = sock2.clone();
+        let mcp = real_mcp.clone();
+        move || {
+            let out = std::process::Command::new("python3")
+                .arg(&mcp)
+                .arg("hook")
+                .env("JARDIN_SOCK", &sock2)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        }
+    })
+    .await
+    .unwrap();
+    let injected = hook_out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(injected.contains("mid-turn hook msg") && injected.contains("another agy agent"));
+    assert_eq!(code.summary(&a2).unwrap()["links"][0]["waiting_in"], 0);
+
+    // 5. Real `drive` + `colab` disabled on a2's socket return 403/404.
+    assert_eq!(over_socket(&sock2, "GET", "/v1/token/drive", None).await.0, 404);
+    assert_eq!(over_socket(&sock2, "GET", "/v1/token/colab", None).await.0, 404);
+
+    // 6. Toggle drive, colab, and sessions OFF on a1 -> configs, hooks, allow rules, guard, socket cleaned up.
+    code.stop(&a1, "Stopped by you").await;
+    code.stop(&a2, "Stopped by you").await;
+    code.update_with(
+        &a1,
+        None,
+        Some(false),
+        Some(false),
+        None,
+        Some(false),
+        None,
+        None,
+    )
+    .unwrap();
+    code.start(&a1, 120, 36).await.unwrap();
+    let mcp: Value = until(10, "mcp_config updated", || {
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(f1.join("state/gemini/config/mcp_config.json")).ok()?,
+        )
+        .ok()?;
+        (v["mcpServers"].as_object()?.is_empty()).then_some(v)
+    })
+    .await;
+    assert_eq!(mcp["mcpServers"], json!({}));
+    let hooks: Value = serde_json::from_str(
+        &std::fs::read_to_string(f1.join("state/gemini/config/hooks.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(hooks.get("jardin-sessions").is_none(), "{hooks}");
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(f1.join("state/gemini/antigravity-cli/settings.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(settings.get("permissions").is_none(), "{settings}");
+    assert_eq!(code.guard_state(&a1)["colab"], false);
+    assert_eq!(code.guard_state(&a1)["drive"].as_bool().unwrap_or(false), false);
+    assert_eq!(over_socket(&sock1, "GET", "/v1/peers", None).await.0, 404);
+    assert_eq!(over_socket(&sock1, "GET", "/v1/token/drive", None).await.0, 404);
+    code.stop(&a1, "Stopped by you").await;
+}
+
 #[tokio::test]
 async fn an_unchecked_agy_is_refused() {
     let w = world(false);
